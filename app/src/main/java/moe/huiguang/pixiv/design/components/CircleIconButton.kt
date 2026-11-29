@@ -33,9 +33,13 @@ fun CircleIconButton(
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
     blurRadius: Float = 20f,
+    whiteGlass: Boolean = true,
+    toolbarGlass: Boolean = false,
     staticSurface: Boolean = false,
+    enabled: Boolean = true,
 ) {
-    val iconTint = if (dark) Color.White else CouiPresets.Light.onSurface
+    val iconTint = (if (dark) Color.White else CouiPresets.Light.onSurface)
+        .copy(alpha = if (enabled) 1f else 0.35f)
     GlowSurface(
         backdrop = backdrop,
         dark = dark,
@@ -44,8 +48,10 @@ fun CircleIconButton(
         cornerWeight = 2f,
         preset = SpotlightPreset.OpaqueSmall2,
         blurRadius = blurRadius,
-        whiteGlass = true,
-        onClick = onClick,
+        whiteGlass = whiteGlass,
+        toolbarGlass = toolbarGlass,
+        interactive = enabled,
+        onClick = if (enabled) onClick else null,
         foregroundComposition = true,
         staticSurface = staticSurface,
     ) {

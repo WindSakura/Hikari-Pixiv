@@ -100,8 +100,11 @@
     <string name="detail_action_browser">Browser</string>
     <string name="detail_action_view_image">View full</string>
     <string name="viewer_save">Save</string>
+    <string name="viewer_save_current">Save current page</string>
     <string name="viewer_saved">Saved to %1$s</string>
     <string name="viewer_save_failed">Save failed</string>
+    <string name="viewer_loading_original">Loading original…</string>
+    <string name="viewer_page_thumb_desc">Page %1$d</string>
     <string name="viewer_mode_horizontal">Horizontal paging</string>
     <string name="viewer_mode_vertical">Vertical scroll</string>
     <string name="novel_title">Novel %1$s</string>
@@ -207,6 +210,10 @@
     <string name="reader_page_turn_scroll">Scroll</string>
     <string name="reader_mode_paged">Paged mode</string>
     <string name="reader_mode_scroll">Scroll mode</string>
+    <string name="reader_jump_page">Page %1$d</string>
+    <string name="reader_jump_out_of_range">Page %1$d not found</string>
+    <string name="reader_progress_prev_step">Step backward</string>
+    <string name="reader_progress_next_step">Step forward</string>
     <string name="home_section_pixivision">Pixivision</string>
     <string name="pixivision_title">Pixivision</string>
     <string name="pixivision_works_empty">No featured works</string>
@@ -387,5 +394,5 @@
     <string name="detail_author_other_works">More by this artist</string>
     <string name="detail_related_works">Related works</string>
     <string name="detail_current_work">Current</string>
-    <string name="update_current_release_notes">Huiguang v0.1.6 Release Notes\n✨ What\'s New &amp; Improvements\n• Tablet &amp; Landscape Adaptive Layouts: Added responsive multi-column waterfall grids and split two-pane views across work details, novel details, author profiles, and Pixivision features (including 2-column feature work cards on wide screens).\n• Floating Top Switchers &amp; Left-Handed Support: In landscape mode, moved category switchers into adaptive floating top-bar pills across Home, Author, History, Bookmarks, and Search Results; synced Home, Work Detail, and top-bar switchers with the Left-Handed setting and updated its description.\n• Portrait Bottom Navigation: Replaced inline segmented controls on portrait History, Bookmarks, and Author pages with floating bottom navigation bars, and added an "Author\'s works" subtitle above the work grid; horizontal category swiping in landscape is now limited to blank margins.\n• Error &amp; Rate-Limit Handling: Upgraded the UI kit and added clear HTTP 429 rate-limit and error guidance that pauses automatic requests until retry, with full glow visuals on the Retry button.\n• Privacy &amp; Security Hardening: Strengthened cross-host header stripping, post-login WebView session cleanup, SAF permission release, and open-source notice compliance.\n🐛 Bug Fixes\n• Fixed full-screen horizontal shifting when swiping cards left to reveal action buttons in History and Bookmarks, preventing accidental category switches on card swipes.\n• Fixed portrait top-bar clipping on History and Bookmarks so content scrolls smoothly beneath the floating frosted bar.\n• Fixed flickering coroutine cancellation / loading states in Search Results that triggered rapid concurrent requests and account rate limits.</string>
+    <string name="update_current_release_notes">Huiguang v0.1.7 Release Notes\n✨ What\'s New &amp; Improvements\n• Full-Screen Image Viewer Upgrade: Displays preview images immediately while loading originals in the background with a centered circular loading indicator per page; remembers your preferred vertical scroll or horizontal paging mode; adds separate options in the More menu to save the current page or all pages.\n• Multi-Page Thumbnail Scrubber Polish: Redesigned the bottom frosted thumbnail bar with concentric rounded clipping so items stay cleanly inside the pill, and fixed quick page jumping across both vertical scroll and horizontal paging modes.\n• Full Pixiv Novel Markup Support: Renders ruby annotations, emphasis marks, bold, italic, chapter headings with interactive table-of-contents entries, page breaks, in-novel page jumps, external links, and embedded uploaded or Pixiv illustrations (including specific page references), while preserving custom author-authored indentation.\n• Redesigned Novel Reader Toolbar &amp; Progress Controls: Replaced the persistent side scrubber with a hideable bottom 100-step progress slider paired with step buttons, relative drag control, and a floating percentage bubble to avoid system back-gesture conflicts; added a labeled bottom floating toolbar for one-handed access to TOC, Bookmark, Style, and Scroll/Paged switching with unified frosted glass visuals.\n• Paged Reader Footer &amp; Precise Resume: Removed excess bottom spacing in paged mode and added a truncated novel title on the bottom left alongside the page number on the bottom right; improved exact intra-paragraph reading position restoration.\n🐛 Bug Fixes\n• Fixed grey rectangular mask artifacts appearing around the reader bars and progress bubble when toggling immersive reading mode.\n• Fixed vertical feed scrolling being blocked in the empty margins on the left and right sides of the Home bottom navigation bar.\n• Fixed bottom navigation bar icons flickering multiple times when jumping across non-adjacent tabs in History and Author pages.</string>
 </resources>

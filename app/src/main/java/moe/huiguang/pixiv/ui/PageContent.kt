@@ -100,6 +100,7 @@ fun PageContent(
                 api = container.api,
                 cache = container.artworkCache,
                 downloads = container.downloads,
+                settings = container.settings,
                 onBack = onBack,
             )
 
@@ -115,6 +116,8 @@ fun PageContent(
                 onOpenSeries = { seriesId, startId ->
                     onOpen(Route.Series("novel", seriesId, startId))
                 },
+                onOpenWork = { kind, id -> onOpen(Route.Detail(kind, id)) },
+                onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
             )
 
             is Route.Series -> SeriesScreen(

@@ -3,7 +3,10 @@ package moe.huiguang.pixiv.data
 import moe.huiguang.pixiv.data.model.NovelBlock
 import moe.huiguang.pixiv.data.model.NovelBlocks
 import moe.huiguang.pixiv.data.model.NovelImage
+import moe.huiguang.pixiv.data.model.NovelSpan
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -76,5 +79,114 @@ class NovelBlocksTest {
         assertEquals("前文", (blocks[3] as NovelBlock.Paragraph).text)
         assertEquals("555", (blocks[4] as NovelBlock.Image).imageId)
         assertEquals("后文", (blocks[5] as NovelBlock.Paragraph).text)
+    }
+
+    @Test
+    fun `rich inline tags ruby emphasis bold italic jump and jumpuri are parsed cleanly`() {
+        val body = listOf(
+            "[[rb:彼方 > かなた]]と｜夜空《よぞら》",
+            "[[emphasismark:重要 > ・]]と《《強調》》",
+            "[b:太字]と[i:斜体]",
+            "[jump:2]と[[jumpuri:次話へ > https://www.pixiv.net/novel/show.php?id=99]]",
+            "[newpage]",
+            "[pixivimage:12345678-3]",
+        ).joinToString("\n")
+        val blocks = NovelBlocks.build(body, emptyMap())
+
+        val line1 = blocks[0] as NovelBlock.Paragraph
+        assertEquals(
+            listOf(
+                NovelSpan.Ruby("彼方", "かなた"),
+                NovelSpan.Text("と"),
+                NovelSpan.Ruby("夜空", "よぞら"),
+            ),
+            line1.spans,
+        )
+
+        val line2 = blocks[1] as NovelBlock.Paragraph
+        assertEquals(
+            listOf(
+                NovelSpan.EmphasisMark("重要", "・"),
+                NovelSpan.Text("と"),
+                NovelSpan.EmphasisMark("強調", "﹅"),
+            ),
+            line2.spans,
+        )
+
+        val line3 = blocks[2] as NovelBlock.Paragraph
+        assertEquals(
+            listOf(
+                NovelSpan.Text("太字", bold = true),
+                NovelSpan.Text("と"),
+                NovelSpan.Text("斜体", italic = true),
+            ),
+            line3.spans,
+        )
+
+        val line4 = blocks[3] as NovelBlock.Paragraph
+        assertEquals(
+            listOf(
+                NovelSpan.JumpPage(2),
+                NovelSpan.Text("と"),
+                NovelSpan.JumpUri("次話へ", "https://www.pixiv.net/novel/show.php?id=99"),
+            ),
+            line4.spans,
+        )
+
+        assertEquals(NovelBlock.PageBreak, blocks[4])
+        assertEquals(5, NovelBlocks.blockIndexForSectionPage(blocks, 2))
+        assertNull(NovelBlocks.blockIndexForSectionPage(blocks, 3))
+
+        val img = blocks[5] as NovelBlock.Image
+        assertEquals("12345678-3", img.imageId)
+        assertEquals("12345678", img.pixivIllustId)
+        assertEquals(3, img.pixivPage)
+    }
+
+    @Test
+    fun `stream of consciousness leading whitespace is preserved without breaking plain auto-indent`() {
+        val consciousBody = listOf(
+            "　はっきり",
+            "　　　　　　　　　　　聞こえる……。",
+            "「恐怖、反発……」",
+            "　でも　よくわからない……。",
+        ).joinToString("\n")
+        val consciousBlocks = NovelBlocks.build(consciousBody, emptyMap())
+        assertTrue(NovelBlocks.hasExplicitAuthorIndentation(consciousBlocks))
+
+        val p0 = consciousBlocks[0] as NovelBlock.Paragraph
+        val p1 = consciousBlocks[1] as NovelBlock.Paragraph
+        val p2 = consciousBlocks[2] as NovelBlock.Paragraph
+        assertEquals("　", p0.leadingWhitespace)
+        assertEquals("はっきり", p0.text)
+        assertEquals("　".repeat(11), p1.leadingWhitespace)
+        assertEquals("　".repeat(11), NovelBlocks.resolveIndentPrefix(p1, indentSetting = true, hasExplicitAuthorIndent = true))
+        // Dialogue flush-left line in an author-indented work stays at col 0
+        assertEquals("", NovelBlocks.resolveIndentPrefix(p2, indentSetting = true, hasExplicitAuthorIndent = true))
+
+        // Plain unindented novel keeps normal auto-indent toggle behavior
+        val plainBlocks = NovelBlocks.build("第一段\n第二段", emptyMap())
+        assertFalse(NovelBlocks.hasExplicitAuthorIndentation(plainBlocks))
+        val plainP0 = plainBlocks[0] as NovelBlock.Paragraph
+        assertEquals("\u3000\u3000", NovelBlocks.resolveIndentPrefix(plainP0, indentSetting = true, hasExplicitAuthorIndent = false))
+        assertEquals("", NovelBlocks.resolveIndentPrefix(plainP0, indentSetting = false, hasExplicitAuthorIndent = false))
+    }
+
+    @Test
+    fun `plain text fast path preserves unmatched brackets while markup still parses`() {
+        val plainSpans = NovelBlocks.parseInlineSpans("今日は [普通] と 【括弧】 のみの会話です")
+        assertEquals(listOf(NovelSpan.Text("今日は [普通] と 【括弧】 のみの会話です")), plainSpans)
+
+        val richSpans = NovelBlocks.parseInlineSpans("[[rb:漢字 > かんじ]]と《《重要》》と[b:太字]")
+        assertEquals(
+            listOf(
+                NovelSpan.Ruby("漢字", "かんじ"),
+                NovelSpan.Text("と"),
+                NovelSpan.EmphasisMark("重要", "﹅"),
+                NovelSpan.Text("と"),
+                NovelSpan.Text("太字", bold = true),
+            ),
+            richSpans,
+        )
     }
 }

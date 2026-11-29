@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,12 +20,16 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
@@ -34,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,7 +50,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -150,6 +159,9 @@ fun AppRoot(container: AppContainer) {
         ),
     )
 
+    var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var navCapsuleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
     // Single pageBackdrop sibling for TopChrome and NavigationBar relying on COUI's
     // native in-window RenderNode dependency tracking, paired with a static flat
     // sibling backdrop for static chrome buttons (e.g. HomeTopChrome's More button).
@@ -157,7 +169,55 @@ fun AppRoot(container: AppContainer) {
         Modifier
             .fillMaxSize()
             .background(colors.background)
-            .windowInsetsPadding(horizontalInsets),
+            .windowInsetsPadding(horizontalInsets)
+            .onGloballyPositioned { rootCoords = it }
+            .pointerInput(items.size) {
+                // Observe double-taps on the NavigationBar's centered capsule from the root
+                // Initial pass without adding any pointerInput overlay beside the capsule, so
+                // left/right side margins around NavigationBar stay 100% pass-through to feeds
+                // while NavigationBar itself continues to receive all taps & horizontal drags.
+                val slop = viewConfiguration.touchSlop
+                val maxDoubleTapMs = 400L
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val root = rootCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                    val capsule = navCapsuleCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                    val rect = root.localBoundingBoxOf(capsule, clipBounds = false)
+                    val downPos = down.position
+                    if (!rect.contains(downPos)) return@awaitEachGesture
+                    var dragged = false
+                    var upPos = downPos
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if ((change.position - downPos).getDistance() > slop) {
+                            dragged = true
+                        }
+                        upPos = change.position
+                        if (!change.pressed) break
+                    }
+                    if (!dragged && rect.width > 0f && rect.contains(upPos)) {
+                        val relX = (upPos.x - rect.left) / rect.width
+                        val tappedTab = (relX * items.size).toInt().coerceIn(0, items.lastIndex)
+                        val current = latestPage
+                        if (tappedTab == current) {
+                            val now = SystemClock.uptimeMillis()
+                            if (lastTapTab == current && now - lastTapAt <= maxDoubleTapMs) {
+                                lastTapAt = 0L
+                                lastTapTab = -1
+                                scrollToTopTicks[current] = scrollToTopTicks[current] + 1
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else {
+                                lastTapAt = now
+                                lastTapTab = current
+                            }
+                        } else {
+                            lastTapAt = 0L
+                            lastTapTab = -1
+                        }
+                    }
+                }
+            },
     ) {
         Box(
             Modifier
@@ -240,58 +300,14 @@ fun AppRoot(container: AppContainer) {
 
         val isLandscapeSplit = rememberIsLandscapeSplit()
         val navBarNode: @Composable BoxScope.() -> Unit = {
+            val density = LocalDensity.current
+            val bottomMargin = if (WindowInsets.tappableElement.getBottom(density) > 0) 0.dp else 8.dp
+            val maxMenuWidth = 24.dp + 70.dp * items.size + 8.dp * (items.size - 1)
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-                    .pointerInput(items.size) {
-                        val slop = viewConfiguration.touchSlop
-                        val maxDoubleTapMs = 400L
-                        val menuMaxPx = 250.dp.toPx()
-                        val sideReservePx = 168.dp.toPx()
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            val downPos = down.position
-                            var dragged = false
-                            var upPos = downPos
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if ((change.position - downPos).getDistance() > slop) {
-                                    dragged = true
-                                }
-                                upPos = change.position
-                                if (!change.pressed) break
-                            }
-                            if (!dragged) {
-                                val menuWidthPx = minOf(
-                                    (size.width - sideReservePx).coerceAtLeast(1f),
-                                    menuMaxPx,
-                                )
-                                val relX = (upPos.x - (size.width - menuWidthPx) * 0.5f) / menuWidthPx
-                                if (relX in 0f..1f) {
-                                    val tappedTab = (relX * items.size).toInt().coerceIn(0, items.lastIndex)
-                                    val current = latestPage
-                                    if (tappedTab == current) {
-                                        val now = SystemClock.uptimeMillis()
-                                        if (lastTapTab == current && now - lastTapAt <= maxDoubleTapMs) {
-                                            lastTapAt = 0L
-                                            lastTapTab = -1
-                                            scrollToTopTicks[current] = scrollToTopTicks[current] + 1
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        } else {
-                                            lastTapAt = now
-                                            lastTapTab = current
-                                        }
-                                    } else {
-                                        lastTapAt = 0L
-                                        lastTapTab = -1
-                                    }
-                                }
-                            }
-                        }
-                    },
+                    .padding(bottom = 8.dp),
             ) {
                 NavigationBar(
                     backdrop = pageBackdrop,
@@ -299,6 +315,30 @@ fun AppRoot(container: AppContainer) {
                     selectedIndex = page,
                     onSelection = { page = it },
                 )
+                // Layout-only bounds tracker aligned over the center capsule (no pointerInput)
+                // so neither left/right side margins nor NavigationBar itself are intercepted.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + bottomMargin),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BoxWithConstraints(
+                        Modifier
+                            .widthIn(max = maxMenuWidth + 136.dp)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val menuWidth = (maxWidth - 136.dp).coerceAtLeast(0.dp)
+                        Box(
+                            Modifier
+                                .width(menuWidth)
+                                .height(56.dp)
+                                .onGloballyPositioned { navCapsuleCoords = it },
+                        )
+                    }
+                }
             }
         }
 

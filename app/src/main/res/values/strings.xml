@@ -100,8 +100,11 @@
     <string name="detail_action_browser">浏览器打开</string>
     <string name="detail_action_view_image">查看大图</string>
     <string name="viewer_save">保存</string>
+    <string name="viewer_save_current">保存当前页</string>
     <string name="viewer_saved">已保存到 %1$s</string>
     <string name="viewer_save_failed">保存失败</string>
+    <string name="viewer_loading_original">正在加载原图…</string>
+    <string name="viewer_page_thumb_desc">第 %1$d 页</string>
     <string name="viewer_mode_horizontal">切换为左右翻页</string>
     <string name="viewer_mode_vertical">切换为上下滑动</string>
     <string name="novel_title">小说 %1$s</string>
@@ -206,6 +209,10 @@
     <string name="reader_page_turn_scroll">滚动</string>
     <string name="reader_mode_paged">翻页阅读</string>
     <string name="reader_mode_scroll">滚动阅读</string>
+    <string name="reader_jump_page">第 %1$d 页</string>
+    <string name="reader_jump_out_of_range">未找到第 %1$d 页</string>
+    <string name="reader_progress_prev_step">后退进度</string>
+    <string name="reader_progress_next_step">前进进度</string>
     <string name="home_section_pixivision">特辑</string>
     <string name="pixivision_title">特辑</string>
     <string name="pixivision_works_empty">暂无特辑作品</string>
@@ -386,5 +393,5 @@
     <string name="detail_author_other_works">作者的其他作品</string>
     <string name="detail_related_works">相关作品</string>
     <string name="detail_current_work">当前</string>
-    <string name="update_current_release_notes">绘光 v0.1.6 更新说明\n✨ 新增与优化\n• 平板与横屏大屏适配：全应用支持中屏与横屏自适应布局，瀑布流支持多列展示；作品详情、小说详情、作者主页与 Pixivision 特辑页支持双栏分栏浏览，特辑页右侧支持双列作品卡片。\n• 顶部导航与惯用左手优化：横屏状态下，首页、作者页、历史页、收藏页与搜索结果页的分类切换均改为顶栏悬浮自适应控件；首页、作品详情页及顶栏分类控件支持联动「惯用左手」设置调整左右布局，并同步更新该选项的说明文案。\n• 竖屏导航重构：历史页、收藏页与作者主页在竖屏状态下改用底部悬浮导航栏切换分类，同时在作者主页分类位置新增「作者的作品」小标题；横屏保留空白区域左右滑动切换分类。\n• 异常提示与界面升级：升级 UI 组件库至新版本；为 HTTP 429 频率限制及加载异常页面补充提示说明，触发异常时自动暂停请求，并为蓝色「重试」按钮补全凝光视效。\n• 隐私与安全强化：增强网络请求边界与登录页临时数据清理，进一步保护账号会话与本地存储安全。\n🐛 问题修复\n• 修复历史与收藏页面中左滑卡片显示操作按钮时触发全屏左右偏移的问题，确保在作品卡片上滑动不再误触切换分类。\n• 修复历史与收藏页面在竖屏状态下顶部标题栏被裁剪的问题，恢复悬浮磨砂顶栏效果。\n• 修复搜索结果页反复闪烁「正在载入」或协程取消提示，并因此频繁并发请求导致账号触发频率限制的问题。</string>
+    <string name="update_current_release_notes">绘光 v0.1.7 更新说明\n✨ 新增与优化\n• 大图查看器体验升级：打开大图时先展示预览图并后台加载原图，原图加载期间每页居中显示圆形加载指示器；支持记忆上下滑动 / 左右翻页阅读模式偏好；「更多」菜单支持单独保存当前页或保存全部页面。\n• 多图底部缩略图切换条优化：采用与简介卡片一致的同心圆角磨砂样式并修正边缘裁切，上下滑动与左右翻页模式下均支持点击任意页码缩略图即时跳转。\n• 小说完整原生排版支持：支持 Pixiv 振假名（注音）、着重号（旁点）、粗体、斜体、章节目录、强制分页、页内跳转、外部超链接，以及内嵌本地图片和 Pixiv 站内指定页码插画预览；保留作者原有的缩进排版样式。\n• 小说阅读器工具栏与进度条重构：将进度条调整至底部并改为非点击常驻的 100 档步进滑块与左右微调按钮，按住拖动时支持相对平滑调节并浮现百分比气泡，降低与侧滑返回手势的冲突；新增带文字标签的底部悬浮工具栏，方便单手操作「目录 / 书签 / 外观 / 翻页·滚动」切换，并统一工具栏、进度条与顶栏的毛玻璃凝光视效。\n• 翻页阅读底部信息优化与精准续读：取消翻页模式正文对底部功能区的多余避让，在左下角显示超长自动省略的小说标题、右下角显示页码；优化退出重进后的段落内精确位置恢复。\n🐛 问题修复\n• 修复小说阅读器点击收起顶部栏与底部工具栏时周围出现灰色方形遮罩的问题。\n• 修复首页底部导航栏左右两侧留白区域无法上下滑动页面列表的问题。\n• 修复「历史」与「作者」页面竖屏跨标签切换分类时，导航栏图标发生多次闪烁的问题。</string>
 </resources>

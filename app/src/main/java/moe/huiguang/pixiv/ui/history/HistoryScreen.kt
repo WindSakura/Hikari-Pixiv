@@ -95,10 +95,18 @@ fun HistoryScreen(
     var savedFilter by rememberSaveable { mutableIntStateOf(0) }
     val pagerState = rememberPagerState(initialPage = savedFilter, pageCount = { 4 })
     val filter by remember { derivedStateOf { pagerState.currentPage } }
+    // Keep NavigationBar selection locked to the user's committed destination during multi-page
+    // animateScrollToPage transitions so intermediate pages never flicker their selected icons.
+    var selectedNavTab by rememberSaveable { mutableIntStateOf(savedFilter) }
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }
+        snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }
             .distinctUntilChanged()
-            .collect { savedFilter = it }
+            .collect { (scrolling, settled) ->
+                savedFilter = settled
+                if (!scrolling) {
+                    selectedNavTab = settled
+                }
+            }
     }
 
     val swipeController = remember { SwipeRevealController() }
@@ -238,8 +246,9 @@ fun HistoryScreen(
                 NavigationBar(
                     backdrop = backdrop,
                     items = navItems,
-                    selectedIndex = filter,
+                    selectedIndex = selectedNavTab,
                     onSelection = { target ->
+                        selectedNavTab = target
                         scope.launch { pagerState.animateScrollToPage(target) }
                     },
                 )
@@ -250,8 +259,9 @@ fun HistoryScreen(
             {
                 FloatingSegmentedControl(
                     labels = filterLabels,
-                    selectedIndex = filter,
+                    selectedIndex = selectedNavTab,
                     onSelected = { target ->
+                        selectedNavTab = target
                         scope.launch { pagerState.animateScrollToPage(target) }
                     },
                     backdrop = backdrop,

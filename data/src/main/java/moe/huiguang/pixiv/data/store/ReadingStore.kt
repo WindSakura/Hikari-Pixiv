@@ -63,6 +63,9 @@ class ReadingStore(
                     put("total", m.totalBlocks)
                     put("at", m.updatedAt)
                     put("bookmarked", m.bookmarked)
+                    if (m.inBlockFraction > 0f) {
+                        put("sub", m.inBlockFraction.coerceIn(0f, 0.999f).toDouble())
+                    }
                 },
             )
         }
@@ -88,6 +91,7 @@ class ReadingStore(
                             totalBlocks = o.optInt("total"),
                             updatedAt = o.optLong("at"),
                             bookmarked = o.optBoolean("bookmarked"),
+                            inBlockFraction = o.optDouble("sub", 0.0).toFloat().coerceIn(0f, 0.999f),
                         ),
                     )
                 }

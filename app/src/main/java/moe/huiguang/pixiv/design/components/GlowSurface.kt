@@ -53,10 +53,12 @@ import com.itos.coui.effect.couiFloatingSurface
 import com.itos.coui.effect.couiToolbarFeedback
 import com.itos.coui.effect.rememberCouiSpotlight
 import com.itos.coui.floatingactionbutton.CouiFabDefaults
+import com.itos.coui.floatingtoolbar.CouiFloatingToolbarDefaults
 import com.itos.coui.motion.couiPressMotion
 import com.itos.coui.motion.couiTouchMotion
 import com.itos.coui.motion.rememberCouiPressMotion
 import com.itos.coui.motion.rememberCouiTouchMotion
+import com.itos.coui.navigation.CouiNavigationBarDefaults
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
@@ -89,6 +91,8 @@ fun GlowSurface(
     blurRadius: Float = 0f,
     /** Light theme only: white frosted glass instead of the grey toolbar tint. */
     whiteGlass: Boolean = false,
+    /** Uses exact COUI FloatingToolbar material/blur/shadow parity when paired with FloatingToolbar. */
+    toolbarGlass: Boolean = false,
     /** Non-null paints a coloured FAB material (e.g. the selected mode chip). */
     colored: Color? = null,
     interactive: Boolean = true,
@@ -103,12 +107,22 @@ fun GlowSurface(
     val density = LocalDensity.current
     val contour = LocalCouiContourGlowEnabled.current
     val themeTint = CouiTheme.materialTintFor(dark)
+    val toolbarStyle = if (toolbarGlass) CouiFloatingToolbarDefaults.style(dark) else null
+    val actionGlassStyle = if (toolbarGlass) CouiNavigationBarDefaults.transparentActionStyle(dark) else null
     var bounds by remember { mutableStateOf(IntSize.Zero) }
     // Wide surfaces are capsules, square ones are circles; this also drives the
     // material's stroke type the same way TopAppBarButton decides it.
     val capsule = bounds.width != bounds.height
-    val material = remember(dark, capsule, search, colored, themeTint, density, blurRadius, whiteGlass) {
+    val material = remember(dark, capsule, search, colored, themeTint, density, blurRadius, whiteGlass, toolbarGlass, toolbarStyle) {
         when {
+            toolbarStyle != null -> {
+                toolbarStyle.material.copy(
+                    strokeType = if (capsule) 1 else 2,
+                    extension = with(density) { 4.dp.roundToPx() },
+                    blurRadius = if (blurRadius > 0f) blurRadius else toolbarStyle.material.blurRadius,
+                )
+            }
+
             whiteGlass && !dark -> {
                 // Match the white glass of the standard COUI top bar: an almost
                 // opaque white frost over the blurred backdrop, not a grey tint.
@@ -145,8 +159,10 @@ fun GlowSurface(
             }
         }
     }
-    val shadow = remember(dark, capsule, search, colored, density, contour) {
-        if (colored != null) {
+    val shadow = remember(dark, capsule, search, colored, density, contour, toolbarGlass, toolbarStyle, actionGlassStyle) {
+        if (toolbarStyle != null) {
+            if (capsule) toolbarStyle.shadow else checkNotNull(actionGlassStyle).shadow
+        } else if (colored != null) {
             CouiFabDefaults.shadow(colored, density.density, contour)
         } else {
             CouiTopAppBarButtonDefaults.shadow(

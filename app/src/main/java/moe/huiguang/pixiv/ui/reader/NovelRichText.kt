@@ -1,0 +1,256 @@
+package moe.huiguang.pixiv.ui.reader
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import moe.huiguang.pixiv.data.model.NovelBlock
+import moe.huiguang.pixiv.data.model.NovelSpan
+import java.text.BreakIterator
+import java.util.Locale
+
+internal data class RenderedParagraph(
+    val text: AnnotatedString,
+    val inlineContent: Map<String, InlineTextContent>,
+    val placeholders: List<AnnotatedString.Range<Placeholder>>,
+)
+
+internal fun buildRenderedParagraph(
+    paragraph: NovelBlock.Paragraph,
+    indentPrefix: String,
+    fontSizeSp: Int,
+    baseWeight: Int,
+    bodyStyle: TextStyle,
+    accent: Color,
+    jumpPageFormatter: (Int) -> String,
+    density: Density,
+    measurer: TextMeasurer,
+    onJumpPage: (Int) -> Unit,
+    onJumpUri: (String) -> Unit,
+): RenderedParagraph {
+    val spans = paragraph.spans
+    val isPlainTextOnly = spans.all { it is NovelSpan.Text && !it.bold && !it.italic }
+    if (isPlainTextOnly) {
+        val plain = buildString {
+            append(indentPrefix)
+            spans.forEach { append((it as NovelSpan.Text).text) }
+        }
+        return RenderedParagraph(
+            text = AnnotatedString(plain),
+            inlineContent = emptyMap(),
+            placeholders = emptyList(),
+        )
+    }
+
+    val inlineContent = LinkedHashMap<String, InlineTextContent>()
+    val placeholders = ArrayList<AnnotatedString.Range<Placeholder>>()
+    val inlineBaseStyle = bodyStyle.copy(lineHeight = TextUnit.Unspecified)
+    val rubySizeSp = (fontSizeSp * 0.46f).coerceAtLeast(7f)
+    val rubyStyle = bodyStyle.copy(
+        fontSize = rubySizeSp.sp,
+        lineHeight = (rubySizeSp * 1.15f).sp,
+        fontWeight = FontWeight.Normal,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+    )
+    val boldWeight = if (baseWeight >= 700) FontWeight.ExtraBold else FontWeight.Bold
+    val linkStyle = TextLinkStyles(
+        style = SpanStyle(
+            color = accent,
+            fontWeight = FontWeight.Medium,
+            textDecoration = TextDecoration.Underline,
+        ),
+    )
+    val rubyExtraWidthPx = with(density) { 2.dp.roundToPx() }
+    var inlineIndex = 0
+
+    fun AnnotatedString.Builder.appendStackedInline(
+        topText: String,
+        bottomText: String,
+        alternateText: String,
+    ) {
+        val id = "nr_${inlineIndex++}"
+        val baseMeasured = measurer.measure(
+            text = bottomText,
+            style = inlineBaseStyle,
+            maxLines = 1,
+            softWrap = false,
+        )
+        val topMeasured = measurer.measure(
+            text = topText,
+            style = rubyStyle,
+            maxLines = 1,
+            softWrap = false,
+        )
+        val boxWidthPx = maxOf(baseMeasured.size.width, topMeasured.size.width) + rubyExtraWidthPx
+        val boxHeightPx = baseMeasured.size.height + topMeasured.size.height
+        val placeholder = with(density) {
+            Placeholder(
+                width = boxWidthPx.toSp(),
+                height = boxHeightPx.toSp(),
+                placeholderVerticalAlign = PlaceholderVerticalAlign.TextBottom,
+            )
+        }
+        val start = length
+        appendInlineContent(id, alternateText)
+        val end = length
+        placeholders += AnnotatedString.Range(placeholder, start, end)
+        inlineContent[id] = InlineTextContent(placeholder) {
+            StackedAnnotationText(
+                topText = topText,
+                bottomText = bottomText,
+                topStyle = rubyStyle,
+                bottomStyle = inlineBaseStyle,
+            )
+        }
+    }
+
+    val annotated = buildAnnotatedString {
+        if (indentPrefix.isNotEmpty()) {
+            append(indentPrefix)
+        }
+        spans.forEach { span ->
+            when (span) {
+                is NovelSpan.Text -> {
+                    if (!span.bold && !span.italic) {
+                        append(span.text)
+                    } else {
+                        withStyle(
+                            SpanStyle(
+                                fontWeight = if (span.bold) boldWeight else null,
+                                fontStyle = if (span.italic) FontStyle.Italic else null,
+                            ),
+                        ) {
+                            append(span.text)
+                        }
+                    }
+                }
+
+                is NovelSpan.Ruby -> {
+                    appendStackedInline(
+                        topText = span.ruby,
+                        bottomText = span.base,
+                        alternateText = "${span.base}(${span.ruby})",
+                    )
+                }
+
+                is NovelSpan.EmphasisMark -> {
+                    val graphemes = splitGraphemes(span.text)
+                    graphemes.forEach { ch ->
+                        if (ch.isBlank()) {
+                            append(ch)
+                        } else {
+                            appendStackedInline(
+                                topText = span.mark,
+                                bottomText = ch,
+                                alternateText = ch,
+                            )
+                        }
+                    }
+                }
+
+                is NovelSpan.JumpPage -> {
+                    val label = jumpPageFormatter(span.page)
+                    withLink(
+                        LinkAnnotation.Clickable(
+                            tag = "jump:${span.page}",
+                            styles = linkStyle,
+                            linkInteractionListener = { onJumpPage(span.page) },
+                        ),
+                    ) {
+                        append(label)
+                    }
+                }
+
+                is NovelSpan.JumpUri -> {
+                    withLink(
+                        LinkAnnotation.Clickable(
+                            tag = "uri:${span.url}",
+                            styles = linkStyle,
+                            linkInteractionListener = { onJumpUri(span.url) },
+                        ),
+                    ) {
+                        append(span.label)
+                    }
+                }
+            }
+        }
+    }
+
+    return RenderedParagraph(
+        text = annotated,
+        inlineContent = inlineContent,
+        placeholders = placeholders,
+    )
+}
+
+@Composable
+private fun StackedAnnotationText(
+    topText: String,
+    bottomText: String,
+    topStyle: TextStyle,
+    bottomStyle: TextStyle,
+) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Bottom,
+        ) {
+            BasicText(
+                text = topText,
+                style = topStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
+            BasicText(
+                text = bottomText,
+                style = bottomStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+private fun splitGraphemes(text: String): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
+    iterator.setText(text)
+    val result = ArrayList<String>(text.length)
+    var start = iterator.first()
+    var end = iterator.next()
+    while (end != BreakIterator.DONE) {
+        result += text.substring(start, end)
+        start = end
+        end = iterator.next()
+    }
+    return result
+}

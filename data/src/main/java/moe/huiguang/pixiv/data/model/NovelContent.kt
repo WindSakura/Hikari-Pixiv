@@ -1,24 +1,79 @@
 package moe.huiguang.pixiv.data.model
 
 /**
- * One renderable unit of a novel body.
+ * Inline formatting runs inside a [NovelBlock.Paragraph].
  *
- * Pixiv returns the whole body as plain text with lightweight markup:
- * - `[chapter:Title]` for chapter headings
- * - `[newpage]` for page breaks
- * - `[uploadedimage:ID]` / `[pixivimage:ID]` for embedded illustrations
- * - `[[rb:Text > Ruby]]` and `[[jumpuri:Label > URL]]` inline tags
+ * Pixiv novel markup is non-nesting and single-line inside each tag:
+ * - `[[rb:Base > Ruby]]` and Aozora-style `｜Base《Ruby》`
+ * - `[[emphasismark:Text > Mark]]` and `《《Text》》`
+ * - `[b:Bold]` / `[i:Italic]`
+ * - `[jump:Page]` (1-based `[newpage]` section jump)
+ * - `[[jumpuri:Label > https://...]]`
+ */
+sealed interface NovelSpan {
+    data class Text(
+        val text: String,
+        val bold: Boolean = false,
+        val italic: Boolean = false,
+    ) : NovelSpan
+
+    data class Ruby(
+        val base: String,
+        val ruby: String,
+    ) : NovelSpan
+
+    data class EmphasisMark(
+        val text: String,
+        val mark: String = DEFAULT_EMPHASIS_MARK,
+    ) : NovelSpan
+
+    data class JumpPage(
+        val page: Int,
+    ) : NovelSpan
+
+    data class JumpUri(
+        val label: String,
+        val url: String,
+    ) : NovelSpan
+
+    companion object {
+        const val DEFAULT_EMPHASIS_MARK = "﹅"
+    }
+}
+
+/**
+ * One renderable unit of a novel body.
  */
 sealed interface NovelBlock {
 
     /** A `[chapter:Title]` section heading. */
     data class Chapter(val title: String) : NovelBlock
 
-    /** [first] marks the first chunk of a paragraph — only that one gets the indent. */
-    data class Paragraph(val text: String, val first: Boolean) : NovelBlock
+    /**
+     * One text paragraph (or chunk of an ultra-long paragraph).
+     *
+     * [leadingWhitespace] preserves author-authored horizontal spacing (e.g. staggered
+     * stream-of-consciousness indentation) so it is never
+     * flattened to uniform 2-em indents or zeroed out.
+     */
+    data class Paragraph(
+        val text: String,
+        val first: Boolean,
+        val leadingWhitespace: String = "",
+        val spans: List<NovelSpan> = if (text.isEmpty()) emptyList() else listOf(NovelSpan.Text(text)),
+    ) : NovelBlock
 
-    /** [image] is `null` when the id has no entry in `textEmbeddedImages`. */
-    data class Image(val imageId: String, val image: NovelImage?) : NovelBlock
+    /**
+     * An embedded `[uploadedimage:ID]` or `[pixivimage:ID(-PAGE)]` illustration.
+     * For `[pixivimage:...]` references not pre-populated in `NovelDetail.embeddedImages`,
+     * [pixivIllustId] and 1-based [pixivPage] allow lazy resolution via `illustPages`.
+     */
+    data class Image(
+        val imageId: String,
+        val image: NovelImage?,
+        val pixivIllustId: String? = null,
+        val pixivPage: Int = 1,
+    ) : NovelBlock
 
     /** A `[newpage]` separator between sections. */
     data object PageBreak : NovelBlock
@@ -26,12 +81,29 @@ sealed interface NovelBlock {
 
 object NovelBlocks {
 
-    private val imageMarker = Regex("""\[(?:uploadedimage|pixivimage):(\d+)]""")
+    private val imageMarker = Regex("""\[(uploadedimage|pixivimage):(\d+)(?:-(\d+))?]""")
     private val chapterMarker = Regex("""^\[chapter:(.+)]$""")
     private val newPageMarker = Regex("""^\[newpage]$""")
-    private val jumpMarker = Regex("""\[jump:\d+]""")
-    private val rubyMarker = Regex("""\[\[rb:([^>\]]+?)\s*>\s*([^\]]+?)]]""")
-    private val jumpUriMarker = Regex("""\[\[jumpuri:([^>\]]+?)\s*>\s*[^\]]+?]]""")
+
+    private val rubyMarker = Regex("""\[\[rb:([^>\r\n\]]+?)\s*>\s*([^\r\n\]]+?)]]""")
+    private val emphasisMarker = Regex("""\[\[emphasismark:([^>\r\n\]]+?)(?:\s*>\s*([^\r\n\]]+?))?]]""")
+    private val jumpUriMarker = Regex("""\[\[jumpuri:([^>\r\n\]]+?)\s*>\s*(https?://[^\r\n\]]+?)]]""", RegexOption.IGNORE_CASE)
+    private val jumpPageMarker = Regex("""\[jump:(\d+)]""")
+    private val boldMarker = Regex("""\[b:([^\r\n\]]+?)]""")
+    private val italicMarker = Regex("""\[i:([^\r\n\]]+?)]""")
+    private val shorthandEmphasisMarker = Regex("""《《([^\r\n《》]+?)》》""")
+    private val shorthandRubyMarker = Regex("""[｜|]([^\r\n｜|《》]+?)《([^\r\n《》]+?)》""")
+
+    private enum class InlineTokenKind(val priority: Int) {
+        RUBY(0),
+        EMPHASIS(0),
+        JUMP_URI(0),
+        SHORTHAND_EMPHASIS(1),
+        SHORTHAND_RUBY(2),
+        JUMP_PAGE(3),
+        BOLD(4),
+        ITALIC(4),
+    }
 
     /**
      * @param chunkSize long paragraphs are cut so the reader never lays out a
@@ -45,70 +117,346 @@ object NovelBlocks {
         if (content.isEmpty()) return emptyList()
         val blocks = ArrayList<NovelBlock>()
         content.split('\n').forEach { rawLine ->
-            val line = rawLine.trimEnd('\r').trim()
-            if (line.isEmpty()) return@forEach
+            val noCr = rawLine.trimEnd('\r')
+            val leadingCount = countLeadingWhitespace(noCr)
+            val bodyAfterLead = noCr.substring(leadingCount).trimEnd()
+            if (bodyAfterLead.isEmpty()) return@forEach
 
-            if (newPageMarker.matches(line)) {
+            if (newPageMarker.matches(bodyAfterLead)) {
                 blocks += NovelBlock.PageBreak
                 return@forEach
             }
 
-            chapterMarker.matchEntire(line)?.let { match ->
-                val title = cleanInline(match.groupValues[1].trim())
+            chapterMarker.matchEntire(bodyAfterLead)?.let { match ->
+                val title = match.groupValues[1].trim()
                 if (title.isNotEmpty()) blocks += NovelBlock.Chapter(title)
                 return@forEach
             }
 
-            val matches = imageMarker.findAll(line).toList()
+            val leadingWhitespace = normalizeLeadingWhitespace(noCr.substring(0, leadingCount))
+            val matches = imageMarker.findAll(bodyAfterLead).toList()
             if (matches.isEmpty()) {
-                appendParagraph(blocks, cleanInline(line), chunkSize)
+                appendParagraph(blocks, leadingWhitespace, parseInlineSpans(bodyAfterLead), chunkSize)
                 return@forEach
             }
 
             var cursor = 0
+            var usedLeading = false
             matches.forEach { match ->
                 if (match.range.first > cursor) {
-                    val before = cleanInline(line.substring(cursor, match.range.first).trim())
-                    if (before.isNotEmpty()) appendParagraph(blocks, before, chunkSize)
+                    val before = bodyAfterLead.substring(cursor, match.range.first).trimEnd()
+                    if (before.isNotEmpty()) {
+                        val lead = if (!usedLeading) leadingWhitespace else ""
+                        usedLeading = true
+                        appendParagraph(blocks, lead, parseInlineSpans(before), chunkSize)
+                    }
                 }
-                val id = match.groupValues[1]
-                blocks += NovelBlock.Image(id, images[id])
+                val kind = match.groupValues[1]
+                val targetId = match.groupValues[2]
+                val pageStr = match.groupValues[3]
+                if (kind == "pixivimage") {
+                    val page = (pageStr.toIntOrNull() ?: 1).coerceAtLeast(1)
+                    val key = if (pageStr.isNotEmpty()) "$targetId-$page" else targetId
+                    val resolved = images[key] ?: if (page == 1) images[targetId] else null
+                    blocks += NovelBlock.Image(
+                        imageId = key,
+                        image = resolved,
+                        pixivIllustId = targetId,
+                        pixivPage = page,
+                    )
+                } else {
+                    blocks += NovelBlock.Image(imageId = targetId, image = images[targetId])
+                }
                 cursor = match.range.last + 1
             }
-            if (cursor < line.length) {
-                val tail = cleanInline(line.substring(cursor).trim())
-                if (tail.isNotEmpty()) appendParagraph(blocks, tail, chunkSize)
+            if (cursor < bodyAfterLead.length) {
+                val tail = bodyAfterLead.substring(cursor).trimEnd()
+                if (tail.isNotEmpty()) {
+                    val lead = if (!usedLeading) leadingWhitespace else ""
+                    appendParagraph(blocks, lead, parseInlineSpans(tail), chunkSize)
+                }
             }
         }
         return blocks
     }
 
-    private fun appendParagraph(
-        blocks: MutableList<NovelBlock>,
-        text: String,
-        chunkSize: Int,
-    ) {
-        if (text.isEmpty()) return
-        var offset = 0
-        var first = true
-        while (offset < text.length) {
-            val end = minOf(offset + chunkSize, text.length)
-            blocks += NovelBlock.Paragraph(text.substring(offset, end), first)
-            first = false
-            offset = end
+    /**
+     * Detects whether this novel intentionally controls its own horizontal indentation
+     * (either staggered stream-of-consciousness indentation with >= 3 full-width spaces,
+     * or a notable fraction of paragraphs starting with explicit whitespace).
+     */
+    fun hasExplicitAuthorIndentation(blocks: List<NovelBlock>): Boolean {
+        var totalFirst = 0
+        var explicitFirst = 0
+        var maxLeadingCols = 0
+        blocks.forEach { block ->
+            if (block is NovelBlock.Paragraph && block.first) {
+                totalFirst++
+                if (block.leadingWhitespace.isNotEmpty()) {
+                    explicitFirst++
+                    val cols = block.leadingWhitespace.sumOf { ch ->
+                        when (ch) {
+                            '\u3000' -> 2
+                            '\t' -> 4
+                            else -> 1
+                        }
+                    }
+                    if (cols > maxLeadingCols) maxLeadingCols = cols
+                }
+            }
         }
+        if (explicitFirst == 0) return false
+        return maxLeadingCols >= 6 || (explicitFirst >= 3 && explicitFirst * 4 >= totalFirst)
     }
 
-    /** Formats Pixiv inline ruby/link markup into readable plain text. */
-    internal fun cleanInline(text: String): String = text
-        .replace(rubyMarker) { m ->
-            val base = m.groupValues[1].trim()
-            val ruby = m.groupValues[2].trim()
-            if (ruby.isEmpty() || ruby == base) base else "$base（$ruby）"
+    /**
+     * Computes the horizontal leading whitespace to render before a paragraph chunk.
+     * Author-written indentation always takes precedence; auto-indent (`\u3000\u3000`)
+     * only applies when enabled AND the work is not already author-indented.
+     */
+    fun resolveIndentPrefix(
+        paragraph: NovelBlock.Paragraph,
+        indentSetting: Boolean,
+        hasExplicitAuthorIndent: Boolean,
+    ): String = when {
+        paragraph.leadingWhitespace.isNotEmpty() -> paragraph.leadingWhitespace
+        paragraph.first && indentSetting && !hasExplicitAuthorIndent -> "\u3000\u3000"
+        else -> ""
+    }
+
+    /**
+     * Maps a 1-based Pixiv `[newpage]` page number used by `[jump:N]` to the starting
+     * block index inside [blocks], or `null` if [sectionPage] is out of range.
+     */
+    fun blockIndexForSectionPage(blocks: List<NovelBlock>, sectionPage: Int): Int? {
+        if (sectionPage <= 0 || blocks.isEmpty()) return null
+        if (sectionPage == 1) return 0
+        var breaks = 0
+        blocks.forEachIndexed { index, block ->
+            if (block is NovelBlock.PageBreak) {
+                breaks++
+                if (breaks == sectionPage - 1) {
+                    val next = index + 1
+                    return if (next <= blocks.lastIndex) next else index
+                }
+            }
         }
-        .replace(jumpUriMarker) { m -> m.groupValues[1].trim() }
-        .replace(jumpMarker, "")
-        .trim()
+        return null
+    }
+
+    private fun mayContainInlineMarkup(segment: String): Boolean {
+        for (i in 0 until segment.length) {
+            when (segment[i]) {
+                '[', '｜', '|', '《' -> return true
+            }
+        }
+        return false
+    }
+
+    internal fun parseInlineSpans(segment: String): List<NovelSpan> {
+        if (segment.isEmpty()) return emptyList()
+        if (!mayContainInlineMarkup(segment)) {
+            return listOf(NovelSpan.Text(segment))
+        }
+        val hasDoubleBracket = segment.contains("[[")
+        val hasSingleBracket = segment.contains('[')
+        val hasShorthandRuby = segment.contains('《') && (segment.contains('｜') || segment.contains('|'))
+        val hasShorthandEmph = segment.contains("《《")
+        val spans = ArrayList<NovelSpan>()
+        var cursor = 0
+        while (cursor < segment.length) {
+            var bestKind: InlineTokenKind? = null
+            var bestMatch: MatchResult? = null
+            fun consider(kind: InlineTokenKind, regex: Regex) {
+                val match = regex.find(segment, cursor) ?: return
+                val cur = bestMatch
+                if (cur == null ||
+                    match.range.first < cur.range.first ||
+                    (match.range.first == cur.range.first && kind.priority < bestKind!!.priority)
+                ) {
+                    bestKind = kind
+                    bestMatch = match
+                }
+            }
+            if (hasDoubleBracket) {
+                consider(InlineTokenKind.RUBY, rubyMarker)
+                consider(InlineTokenKind.EMPHASIS, emphasisMarker)
+                consider(InlineTokenKind.JUMP_URI, jumpUriMarker)
+            }
+            if (hasShorthandEmph) consider(InlineTokenKind.SHORTHAND_EMPHASIS, shorthandEmphasisMarker)
+            if (hasShorthandRuby) consider(InlineTokenKind.SHORTHAND_RUBY, shorthandRubyMarker)
+            if (hasSingleBracket) {
+                consider(InlineTokenKind.JUMP_PAGE, jumpPageMarker)
+                consider(InlineTokenKind.BOLD, boldMarker)
+                consider(InlineTokenKind.ITALIC, italicMarker)
+            }
+            val kind = bestKind
+            val match = bestMatch
+            if (kind == null || match == null) {
+                spans += NovelSpan.Text(segment.substring(cursor))
+                break
+            }
+            if (match.range.first > cursor) {
+                spans += NovelSpan.Text(segment.substring(cursor, match.range.first))
+            }
+            when (kind) {
+                InlineTokenKind.RUBY, InlineTokenKind.SHORTHAND_RUBY -> {
+                    val base = match.groupValues[1].trim()
+                    val ruby = match.groupValues[2].trim()
+                    if (ruby.isEmpty() || ruby == base) {
+                        if (base.isNotEmpty()) spans += NovelSpan.Text(base)
+                    } else {
+                        spans += NovelSpan.Ruby(base, ruby)
+                    }
+                }
+
+                InlineTokenKind.EMPHASIS -> {
+                    val body = match.groupValues[1]
+                    val rawMark = match.groupValues[2].trim()
+                    val mark = if (rawMark.isEmpty()) {
+                        NovelSpan.DEFAULT_EMPHASIS_MARK
+                    } else {
+                        rawMark.substring(0, rawMark.offsetByCodePoints(0, 1))
+                    }
+                    if (body.isNotEmpty()) spans += NovelSpan.EmphasisMark(body, mark)
+                }
+
+                InlineTokenKind.SHORTHAND_EMPHASIS -> {
+                    val body = match.groupValues[1]
+                    if (body.isNotEmpty()) spans += NovelSpan.EmphasisMark(body, NovelSpan.DEFAULT_EMPHASIS_MARK)
+                }
+
+                InlineTokenKind.JUMP_URI -> {
+                    val label = match.groupValues[1].trim()
+                    val url = match.groupValues[2].trim()
+                    if (label.isNotEmpty()) spans += NovelSpan.JumpUri(label, url)
+                }
+
+                InlineTokenKind.JUMP_PAGE -> {
+                    val page = match.groupValues[1].toIntOrNull()
+                    if (page != null && page > 0) {
+                        spans += NovelSpan.JumpPage(page)
+                    } else {
+                        spans += NovelSpan.Text(match.value)
+                    }
+                }
+
+                InlineTokenKind.BOLD -> {
+                    val body = match.groupValues[1]
+                    if (body.isNotEmpty()) spans += NovelSpan.Text(body, bold = true)
+                }
+
+                InlineTokenKind.ITALIC -> {
+                    val body = match.groupValues[1]
+                    if (body.isNotEmpty()) spans += NovelSpan.Text(body, italic = true)
+                }
+            }
+            cursor = match.range.last + 1
+        }
+        return spans
+    }
+
+    private fun appendParagraph(
+        blocks: MutableList<NovelBlock>,
+        leadingWhitespace: String,
+        spans: List<NovelSpan>,
+        chunkSize: Int,
+    ) {
+        if (spans.isEmpty()) return
+        val fullPlain = spansPlainText(spans)
+        if (fullPlain.isEmpty()) return
+
+        if (fullPlain.length <= chunkSize) {
+            blocks += NovelBlock.Paragraph(
+                text = fullPlain,
+                first = true,
+                leadingWhitespace = leadingWhitespace,
+                spans = spans,
+            )
+            return
+        }
+
+        // Split oversized paragraphs across chunkSize boundaries without tearing rich tags.
+        var currentSpans = ArrayList<NovelSpan>()
+        var currentLen = 0
+        var first = true
+
+        fun flush() {
+            if (currentSpans.isEmpty()) return
+            val plain = spansPlainText(currentSpans)
+            if (plain.isNotEmpty()) {
+                blocks += NovelBlock.Paragraph(
+                    text = plain,
+                    first = first,
+                    leadingWhitespace = if (first) leadingWhitespace else "",
+                    spans = currentSpans,
+                )
+                first = false
+            }
+            currentSpans = ArrayList()
+            currentLen = 0
+        }
+
+        spans.forEach { span ->
+            if (span is NovelSpan.Text) {
+                var offset = 0
+                while (offset < span.text.length) {
+                    val room = (chunkSize - currentLen).coerceAtLeast(1)
+                    val end = minOf(offset + room, span.text.length)
+                    currentSpans += span.copy(text = span.text.substring(offset, end))
+                    currentLen += (end - offset)
+                    offset = end
+                    if (currentLen >= chunkSize) flush()
+                }
+            } else {
+                val len = spanPlainLength(span)
+                if (currentLen > 0 && currentLen + len > chunkSize) {
+                    flush()
+                }
+                currentSpans += span
+                currentLen += len
+                if (currentLen >= chunkSize) flush()
+            }
+        }
+        flush()
+    }
+
+    private fun spanPlainText(span: NovelSpan): String = when (span) {
+        is NovelSpan.Text -> span.text
+        is NovelSpan.Ruby -> "${span.base}（${span.ruby}）"
+        is NovelSpan.EmphasisMark -> span.text
+        is NovelSpan.JumpPage -> ""
+        is NovelSpan.JumpUri -> span.label
+    }
+
+    private fun spanPlainLength(span: NovelSpan): Int = when (span) {
+        is NovelSpan.Text -> span.text.length
+        is NovelSpan.Ruby -> span.base.length
+        is NovelSpan.EmphasisMark -> span.text.length
+        is NovelSpan.JumpPage -> 4
+        is NovelSpan.JumpUri -> span.label.length
+    }
+
+    private fun spansPlainText(spans: List<NovelSpan>): String = buildString {
+        spans.forEach { append(spanPlainText(it)) }
+    }
+
+    private fun countLeadingWhitespace(line: String): Int {
+        var idx = 0
+        while (idx < line.length) {
+            val ch = line[idx]
+            if (ch == ' ' || ch == '\u3000' || ch == '\t') idx++ else break
+        }
+        return idx
+    }
+
+    private fun normalizeLeadingWhitespace(raw: String): String {
+        if (raw.isEmpty() || !raw.contains('\t')) return raw
+        return raw.replace("\t", "\u3000\u3000")
+    }
+
+    /** Formats Pixiv inline markup into readable plain text. */
+    internal fun cleanInline(text: String): String = spansPlainText(parseInlineSpans(text))
 
     /** Plain text for the TXT export: chapters and paragraphs kept, markers dropped. */
     fun toPlainText(blocks: List<NovelBlock>): String = buildString {
@@ -120,6 +468,7 @@ object NovelBlocks {
                 }
 
                 is NovelBlock.Paragraph -> {
+                    append(block.leadingWhitespace)
                     append(block.text)
                     append("\n\n")
                 }

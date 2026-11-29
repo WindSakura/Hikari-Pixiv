@@ -662,7 +662,7 @@ class PixivApi(
                 }
             }
         }
-        // Images referenced from the body text as [uploadedimage:ID].
+        // Images referenced from the body text as [uploadedimage:ID] and [pixivimage:ID(-PAGE)].
         val embedded = LinkedHashMap<String, NovelImage>()
         b.optJSONObject("textEmbeddedImages")?.let { images ->
             val keys = images.keys()
@@ -683,6 +683,30 @@ class PixivApi(
                     .ifEmpty { preview }
                 embedded[key] = NovelImage(
                     imageId = entry.optString("novelImageId").ifEmpty { key },
+                    displayUrl = preview,
+                    originalUrl = full,
+                )
+            }
+        }
+        b.optJSONObject("illusts")?.let { illusts ->
+            val keys = illusts.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (embedded.containsKey(key)) continue
+                val entry = illusts.optJSONObject(key) ?: continue
+                val urls = entry.optJSONObject("illust")?.optJSONObject("images")
+                    ?: entry.optJSONObject("urls")
+                    ?: continue
+                val preview = urls.optString("medium")
+                    .ifEmpty { urls.optString("small") }
+                    .ifEmpty { urls.optString("regular") }
+                    .ifEmpty { urls.optString("original") }
+                if (preview.isEmpty()) continue
+                val full = urls.optString("original")
+                    .ifEmpty { urls.optString("regular") }
+                    .ifEmpty { preview }
+                embedded[key] = NovelImage(
+                    imageId = key,
                     displayUrl = preview,
                     originalUrl = full,
                 )

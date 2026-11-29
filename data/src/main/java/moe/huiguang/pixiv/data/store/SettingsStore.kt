@@ -79,6 +79,7 @@ data class SettingsState(
     val workShareFormat: String = "",
     val authorShareFormat: String = "",
     val skippedUpdateTag: String = "",
+    val viewerVertical: Boolean = true,
     val reader: ReaderStyle = ReaderStyle(),
 )
 
@@ -226,6 +227,11 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(reader = _state.value.reader.copy(paged = paged))
     }
 
+    fun setViewerVertical(vertical: Boolean) {
+        store.putBoolean(KEY_VIEWER_VERTICAL, vertical)
+        _state.value = _state.value.copy(viewerVertical = vertical)
+    }
+
     // --------------------------------------------------------------- history
 
     /** Newest first, de-duplicated by (pid, kind), capped at [MAX_HISTORY]. */
@@ -289,6 +295,7 @@ class SettingsStore(private val store: KeyValueStore) {
             workShareFormat = store.getString(KEY_WORK_SHARE_FORMAT).orEmpty(),
             authorShareFormat = store.getString(KEY_AUTHOR_SHARE_FORMAT).orEmpty(),
             skippedUpdateTag = store.getString(KEY_SKIPPED_UPDATE_TAG).orEmpty(),
+            viewerVertical = store.getBoolean(KEY_VIEWER_VERTICAL, true),
             reader = ReaderStyle(
                 fontSize = store.getString(KEY_READER_FONT)?.toIntOrNull()?.coerceIn(MIN_FONT, MAX_FONT) ?: 17,
                 weight = store.getString(KEY_READER_WEIGHT)?.toIntOrNull() ?: 400,
@@ -385,6 +392,7 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_READER_PAPER = "reader_paper_theme"
         private const val KEY_READER_LINE_SPACING = "reader_line_spacing"
         private const val KEY_READER_PAGED = "reader_paged"
+        private const val KEY_VIEWER_VERTICAL = "viewer_vertical"
         private const val MAX_HISTORY = 60
         private const val MIN_FONT = 13
         private const val MAX_FONT = 23

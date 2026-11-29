@@ -100,8 +100,11 @@
     <string name="detail_action_browser">瀏覽器開啟</string>
     <string name="detail_action_view_image">查看大圖</string>
     <string name="viewer_save">儲存</string>
+    <string name="viewer_save_current">儲存目前頁面</string>
     <string name="viewer_saved">已儲存到 %1$s</string>
     <string name="viewer_save_failed">儲存失敗</string>
+    <string name="viewer_loading_original">正在載入原圖…</string>
+    <string name="viewer_page_thumb_desc">第 %1$d 頁</string>
     <string name="viewer_mode_horizontal">切換為左右翻頁</string>
     <string name="viewer_mode_vertical">切換為上下滑動</string>
     <string name="novel_title">小說 %1$s</string>
@@ -206,6 +209,10 @@
     <string name="reader_page_turn_scroll">捲動</string>
     <string name="reader_mode_paged">翻頁閱讀</string>
     <string name="reader_mode_scroll">捲動閱讀</string>
+    <string name="reader_jump_page">第 %1$d 頁</string>
+    <string name="reader_jump_out_of_range">找不到第 %1$d 頁</string>
+    <string name="reader_progress_prev_step">後退進度</string>
+    <string name="reader_progress_next_step">前進進度</string>
     <string name="home_section_pixivision">特輯</string>
     <string name="pixivision_title">特輯</string>
     <string name="pixivision_works_empty">暫無特輯作品</string>
@@ -386,5 +393,5 @@
     <string name="detail_author_other_works">作者的其他作品</string>
     <string name="detail_related_works">相關作品</string>
     <string name="detail_current_work">當前</string>
-    <string name="update_current_release_notes">繪光 v0.1.6 更新說明\n✨ 新增與優化\n• 平板與橫屏大屏適配：全應用程式支援中屏與橫屏自適應佈局，瀑布流支援多列展示；作品詳情、小說詳情、作者主頁與 Pixivision 特輯頁支援雙欄分欄瀏覽，特輯頁右側支援雙列作品卡片。\n• 頂部導覽與慣用左手優化：橫屏狀態下，首頁、作者頁、歷史頁、收藏頁與搜尋結果頁的分類切換均改為頂欄懸浮自適應控制項；首頁、作品詳情頁及頂欄分類控制項支援聯動「慣用左手」設定調整左右佈局，並同步更新此選項的說明文案。\n• 豎屏導覽重構：歷史頁、收藏頁與作者主頁在豎屏狀態下改用底部懸浮導覽列切換分類，同時於作者主頁分類位置新增「作者的作品」小標題；橫屏保留空白區域左右滑動切換分類。\n• 異常提示與介面升級：升級 UI 元件庫至新版本；為 HTTP 429 頻率限制及載入異常頁面補充提示說明，觸發異常時自動暫停請求，並為藍色「重試」按鈕補全凝光視效。\n• 私隱與安全強化：增強網絡請求邊界與登入頁暫存資料清理，進一步保護帳號工作階段與本機儲存安全。\n🐛 問題修復\n• 修復歷史與收藏頁面中左滑卡片顯示操作按鈕時觸發全螢幕左右偏移的問題，確保在作品卡片上滑動不再誤觸切換分類。\n• 修復歷史與收藏頁面在豎屏狀態下頂部標題列被裁切的問題，恢復懸浮磨砂頂欄效果。\n• 修復搜尋結果頁反覆閃爍「正在載入」或協程取消提示，並因此頻繁併發請求導致帳號觸發頻率限制的問題。</string>
+    <string name="update_current_release_notes">繪光 v0.1.7 更新說明\n✨ 新增與優化\n• 大圖檢視器體驗升級：開啟大圖時先顯示預覽圖並在背景載入原圖，原圖載入期間每頁置中顯示圓形載入指示器；支援記憶上下滑動 / 左右翻頁閱讀模式偏好；「更多」選單支援單獨儲存目前頁面或儲存全部頁面。\n• 多圖底部縮圖切換列優化：採用與簡介卡片一致的同心圓角磨砂樣式並修正邊緣裁切，上下滑動與左右翻頁模式下皆支援點擊任意頁碼縮圖即時跳轉。\n• 小說完整原生排版支援：支援 Pixiv 振假名（注音）、著重號（旁點）、粗體、斜體、章節目錄、強制分頁、頁內跳轉、外部超連結，以及內嵌本機圖片與 Pixiv 站內指定頁碼插畫預覽；保留作者原有的縮排排版樣式。\n• 小說閱讀器工具列與進度條重構：將進度條調整至底部並改為非點擊常駐的 100 檔步進滑桿與左右微調按鈕，按住拖曳時支援相對平滑調節並浮現百分比氣泡，減少與側滑返回手勢的衝突；新增帶文字標籤的底部懸浮工具列，方便單手操作「目錄 / 書籤 / 外觀 / 翻頁·捲動」切換，並統一工具列、進度條與頂列的毛玻璃凝光視效。\n• 翻頁閱讀底部資訊優化與精準續讀：取消翻頁模式正文對底部功能區的多餘避讓，於左下角顯示過長自動省略的小說標題、右下角顯示頁碼；優化離開重進後的段落內精確位置恢復。\n🐛 問題修復\n• 修復小說閱讀器點擊收起頂列與底部工具列時周圍出現灰色方形遮罩的問題。\n• 修復首頁底部導覽列左右兩側留白區域無法上下滑動頁面列表的問題。\n• 修復「歷史」與「作者」頁面直向跨標籤切換分類時，導覽列圖示發生多次閃爍的問題。</string>
 </resources>

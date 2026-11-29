@@ -217,10 +217,16 @@ fun AuthorScreen(
     var savedFilter by rememberSaveable(userId) { mutableIntStateOf(0) }
     val pagerState = rememberPagerState(initialPage = savedFilter, pageCount = { 3 })
     val filter by remember { derivedStateOf { pagerState.currentPage } }
+    var selectedNavTab by rememberSaveable(userId) { mutableIntStateOf(savedFilter) }
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }
+        snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }
             .distinctUntilChanged()
-            .collect { savedFilter = it }
+            .collect { (scrolling, settled) ->
+                savedFilter = settled
+                if (!scrolling) {
+                    selectedNavTab = settled
+                }
+            }
     }
 
     val gridStates = List(3) { index ->
@@ -750,8 +756,9 @@ fun AuthorScreen(
                 NavigationBar(
                     backdrop = backdrop,
                     items = navItems,
-                    selectedIndex = filter,
+                    selectedIndex = selectedNavTab,
                     onSelection = { target ->
+                        selectedNavTab = target
                         scope.launch { pagerState.animateScrollToPage(target) }
                     },
                 )
@@ -771,8 +778,9 @@ fun AuthorScreen(
             dark = effectDark,
             title = profile?.name ?: stringResource(R.string.author_title, userId),
             backgroundColor = colors.background,
-            filter = filter,
+            filter = selectedNavTab,
             onSelectFilter = { target ->
+                selectedNavTab = target
                 scope.launch { pagerState.animateScrollToPage(target) }
             },
             showFloatingSwitcher = isExpandedTwoPane,

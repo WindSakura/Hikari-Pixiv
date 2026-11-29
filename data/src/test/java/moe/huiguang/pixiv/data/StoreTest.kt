@@ -109,6 +109,17 @@ class StoreTest {
     }
 
     @Test
+    fun `viewer reading mode persists across store reloads`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        assertTrue(store.current.viewerVertical)
+
+        store.setViewerVertical(false)
+
+        assertFalse(SettingsStore(kv).current.viewerVertical)
+    }
+
+    @Test
     fun `reader style survives a new instance`() {
         val kv = InMemoryKeyValueStore()
         SettingsStore(kv).apply {
@@ -238,6 +249,42 @@ class StoreTest {
         assertEquals(60, marks.size)
         assertNull(marks["0"])
         assertNotNull(marks["64"])
+    }
+
+    @Test
+    fun `inBlockFraction persists across reload and informs ReadingMark fraction`() {
+        val kv = InMemoryKeyValueStore()
+        val store = ReadingStore(kv)
+        store.saveAuto(
+            ReadingMark(
+                novelId = "42",
+                title = "Novel",
+                blockIndex = 2,
+                inBlockFraction = 0.5f,
+                totalBlocks = 11,
+                updatedAt = 500L,
+                bookmarked = false,
+            ),
+        )
+        val reloaded = ReadingStore(kv).mark("42")
+        assertNotNull(reloaded)
+        assertEquals(2, reloaded!!.blockIndex)
+        assertEquals(0.5f, reloaded.inBlockFraction, 0.001f)
+        assertEquals(0.25f, reloaded.fraction, 0.001f)
+    }
+
+    @Test
+    fun `legacy reading mark json without sub defaults inBlockFraction to zero`() {
+        val kv = InMemoryKeyValueStore()
+        kv.putString(
+            ReadingStore.KEY_MARKS,
+            """[{"id":"7","title":"Legacy","block":3,"total":10,"at":99,"bookmarked":true}]""",
+        )
+        val reloaded = ReadingStore(kv).mark("7")
+        assertNotNull(reloaded)
+        assertEquals(3, reloaded!!.blockIndex)
+        assertEquals(0f, reloaded.inBlockFraction, 0.0001f)
+        assertTrue(reloaded.bookmarked)
     }
 }
 

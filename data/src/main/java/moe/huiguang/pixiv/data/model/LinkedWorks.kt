@@ -259,7 +259,7 @@ private fun targetOf(raw: String): Pair<String, String>? {
     return null
 }
 
-private fun resolveCaptionTarget(raw: String): CaptionTarget? {
+fun resolveCaptionTarget(raw: String): CaptionTarget? {
     val candidate = unwrapPixivJump(raw.trim())
     if (candidate.isEmpty()) return null
     targetOf(candidate)?.let { (kind, id) ->

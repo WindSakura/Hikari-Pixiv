@@ -58,7 +58,13 @@ data class ReadingMark(
     val updatedAt: Long,
     /** `true` when the user pinned it explicitly rather than auto-saved. */
     val bookmarked: Boolean,
+    /** Normalized [0f, 1f) scroll offset inside [blockIndex] for sub-block precision. */
+    val inBlockFraction: Float = 0f,
 ) {
     val fraction: Float
-        get() = if (totalBlocks <= 1) 0f else blockIndex.toFloat() / (totalBlocks - 1)
+        get() = if (totalBlocks <= 1) {
+            0f
+        } else {
+            ((blockIndex + inBlockFraction.coerceIn(0f, 0.999f)) / (totalBlocks - 1)).coerceIn(0f, 1f)
+        }
 }
