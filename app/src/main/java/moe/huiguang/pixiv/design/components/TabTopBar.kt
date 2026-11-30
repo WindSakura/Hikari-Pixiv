@@ -38,7 +38,7 @@ import com.itos.coui.topappbar.TopAppBarSurface
  * never shifts the top-left title position, size, or collapse animation.
  */
 @Composable
-fun FloatingTabHeader(
+fun TabTopBar(
     title: String,
     backdrop: CouiBackdrop,
     collapsed: Boolean,

@@ -89,7 +89,7 @@ import moe.huiguang.pixiv.data.store.AppLanguage
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.NextChevron
-import moe.huiguang.pixiv.ui.common.FloatingSecondaryTopBar
+import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.openExternalUrl
 import okhttp3.Request
 import org.json.JSONObject
@@ -135,6 +135,7 @@ fun AboutScreen(
     onBack: () -> Unit,
     onOpenDoc: (String) -> Unit,
     settings: SettingsStore? = null,
+    onOpenDeveloperOptions: () -> Unit = {},
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
@@ -151,6 +152,11 @@ fun AboutScreen(
     var updateCheckKey by remember { mutableIntStateOf(0) }
     var showRepoDialog by remember { mutableStateOf(false) }
     var showTelegramDialog by remember { mutableStateOf(false) }
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var lastVersionTapAt by remember { mutableStateOf(0L) }
+    var activeToast by remember { mutableStateOf<Toast?>(null) }
+    val settingsState = settings?.state?.collectAsState()?.value
+    val devModeUnlocked = settingsState?.developerModeEnabled == true
 
     Box(
         Modifier
@@ -183,6 +189,39 @@ fun AboutScreen(
 
                 Group(title = stringResource(R.string.about_group_version)) {
                     Item(
+                        onClick = {
+                            val now = System.currentTimeMillis()
+                            versionTapCount = if (now - lastVersionTapAt <= 1800L) {
+                                versionTapCount + 1
+                            } else {
+                                1
+                            }
+                            lastVersionTapAt = now
+                            activeToast?.cancel()
+                            if (versionTapCount >= 5) {
+                                versionTapCount = 0
+                                settings?.setDeveloperModeEnabled(true)
+                                Toast.makeText(
+                                    context,
+                                    resources.getString(R.string.dev_mode_entered),
+                                    Toast.LENGTH_SHORT,
+                                ).also {
+                                    activeToast = it
+                                    it.show()
+                                }
+                                onOpenDeveloperOptions()
+                            } else {
+                                val remaining = 5 - versionTapCount
+                                Toast.makeText(
+                                    context,
+                                    resources.getString(R.string.dev_tap_remaining, remaining),
+                                    Toast.LENGTH_SHORT,
+                                ).also {
+                                    activeToast = it
+                                    it.show()
+                                }
+                            }
+                        },
                         trailing = {
                             Text(
                                 text = BuildConfig.VERSION_NAME,
@@ -210,6 +249,26 @@ fun AboutScreen(
                             kind = CouiTextKind.ItemTitle,
                             color = colors.title,
                         )
+                    }
+                    if (devModeUnlocked) {
+                        Divider()
+                        Item(
+                            onClick = onOpenDeveloperOptions,
+                            trailing = { NextChevron() },
+                            summary = {
+                                Text(
+                                    text = stringResource(R.string.dev_options_summary),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.summary,
+                                )
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dev_options_title),
+                                kind = CouiTextKind.ItemTitle,
+                                color = colors.title,
+                            )
+                        }
                     }
                 }
 
@@ -286,14 +345,14 @@ fun AboutScreen(
             }
         }
 
-        FloatingSecondaryTopBar(
+        SecondaryTopBar(
             title = stringResource(R.string.about_title),
             backdrop = backdrop,
             onBack = onBack,
         )
     }
 
-    val appLanguage = settings?.state?.collectAsState()?.value?.language ?: AppLanguage.SYSTEM
+    val appLanguage = settingsState?.language ?: AppLanguage.SYSTEM
     val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null
     UpdateBottomSheet(
         visible = showUpdateSheet,
@@ -537,6 +596,22 @@ private val OpenSourceComponents = listOf(
         noticeAsset = "coui-notice",
     ),
     OpenSourceComponent(
+        name = "Lucide Icons",
+        licenseShort = "ISC / MIT",
+        licenseAsset = "lucide-isc",
+        homepageHost = "lucide.dev",
+        homepageUrl = "https://lucide.dev/icons/",
+        copyright = "Lucide Icons and Contributors (Feather icons: MIT, Cole Bemis)",
+    ),
+    OpenSourceComponent(
+        name = "Compose Icons (Lucide for Compose)",
+        licenseShort = "MIT",
+        licenseAsset = "compose-icons-mit",
+        homepageHost = "github.com",
+        homepageUrl = "https://github.com/composablehorizons/composeicons",
+        copyright = "Composable Horizons",
+    ),
+    OpenSourceComponent(
         name = "Kotlin & kotlinx.coroutines",
         licenseShort = "Apache-2.0",
         licenseAsset = "apache-2.0",
@@ -569,11 +644,19 @@ private val OpenSourceComponents = listOf(
         copyright = "JetBrains s.r.o. and The Android Open Source Project",
     ),
     OpenSourceComponent(
-        name = "AndroidX & Jetpack Compose",
+        name = "AndroidX & Jetpack Compose (Core / Window / ExifInterface)",
         licenseShort = "Apache-2.0",
         licenseAsset = "apache-2.0",
         homepageHost = "developer.android.com",
         homepageUrl = "https://developer.android.com/jetpack/compose",
+        copyright = "The Android Open Source Project",
+    ),
+    OpenSourceComponent(
+        name = "AndroidX Navigation 3 & NavigationEvent",
+        licenseShort = "Apache-2.0",
+        licenseAsset = "apache-2.0",
+        homepageHost = "developer.android.com",
+        homepageUrl = "https://developer.android.com/jetpack/androidx/releases/navigation3",
         copyright = "The Android Open Source Project",
     ),
     OpenSourceComponent(
@@ -632,15 +715,6 @@ private val OpenSourceComponents = listOf(
         homepageUrl = "https://github.com/JetBrains/java-annotations",
         copyright = "JetBrains s.r.o.",
     ),
-    OpenSourceComponent(
-        name = "Material Icons (Vectors)",
-        licenseShort = "Apache-2.0",
-        licenseAsset = "apache-2.0",
-        homepageHost = "github.com",
-        homepageUrl = "https://github.com/google/material-design-icons",
-        copyright = "Google LLC",
-        notesRes = R.string.license_material_icons_notes,
-    ),
 )
 
 /**
@@ -669,6 +743,8 @@ fun AboutDocScreen(
         "license:apache-2.0" -> "Apache License 2.0"
         "license:bsd-3-clause" -> "BSD 3-Clause License"
         "license:coui-notice" -> "COUI-Kit NOTICE"
+        "license:lucide-isc" -> "Lucide Icons License (ISC / MIT)"
+        "license:compose-icons-mit" -> "MIT License (Compose Icons)"
         else -> stringResource(R.string.about_title)
     }
 
@@ -745,7 +821,7 @@ fun AboutDocScreen(
             }
         }
 
-        FloatingSecondaryTopBar(
+        SecondaryTopBar(
             title = title,
             backdrop = backdrop,
             onBack = onBack,

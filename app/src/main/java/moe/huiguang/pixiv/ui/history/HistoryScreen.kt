@@ -51,7 +51,6 @@ import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
 import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.navigation.CouiNavigationItem
-import com.itos.coui.navigation.NavigationBar
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -63,13 +62,15 @@ import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
-import moe.huiguang.pixiv.design.components.CircleIconButton
+import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
-import moe.huiguang.pixiv.design.components.SwipeDeleteRow
-import moe.huiguang.pixiv.design.components.SwipeRevealController
+import moe.huiguang.pixiv.design.components.SwipeRevealRow
+import moe.huiguang.pixiv.design.components.SwipeRevealState
+import moe.huiguang.pixiv.design.components.TabActionBar
 import moe.huiguang.pixiv.design.components.WorkRowBody
 import moe.huiguang.pixiv.design.components.dismissSwipeOnOutsideTap
-import moe.huiguang.pixiv.ui.common.FloatingSecondaryTopBar
+import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.workMeta
 
 /**
@@ -86,7 +87,7 @@ fun HistoryScreen(
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val backdrop = rememberCouiBackdrop()
-    val effectBackdrop = rememberCouiBackdrop()
+    val staticBackdrop = rememberCouiBackdrop()
     val windowBackdrop = rememberCouiWindowBackdrop()
     val scope = rememberCoroutineScope()
     val state by settings.state.collectAsState()
@@ -109,7 +110,7 @@ fun HistoryScreen(
             }
     }
 
-    val swipeController = remember { SwipeRevealController() }
+    val swipeController = remember { SwipeRevealState() }
     val listStates = List(4) { index ->
         rememberSaveable(index, saver = LazyListState.Saver) { LazyListState() }
     }
@@ -128,6 +129,38 @@ fun HistoryScreen(
     LaunchedEffect(activeListState.isScrollInProgress) {
         if (activeListState.isScrollInProgress) swipeController.close()
     }
+    val effectDark = isDarkBackdrop(colors.background)
+    var scrollTopActive by remember { mutableStateOf(false) }
+    var autoScrollingToTop by remember { mutableStateOf(false) }
+    val activeFirstItem by remember(filter, listStates) {
+        derivedStateOf { listStates[filter].firstVisibleItemIndex }
+    }
+    LaunchedEffect(filter, activeFirstItem, autoScrollingToTop) {
+        if (autoScrollingToTop) {
+            scrollTopActive = false
+            if (activeFirstItem <= 1) {
+                autoScrollingToTop = false
+            }
+        } else if (!scrollTopActive && activeFirstItem >= 5) {
+            scrollTopActive = true
+        } else if (scrollTopActive && activeFirstItem <= 1) {
+            scrollTopActive = false
+        }
+    }
+
+    fun scrollHistoryToTop(targetPage: Int = filter) {
+        autoScrollingToTop = true
+        scrollTopActive = false
+        scope.launch {
+            try {
+                val list = listStates[targetPage]
+                if (list.firstVisibleItemIndex > 12) list.scrollToItem(12)
+                list.animateScrollToItem(0)
+            } finally {
+                autoScrollingToTop = false
+            }
+        }
+    }
 
     Box(
         Modifier
@@ -138,7 +171,7 @@ fun HistoryScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .couiBackdrop(effectBackdrop)
+                .couiBackdrop(staticBackdrop)
                 .background(colors.background),
         )
         Box(
@@ -150,13 +183,16 @@ fun HistoryScreen(
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 3,
-                userScrollEnabled = isLandscapeSplit,
+                userScrollEnabled = true,
                 modifier = Modifier.fillMaxSize(),
             ) { pageFilter ->
                 val overscroll = rememberCouiOverscrollEffect()
                 val pageListState = listStates[pageFilter]
-                val entries = remember(state.history, pageFilter) {
-                    state.history.filter { matchesHistoryFilter(it, pageFilter) }
+                val entries = remember(state.history, pageFilter, state.contentFilter) {
+                    state.history.filter {
+                        matchesHistoryFilter(it, pageFilter) &&
+                            !state.contentFilter.shouldHide(it.xRestrict, it.aiType)
+                    }
                 }
                 LazyColumn(
                     state = pageListState,
@@ -191,10 +227,10 @@ fun HistoryScreen(
                         ) { entry ->
                             val rowKey = "${entry.kind}-${entry.pid}"
                             CenteredReadableBox {
-                                SwipeDeleteRow(
+                                SwipeRevealRow(
                                     rowKey = rowKey,
                                     controller = swipeController,
-                                    backdrop = effectBackdrop,
+                                    backdrop = staticBackdrop,
                                     onClick = { onOpen(entry) },
                                     onDelete = { settings.removeHistory(entry.pid, entry.kind) },
                                 ) {
@@ -203,6 +239,10 @@ fun HistoryScreen(
                                         title = entry.title,
                                         author = if (entry.kind == HistoryEntry.KIND_AUTHOR) "" else entry.userName,
                                         meta = workMeta(entry.kind, entry.illustType, entry.pid),
+                                        listQuality = state.listQuality,
+                                        xRestrict = entry.xRestrict,
+                                        aiType = entry.aiType,
+                                        contentFilter = state.contentFilter,
                                         modifier = Modifier.fillMaxWidth().padding(10.dp),
                                     )
                                 }
@@ -237,22 +277,22 @@ fun HistoryScreen(
                     selectedIcon = CouiIcons.Filled.BookOpen,
                 ),
             )
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-            ) {
-                NavigationBar(
-                    backdrop = backdrop,
-                    items = navItems,
-                    selectedIndex = selectedNavTab,
-                    onSelection = { target ->
-                        selectedNavTab = target
-                        scope.launch { pagerState.animateScrollToPage(target) }
-                    },
-                )
-            }
+            TabActionBar(
+                backdrop = backdrop,
+                items = navItems,
+                selectedIndex = selectedNavTab,
+                onSelection = { target ->
+                    selectedNavTab = target
+                    scope.launch { pagerState.animateScrollToPage(target) }
+                },
+                onDoubleTap = { target -> scrollHistoryToTop(target) },
+                primaryVisible = state.bottomBarScrollToTop && scrollTopActive && !autoScrollingToTop,
+                primaryDescription = stringResource(R.string.action_scroll_to_top),
+                onPrimaryClick = { scrollHistoryToTop(filter) },
+                primaryOnLeft = state.leftHanded,
+                dark = effectDark,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
 
         val landscapeSwitcher: (@Composable () -> Unit)? = if (isLandscapeSplit) {
@@ -271,7 +311,7 @@ fun HistoryScreen(
         } else {
             null
         }
-        FloatingSecondaryTopBar(
+        SecondaryTopBar(
             title = stringResource(R.string.history_title),
             backdrop = backdrop,
             onBack = onBack,
@@ -286,7 +326,7 @@ fun HistoryScreen(
                     Spacer(Modifier.width(8.dp))
                 }
                 Box {
-                    CircleIconButton(
+                    CircleTopBarButton(
                         icon = CouiIcons.Filled.More,
                         contentDescription = stringResource(R.string.search_filter_menu),
                         onClick = { menuExpanded = true },

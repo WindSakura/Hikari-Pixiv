@@ -3,6 +3,7 @@ package moe.huiguang.pixiv.ui.author
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -103,7 +104,6 @@ import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
 import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.navigation.CouiNavigationItem
-import com.itos.coui.navigation.NavigationBar
 import com.itos.coui.scroll.CouiOverscrollEffect
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
@@ -127,6 +127,8 @@ import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.repo.EngagementEvent
 import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
+import moe.huiguang.pixiv.data.store.ContentFilter
+import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.computeAdaptiveGridColumns
@@ -135,10 +137,13 @@ import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.rememberWindowSizeDp
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
-import moe.huiguang.pixiv.design.components.CircleIconButton
+import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
+import moe.huiguang.pixiv.design.components.TabActionBar
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
-import moe.huiguang.pixiv.design.components.rememberCouiCardIndication
+import moe.huiguang.pixiv.design.components.rememberCardPressIndication
+import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
+import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
@@ -235,8 +240,9 @@ fun AuthorScreen(
         }
     }
     val outerOverscroll = rememberCouiOverscrollEffect()
+    val portraitColumns = rememberAdaptiveGridColumns().coerceAtLeast(1)
 
-    val cardIndication = rememberCouiCardIndication(ArtworkCardOuterShape, dark)
+    val cardIndication = rememberCardPressIndication(ArtworkCardOuterShape, dark)
     val baseTitleStyle = rememberCouiTextStyle(CouiTextKind.ItemTitle)
     val baseSummaryStyle = rememberCouiTextStyle(CouiTextKind.ItemSummary)
     val cardTitleStyle = remember(baseTitleStyle, colors.title) {
@@ -251,7 +257,7 @@ fun AuthorScreen(
 
     val backdrop = rememberCouiBackdrop()
     // Flat sibling source for profile chips, external link pills, stats capsule, and SegmentedControl.
-    val effectBackdrop = rememberCouiBackdrop()
+    val staticBackdrop = rememberCouiBackdrop()
     val effectDark = isDarkBackdrop(colors.background)
     val windowBackdrop = rememberCouiWindowBackdrop()
     val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null
@@ -509,6 +515,57 @@ fun AuthorScreen(
 
     var pendingExternalLink by remember { mutableStateOf<AuthorLink?>(null) }
     var linkDialogVisible by remember { mutableStateOf(false) }
+    var scrollTopActive by remember(userId) { mutableStateOf(false) }
+    var autoScrollingToTop by remember(userId) { mutableStateOf(false) }
+
+    val activeTopRow by remember(gridStates, pagerState, portraitColumns) {
+        derivedStateOf {
+            val first = gridStates[pagerState.currentPage].firstVisibleItemIndex
+            if (first <= 0) -1 else (first - 1) / portraitColumns
+        }
+    }
+    val headerCollapsed by remember {
+        derivedStateOf { maxHeaderOffsetPx > 0f && headerOffsetPx >= maxHeaderOffsetPx - 1f }
+    }
+    LaunchedEffect(pagerState.currentPage, activeTopRow, headerCollapsed, autoScrollingToTop) {
+        if (autoScrollingToTop) {
+            scrollTopActive = false
+            if (activeTopRow <= 0 && !headerCollapsed) {
+                autoScrollingToTop = false
+            }
+        } else if (!headerCollapsed || activeTopRow < 0) {
+            scrollTopActive = false
+        } else if (!scrollTopActive && activeTopRow >= 4) {
+            scrollTopActive = true
+        } else if (scrollTopActive && activeTopRow in 0..1) {
+            scrollTopActive = false
+        }
+    }
+
+    fun scrollAuthorToTop(targetPage: Int = pagerState.currentPage) {
+        autoScrollingToTop = true
+        scrollTopActive = false
+        scope.launch {
+            try {
+                val grid = gridStates[targetPage]
+                if (grid.firstVisibleItemIndex > 10) {
+                    grid.scrollToItem(10)
+                }
+                grid.animateScrollToItem(0)
+                if (headerOffsetPx > 0f) {
+                    animate(
+                        initialValue = headerOffsetPx,
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+                    ) { value, _ ->
+                        headerOffsetPx = value
+                    }
+                }
+            } finally {
+                autoScrollingToTop = false
+            }
+        }
+    }
 
     Box(
         Modifier
@@ -518,7 +575,7 @@ fun AuthorScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .couiBackdrop(effectBackdrop)
+                .couiBackdrop(staticBackdrop)
                 .background(colors.background),
         )
         Box(
@@ -565,7 +622,7 @@ fun AuthorScreen(
                             onOpenFollowing = { onOpenProfileList(userId, "following") },
                             onOpenMyPixiv = { onOpenProfileList(userId, "mypixiv") },
                             onOpenBookmarks = { onOpenBookmarks(userId) },
-                            backdrop = effectBackdrop,
+                            backdrop = staticBackdrop,
                             dark = effectDark,
                             titleProgress = topBarTitleProgress,
                             onNameRowPositioned = { nameRowTopPx = it },
@@ -589,7 +646,8 @@ fun AuthorScreen(
                             categoryState = categoryState,
                             gridState = gridStates[pageFilter],
                             navBottom = navBottom,
-                            revealR18 = settingsState.revealR18,
+                            contentFilter = settingsState.contentFilter,
+                            waterfallQuality = settingsState.waterfallQuality,
                             colors = colors,
                             dark = dark,
                             cardIndication = cardIndication,
@@ -652,7 +710,7 @@ fun AuthorScreen(
                                     onOpenFollowing = { onOpenProfileList(userId, "following") },
                                     onOpenMyPixiv = { onOpenProfileList(userId, "mypixiv") },
                                     onOpenBookmarks = { onOpenBookmarks(userId) },
-                                    backdrop = effectBackdrop,
+                                    backdrop = staticBackdrop,
                                     dark = effectDark,
                                     titleProgress = topBarTitleProgress,
                                     onNameRowPositioned = { nameRowTopPx = it },
@@ -691,7 +749,8 @@ fun AuthorScreen(
                                         categoryState = categoryState,
                                         gridState = gridStates[pageFilter],
                                         navBottom = navBottom + 64.dp,
-                                        revealR18 = settingsState.revealR18,
+                                        contentFilter = settingsState.contentFilter,
+                                        waterfallQuality = settingsState.waterfallQuality,
                                         colors = colors,
                                         dark = dark,
                                         cardIndication = cardIndication,
@@ -747,22 +806,22 @@ fun AuthorScreen(
                     selectedIcon = CouiIcons.Filled.BookOpen,
                 ),
             )
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-            ) {
-                NavigationBar(
-                    backdrop = backdrop,
-                    items = navItems,
-                    selectedIndex = selectedNavTab,
-                    onSelection = { target ->
-                        selectedNavTab = target
-                        scope.launch { pagerState.animateScrollToPage(target) }
-                    },
-                )
-            }
+            TabActionBar(
+                backdrop = backdrop,
+                items = navItems,
+                selectedIndex = selectedNavTab,
+                onSelection = { target ->
+                    selectedNavTab = target
+                    scope.launch { pagerState.animateScrollToPage(target) }
+                },
+                onDoubleTap = { target -> scrollAuthorToTop(target) },
+                primaryVisible = settingsState.bottomBarScrollToTop && scrollTopActive && !autoScrollingToTop,
+                primaryDescription = stringResource(R.string.action_scroll_to_top),
+                onPrimaryClick = { scrollAuthorToTop(pagerState.currentPage) },
+                primaryOnLeft = settingsState.leftHanded,
+                dark = effectDark,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
 
         val authorUrl = "https://www.pixiv.net/users/$userId"
@@ -829,7 +888,8 @@ private fun AuthorWorksPage(
     categoryState: AuthorCategoryState,
     gridState: LazyStaggeredGridState,
     navBottom: Dp,
-    revealR18: Boolean,
+    contentFilter: ContentFilter,
+    waterfallQuality: ImageQuality,
     colors: com.itos.coui.layout.CouiPageColors,
     dark: Boolean,
     cardIndication: androidx.compose.foundation.IndicationNodeFactory,
@@ -843,14 +903,16 @@ private fun AuthorWorksPage(
     horizontalContentPadding: Dp = 16.dp,
 ) {
     val appContext = LocalContext.current
-    val visibleWorks = categoryState.items
+    val visibleWorks = remember(categoryState.items, contentFilter) {
+        categoryState.items.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }
+    }
     val isLoading = categoryState.loading
     val isEnded = categoryState.ended
     val latestWorks by rememberUpdatedState(visibleWorks)
     val latestLoading by rememberUpdatedState(isLoading)
     val latestEnded by rememberUpdatedState(isEnded)
 
-    LaunchedEffect(gridState, userId, pageFilter) {
+    LaunchedEffect(gridState, userId, pageFilter, waterfallQuality) {
         val enqueuedUrls = HashSet<String>(96)
         val activePreloads = ArrayDeque<Pair<Int, Disposable>>(24)
         snapshotFlow {
@@ -872,20 +934,18 @@ private fun AuthorWorksPage(
                 val end = (lastIndex + 9).coerceAtMost(list.size)
                 if (start >= end) return@collectLatest
                 val loader = appContext.imageLoader
+                val maxDecode = waterfallMaxDecodeSizePx(waterfallQuality)
                 for (i in start until end) {
                     val item = list[i]
-                    val raw = item.thumbUrl.ifBlank { item.fullUrl }
-                    if (raw.isBlank()) continue
-                    val url = moe.huiguang.pixiv.design.components.downgradeWaterfallThumbUrl(raw)
-                    if (!enqueuedUrls.add(url)) continue
-                    val disposable = loader.enqueue(
-                        ImageRequest.Builder(appContext)
-                            .data(url)
-                            .allowRgb565(true)
-                            .size(Size(360, 360))
-                            .precision(Precision.INEXACT)
-                            .build(),
-                    )
+                    if (item.thumbUrl.isBlank() && item.fullUrl.isBlank()) continue
+                    val url = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, waterfallQuality)
+                    if (url.isBlank() || !enqueuedUrls.add(url)) continue
+                    val reqBuilder = ImageRequest.Builder(appContext)
+                        .data(url)
+                        .allowRgb565(waterfallQuality != ImageQuality.ORIGINAL)
+                        .precision(Precision.INEXACT)
+                    if (maxDecode > 0) reqBuilder.size(Size(maxDecode, maxDecode))
+                    val disposable = loader.enqueue(reqBuilder.build())
                     activePreloads.addLast(i to disposable)
                 }
             }
@@ -950,8 +1010,8 @@ private fun AuthorWorksPage(
                 ArtworkCard(
                     item = item,
                     showAuthor = false,
-                    revealR18 = revealR18,
-                    lowQualityThumb = true,
+                    contentFilter = contentFilter,
+                    imageQuality = waterfallQuality,
                     colors = colors,
                     dark = dark,
                     cardIndication = cardIndication,
@@ -1042,7 +1102,7 @@ private fun AuthorTopBar(
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircleIconButton(
+            CircleTopBarButton(
                 icon = CouiIcons.Filled.Back,
                 contentDescription = stringResource(R.string.action_back),
                 onClick = onBack,
@@ -1077,7 +1137,7 @@ private fun AuthorTopBar(
                 Spacer(Modifier.width(8.dp))
             }
             Box {
-                CircleIconButton(
+                CircleTopBarButton(
                     icon = CouiIcons.Filled.More,
                     contentDescription = stringResource(R.string.action_more),
                     onClick = { menuExpanded = true },

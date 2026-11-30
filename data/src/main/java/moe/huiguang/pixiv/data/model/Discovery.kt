@@ -73,8 +73,11 @@ data class SearchItem(
     val description: String = "",
     /** Novels only: estimated reading time in seconds. */
     val readingTime: Int = 0,
+    /** Pixiv AI flag: 0 = unspecified, 1 = human, 2 = AI-generated. */
+    val aiType: Int = 0,
 ) {
     val isAdult: Boolean get() = xRestrict > 0
+    val isAi: Boolean get() = aiType == 2
 
     /** height / width, or `null` when the endpoint reported no size (novels). */
     val aspectRatio: Float?

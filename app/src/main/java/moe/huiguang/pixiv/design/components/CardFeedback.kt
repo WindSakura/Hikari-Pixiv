@@ -27,22 +27,22 @@ import kotlinx.coroutines.launch
  * `Outline.Generic` CPU clip masks and zero recompositions).
  */
 @Composable
-fun rememberCouiCardIndication(
+fun rememberCardPressIndication(
     shape: Shape,
     dark: Boolean,
 ): IndicationNodeFactory = remember(shape, dark) {
-    CouiCardIndicationFactory(shape, dark)
+    CardPressIndicationFactory(shape, dark)
 }
 
-private data class CouiCardIndicationFactory(
+private data class CardPressIndicationFactory(
     private val shape: Shape,
     private val dark: Boolean,
 ) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode =
-        CouiCardIndicationNode(interactionSource, shape, dark)
+        CardPressIndicationNode(interactionSource, shape, dark)
 }
 
-private class CouiCardIndicationNode(
+private class CardPressIndicationNode(
     private val interactionSource: InteractionSource,
     private val shape: Shape,
     private val dark: Boolean,

@@ -59,22 +59,21 @@ import moe.huiguang.pixiv.data.model.UserProfile
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
-import moe.huiguang.pixiv.design.components.FloatingTabHeader
-import moe.huiguang.pixiv.design.components.GlowStatCapsule
+import moe.huiguang.pixiv.design.components.TabTopBar
+import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.RetryableImage
-import moe.huiguang.pixiv.design.components.SettingSwitchRow
 import moe.huiguang.pixiv.design.components.StatValue
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 
 @Composable
-fun ProfileTopChrome(
+fun ProfileTopBar(
     scroll: ScrollState,
     backdrop: CouiBackdrop,
     statusTop: Dp,
 ) {
     val collapsed by remember(scroll) { derivedStateOf { scroll.value > 24 } }
-    FloatingTabHeader(
+    TabTopBar(
         title = stringResource(R.string.tab_me),
         backdrop = backdrop,
         collapsed = collapsed,
@@ -94,12 +93,13 @@ fun ProfileTab(
     api: PixivApi,
     profileCache: SelfProfileCache,
     scroll: ScrollState = rememberScrollState(),
-    effectBackdrop: CouiBackdrop,
+    staticBackdrop: CouiBackdrop,
     scrollToTopTick: Int = 0,
     onLogin: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenBookmarks: () -> Unit,
+    onOpenContentFilter: () -> Unit = {},
     onOpenProfileList: (uid: String, kind: String) -> Unit = { _, _ -> },
 ) {
     val colors = CouiPageDefaults.themeColors()
@@ -189,7 +189,7 @@ fun ProfileTab(
 
             // Separate from the identity card: same capsule as the segmented
             // control, but without indicator or touch handling.
-            GlowStatCapsule(
+            StatCapsule(
                 stats = listOf(
                     StatValue("${profile?.following ?: 0}", stringResource(R.string.profile_following)) {
                         onOpenProfileList(session.userId, "following")
@@ -201,19 +201,30 @@ fun ProfileTab(
                         onOpenProfileList(session.userId, "works")
                     },
                 ),
-                backdrop = effectBackdrop,
+                backdrop = staticBackdrop,
                 dark = effectDark,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
         }
 
         Group(title = stringResource(R.string.profile_group_content)) {
-            SettingSwitchRow(
-                title = stringResource(R.string.profile_r18),
-                summary = stringResource(R.string.profile_r18_summary),
-                checked = state.revealR18,
-                onCheckedChange = { settings.setRevealR18(it) },
-            )
+            Item(
+                onClick = onOpenContentFilter,
+                trailing = { NextChevron() },
+                summary = {
+                    Text(
+                        text = stringResource(R.string.settings_content_filter_summary),
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.summary,
+                    )
+                },
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_content_filter),
+                    kind = CouiTextKind.ItemTitle,
+                    color = colors.title,
+                )
+            }
         }
 
         Group(title = stringResource(R.string.profile_group_browse)) {

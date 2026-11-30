@@ -44,7 +44,7 @@ import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.WorkRow
-import moe.huiguang.pixiv.ui.common.FloatingSecondaryTopBar
+import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.workMeta
 
 private data class ProfileWorkRowItem(
@@ -356,7 +356,7 @@ fun ProfileListScreen(
             }
         }
 
-        FloatingSecondaryTopBar(
+        SecondaryTopBar(
             title = stringResource(titleRes),
             backdrop = backdrop,
             onBack = onBack,

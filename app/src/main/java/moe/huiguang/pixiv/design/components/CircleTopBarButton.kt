@@ -24,7 +24,7 @@ import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
  * over any artwork while keeping the full 凝光 effect set.
  */
 @Composable
-fun CircleIconButton(
+fun CircleTopBarButton(
     icon: ImageVector,
     contentDescription: String?,
     onClick: () -> Unit,
@@ -33,8 +33,8 @@ fun CircleIconButton(
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
     blurRadius: Float = 20f,
-    whiteGlass: Boolean = true,
-    toolbarGlass: Boolean = false,
+    whiteMaterial: Boolean = true,
+    toolbarMaterial: Boolean = false,
     staticSurface: Boolean = false,
     enabled: Boolean = true,
 ) {
@@ -48,8 +48,8 @@ fun CircleIconButton(
         cornerWeight = 2f,
         preset = SpotlightPreset.OpaqueSmall2,
         blurRadius = blurRadius,
-        whiteGlass = whiteGlass,
-        toolbarGlass = toolbarGlass,
+        whiteMaterial = whiteMaterial,
+        toolbarMaterial = toolbarMaterial,
         interactive = enabled,
         onClick = if (enabled) onClick else null,
         foregroundComposition = true,

@@ -11,12 +11,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -29,9 +30,13 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
+import moe.huiguang.pixiv.data.store.ContentBadgeKind
+import moe.huiguang.pixiv.data.store.ContentFilter
+import moe.huiguang.pixiv.data.store.ImageQuality
+import moe.huiguang.pixiv.design.shape.CachedCouiShape
 
-private val WorkRowThumbShape = RoundedCornerShape(12.dp)
-internal val WorkRowCardShape = RoundedCornerShape(18.dp)
+private val WorkRowThumbShape = CachedCouiShape(12.dp, 3f)
+internal val WorkRowCardShape = CachedCouiShape(18.dp, 3f)
 
 /** Thumbnail row used by history, bookmarks and the series list. */
 @Composable
@@ -47,13 +52,17 @@ fun WorkRow(
     /** `false` renders the same content without its own card, for use inside a Group. */
     surface: Boolean = true,
     outerHorizontalPadding: Dp = 16.dp,
+    listQuality: ImageQuality = ImageQuality.MEDIUM,
+    xRestrict: Int = 0,
+    aiType: Int = 0,
+    contentFilter: ContentFilter = ContentFilter(),
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val interaction = remember { MutableInteractionSource() }
     val haptics = LocalHapticFeedback.current
     val cardShape = WorkRowCardShape
-    val cardIndication = rememberCouiCardIndication(if (surface) cardShape else RectangleShape, dark)
+    val cardIndication = rememberCardPressIndication(if (surface) cardShape else RectangleShape, dark)
     val clickModifier = Modifier.clickable(
         interactionSource = interaction,
         indication = cardIndication,
@@ -82,13 +91,17 @@ fun WorkRow(
         meta = meta,
         highlighted = highlighted,
         enabled = enabled,
+        listQuality = listQuality,
+        xRestrict = xRestrict,
+        aiType = aiType,
+        contentFilter = contentFilter,
         modifier = modifier
             .fillMaxWidth()
             .then(container),
     )
 }
 
-/** Shared thumbnail + text body used by [WorkRow] and [SwipeDeleteRow]. */
+/** Shared thumbnail + text body used by [WorkRow] and [SwipeRevealRow]. */
 @Composable
 internal fun WorkRowBody(
     thumbUrl: String,
@@ -98,14 +111,22 @@ internal fun WorkRowBody(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
     enabled: Boolean = true,
+    listQuality: ImageQuality = ImageQuality.MEDIUM,
+    xRestrict: Int = 0,
+    aiType: Int = 0,
+    contentFilter: ContentFilter = ContentFilter(),
 ) {
+    val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val thumbShape = WorkRowThumbShape
+    val maskBlur = contentFilter.shouldBlur(xRestrict, aiType)
+    val badges = contentFilter.activeBadges(xRestrict, aiType)
+    val resolvedThumb = resolveListThumbUrl(thumbUrl, listQuality)
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (thumbUrl.isBlank()) {
+        if (resolvedThumb.isBlank()) {
             Box(
                 Modifier
                     .size(64.dp)
@@ -113,16 +134,44 @@ internal fun WorkRowBody(
                     .background(colors.background),
             )
         } else {
-            RetryableImage(
-                url = thumbUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                placeholderColor = colors.background.copy(alpha = 0.5f),
-                modifier = Modifier
+            Box(
+                Modifier
                     .size(64.dp)
                     .clip(thumbShape)
                     .background(colors.background),
-            )
+            ) {
+                RetryableImage(
+                    url = resolvedThumb,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    placeholderColor = colors.background.copy(alpha = 0.5f),
+                    allowRgb565 = listQuality != ImageQuality.ORIGINAL,
+                    maxDecodeSizePx = if (maskBlur) 64 else listMaxDecodeSizePx(listQuality),
+                    modifier = Modifier
+                        .matchParentSize()
+                        .then(if (maskBlur) Modifier.blur(6.dp) else Modifier),
+                )
+                if (maskBlur) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .background(Color(0x55000000)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val toShow = badges.ifEmpty { listOf(ContentBadgeKind.R18) }.take(1)
+                        ContentBadgeRow(badges = toShow, dark = dark, compact = true)
+                    }
+                } else if (badges.isNotEmpty()) {
+                    ContentBadgeRow(
+                        badges = badges,
+                        dark = dark,
+                        compact = true,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(3.dp),
+                    )
+                }
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

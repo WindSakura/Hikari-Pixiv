@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -44,10 +43,15 @@ import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
+import moe.huiguang.pixiv.data.store.ContentBadgeKind
+import moe.huiguang.pixiv.data.store.ContentFilter
+import moe.huiguang.pixiv.data.store.ContentFilterPolicy
+import moe.huiguang.pixiv.data.store.ImageQuality
+import moe.huiguang.pixiv.design.shape.CachedCouiShape
 
-internal val ArtworkCardOuterShape = RoundedCornerShape(20.dp)
-private val CardInnerShape = RoundedCornerShape(14.dp)
-private val BadgeShape = RoundedCornerShape(8.dp)
+internal val ArtworkCardOuterShape = CachedCouiShape(20.dp, 3f)
+private val CardInnerShape = CachedCouiShape(14.dp, 3f)
+private val BadgeShape = CachedCouiShape(8.dp, 3f)
 private val BadgeTextStyle = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
 
 private val WATERFALL_THUMB_RULES = listOf(
@@ -66,11 +70,94 @@ internal fun downgradeWaterfallThumbUrl(url: String): String {
     return url
 }
 
+internal fun resolveWaterfallThumbUrl(
+    thumbUrl: String,
+    fullUrl: String,
+    quality: ImageQuality,
+): String {
+    val rawThumb = thumbUrl.ifBlank { fullUrl }
+    if (rawThumb.startsWith("android.resource://") || rawThumb.startsWith("local://")) return rawThumb
+    return when (quality) {
+        ImageQuality.LOW -> downgradeWaterfallThumbUrl(rawThumb)
+        ImageQuality.MEDIUM -> rawThumb
+        ImageQuality.HIGH, ImageQuality.ORIGINAL -> fullUrl.ifBlank { rawThumb }
+    }
+}
+
+internal fun waterfallMaxDecodeSizePx(quality: ImageQuality): Int = when (quality) {
+    ImageQuality.LOW -> 360
+    ImageQuality.MEDIUM -> 600
+    ImageQuality.HIGH, ImageQuality.ORIGINAL -> 1080
+}
+
+internal fun resolveListThumbUrl(
+    thumbUrl: String,
+    quality: ImageQuality,
+): String {
+    if (thumbUrl.isEmpty() || thumbUrl.startsWith("android.resource://") || thumbUrl.startsWith("local://")) {
+        return thumbUrl
+    }
+    return when (quality) {
+        ImageQuality.LOW -> downgradeWaterfallThumbUrl(thumbUrl)
+        ImageQuality.MEDIUM -> thumbUrl
+        ImageQuality.HIGH, ImageQuality.ORIGINAL -> thumbUrl
+            .replace(Regex("/c/[0-9]+x[0-9]+(_[^/]+)?/"), "/")
+            .replace("_square1200.jpg", "_master1200.jpg")
+    }
+}
+
+internal fun listMaxDecodeSizePx(quality: ImageQuality): Int = when (quality) {
+    ImageQuality.LOW -> 192
+    ImageQuality.MEDIUM -> 360
+    ImageQuality.HIGH, ImageQuality.ORIGINAL -> 720
+}
+
+/** Rewrites a `_p0` page URL when multi-page metadata is still loading. */
+internal fun deriveMultiPageUrl(url: String, pageIndex: Int): String =
+    if (pageIndex <= 0 || url.isBlank()) url
+    else url.replace(Regex("_p0(?=[^0-9]|$)"), "_p$pageIndex")
+
+internal fun resolveDetailImageUrl(
+    smallUrl: String,
+    regularUrl: String,
+    originalUrl: String,
+    quality: ImageQuality,
+    thumbUrl: String = "",
+): String {
+    val rawFallback = regularUrl.ifBlank { originalUrl }.ifBlank { smallUrl }.ifBlank { thumbUrl }
+    if (rawFallback.startsWith("android.resource://") || rawFallback.startsWith("local://")) return rawFallback
+    return when (quality) {
+        ImageQuality.LOW -> downgradeWaterfallThumbUrl(smallUrl)
+            .ifBlank { thumbUrl }
+            .ifBlank { regularUrl.replace("/img-master/", "/c/360x360_70/img-master/") }
+            .ifBlank { originalUrl }
+        ImageQuality.MEDIUM -> smallUrl
+            .ifBlank { regularUrl.replace("/img-master/", "/c/540x540_70/img-master/") }
+            .ifBlank { thumbUrl }
+            .ifBlank { originalUrl }
+        ImageQuality.HIGH -> regularUrl
+            .ifBlank { originalUrl }
+            .ifBlank { smallUrl }
+            .ifBlank { thumbUrl }
+        ImageQuality.ORIGINAL -> originalUrl
+            .ifBlank { regularUrl }
+            .ifBlank { smallUrl }
+            .ifBlank { thumbUrl }
+    }
+}
+
+internal fun detailMaxDecodeSizePx(quality: ImageQuality): Int = when (quality) {
+    ImageQuality.LOW -> 480
+    ImageQuality.MEDIUM -> 960
+    ImageQuality.HIGH -> 1600
+    ImageQuality.ORIGINAL -> 0
+}
+
 /**
  * The one media card used by home, search results and user pages.
  *
  * Illustrations and manga show their aspect-matched cover plus multi-page
- * (`P·N`) and R-18 badges; novels use a vertical cover ratio, word-count badge
+ * (`P·N`) and R-18/R-18G/AI badges; novels use a vertical cover ratio, word-count badge
  * and a brief excerpt so all three types sit naturally in the same waterfall.
  */
 @Composable
@@ -80,10 +167,15 @@ fun ArtworkCard(
     modifier: Modifier = Modifier,
     showAuthor: Boolean = true,
     revealR18: Boolean = true,
+    contentFilter: ContentFilter = ContentFilter(
+        r18 = if (revealR18) ContentFilterPolicy.SHOW else ContentFilterPolicy.BLUR,
+        r18g = if (revealR18) ContentFilterPolicy.SHOW else ContentFilterPolicy.BLUR,
+    ),
     lowQualityThumb: Boolean = false,
+    imageQuality: ImageQuality = if (lowQualityThumb) ImageQuality.LOW else ImageQuality.MEDIUM,
     colors: CouiPageColors = CouiPageDefaults.themeColors(),
     dark: Boolean = CouiTheme.isDark,
-    cardIndication: IndicationNodeFactory = rememberCouiCardIndication(ArtworkCardOuterShape, dark),
+    cardIndication: IndicationNodeFactory = rememberCardPressIndication(ArtworkCardOuterShape, dark),
     titleStyle: TextStyle = rememberCouiTextStyle(CouiTextKind.ItemTitle).copy(
         color = colors.title,
         textAlign = TextAlign.Start,
@@ -100,9 +192,9 @@ fun ArtworkCard(
     val isManga = item.category == SearchCategory.MANGA
     // Novels do not report image pixel dimensions; Pixiv covers are ~427x600.
     val ratio = item.aspectRatio?.takeIf { it > 0.1f } ?: if (isNovel) 1.38f else 0.75f
-    val maskR18 = item.isAdult && !revealR18
-    val rawThumb = item.thumbUrl.ifBlank { item.fullUrl }
-    val imageUrl = if (lowQualityThumb) downgradeWaterfallThumbUrl(rawThumb) else rawThumb
+    val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType)
+    val contentBadges = contentFilter.activeBadges(item.xRestrict, item.aiType)
+    val imageUrl = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, imageQuality)
     val description = remember(item.title, item.userName) {
         when {
             item.title.isNotBlank() && item.userName.isNotBlank() -> "${item.title} · ${item.userName}"
@@ -137,57 +229,53 @@ fun ArtworkCard(
                 contentDescription = description,
                 contentScale = ContentScale.Crop,
                 placeholderColor = colors.background.copy(alpha = 0.5f),
-                allowRgb565 = lowQualityThumb,
-                maxDecodeSizePx = when {
-                    maskR18 -> 64
-                    lowQualityThumb -> 360
-                    else -> 0
-                },
+                allowRgb565 = imageQuality != ImageQuality.ORIGINAL,
+                maxDecodeSizePx = if (maskBlur) 64 else waterfallMaxDecodeSizePx(imageQuality),
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (maskR18) Modifier.blur(8.dp) else Modifier),
+                    .then(if (maskBlur) Modifier.blur(8.dp) else Modifier),
             )
-            if (maskR18) {
+            if (maskBlur) {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .background(Color(0x55000000)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CornerBadge(text = stringResource(R.string.card_r18_masked), adult = true)
+                    val badgesToShow = contentBadges.ifEmpty { listOf(ContentBadgeKind.R18) }
+                    ContentBadgeRow(badges = badgesToShow, dark = dark)
                 }
-            } else {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
+            } else if (contentBadges.isNotEmpty()) {
+                ContentBadgeRow(
+                    badges = contentBadges,
+                    dark = dark,
+                    modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    if (item.isAdult) {
-                        CornerBadge(text = "R-18", adult = true)
-                    } else {
-                        Spacer(Modifier)
-                    }
-                    when {
-                        isNovel -> {
-                            val badge = if (item.textCount > 0) {
-                                stringResource(R.string.card_novel_words, formatCharCount(item.textCount))
-                            } else {
-                                stringResource(R.string.filter_novel)
-                            }
-                            CornerBadge(text = badge)
-                        }
-
-                        item.pageCount > 1 -> {
-                            val prefix = if (isManga) "${stringResource(R.string.filter_manga)} · " else ""
-                            CornerBadge(text = "${prefix}P·${item.pageCount}")
-                        }
-
-                        isManga -> CornerBadge(text = stringResource(R.string.filter_manga))
-                    }
+                )
+            }
+            val metaBadge = when {
+                isNovel -> if (item.textCount > 0) {
+                    stringResource(R.string.card_novel_words, formatCharCount(item.textCount))
+                } else {
+                    stringResource(R.string.filter_novel)
                 }
+
+                item.pageCount > 1 -> {
+                    val prefix = if (isManga) "${stringResource(R.string.filter_manga)} · " else ""
+                    "${prefix}P·${item.pageCount}"
+                }
+
+                isManga -> stringResource(R.string.filter_manga)
+                else -> null
+            }
+            if (metaBadge != null) {
+                CornerBadge(
+                    text = metaBadge,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp),
+                )
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -241,22 +329,68 @@ private fun formatCharCount(count: Int): String {
 }
 
 @Composable
+internal fun ContentBadgeRow(
+    badges: List<ContentBadgeKind>,
+    dark: Boolean,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    if (badges.isEmpty()) return
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        badges.forEach { badge ->
+            ContentKindBadge(kind = badge, dark = dark, compact = compact)
+        }
+    }
+}
+
+@Composable
+private fun ContentKindBadge(
+    kind: ContentBadgeKind,
+    dark: Boolean,
+    compact: Boolean = false,
+) {
+    val label = when (kind) {
+        ContentBadgeKind.R18G -> "R-18G"
+        ContentBadgeKind.R18 -> "R-18"
+        ContentBadgeKind.AI -> "AI"
+    }
+    val bg = when (kind) {
+        ContentBadgeKind.R18G -> if (dark) Color(0xE07B2CBF) else Color(0xE05B189A)
+        ContentBadgeKind.R18 -> if (dark) Color(0xDFD64545) else Color(0xD9C83A3A)
+        ContentBadgeKind.AI -> if (dark) Color(0xDF0097A7) else Color(0xD900838F)
+    }
+    CornerBadge(
+        text = label,
+        background = bg,
+        borderColor = null,
+        compact = compact,
+    )
+}
+
+@Composable
 private fun CornerBadge(
     text: String,
     modifier: Modifier = Modifier,
-    adult: Boolean = false,
+    background: Color = Color(0xB8000000),
+    borderColor: Color? = Color(0x2EFFFFFF),
+    compact: Boolean = false,
 ) {
-    val bg = if (adult) Color(0xD9C83A3A) else Color(0xB8000000)
-    val stroke = if (adult) Color(0x40FFFFFF) else Color(0x2EFFFFFF)
     Box(
         modifier
-            .background(bg, BadgeShape)
-            .border(0.5.dp, stroke, BadgeShape)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .background(background, BadgeShape)
+            .then(if (borderColor != null) Modifier.border(0.5.dp, borderColor, BadgeShape) else Modifier)
+            .padding(
+                horizontal = if (compact) 4.dp else 6.dp,
+                vertical = if (compact) 1.dp else 2.dp,
+            ),
     ) {
         BasicText(
             text = text,
-            style = BadgeTextStyle,
+            style = if (compact) BadgeTextStyle.copy(fontSize = 8.sp) else BadgeTextStyle,
         )
     }
 }

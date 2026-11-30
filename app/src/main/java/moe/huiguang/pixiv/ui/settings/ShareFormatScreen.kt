@@ -40,7 +40,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -55,8 +54,6 @@ import androidx.compose.ui.unit.sp
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
-import com.itos.coui.chip.ChipTab
-import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiDialogActionStyle
 import com.itos.coui.dialog.CouiDialogDefaults
@@ -76,7 +73,9 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
-import moe.huiguang.pixiv.design.components.CircleIconButton
+import moe.huiguang.pixiv.design.icons.LucideThin
+import moe.huiguang.pixiv.design.components.CircleTopBarButton
+import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.design.shape.g2CornerMask
@@ -114,7 +113,7 @@ fun ShareFormatScreen(
     val effectDark = isDarkBackdrop(colors.background)
     val backdrop = rememberCouiBackdrop()
     // Flat sibling backdrop so ChipTab components never form a cyclic render graph.
-    val effectBackdrop = rememberCouiBackdrop()
+    val staticBackdrop = rememberCouiBackdrop()
     val windowBackdrop = rememberCouiWindowBackdrop()
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -151,8 +150,6 @@ fun ShareFormatScreen(
         mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
     }
     val focusRequesters = remember { List(2) { FocusRequester() } }
-    val workChipRenderers = remember { List(6) { CouiFloatingRenderer.standalone() } }
-    val authorChipRenderers = remember { List(3) { CouiFloatingRenderer.standalone() } }
 
     Box(
         Modifier
@@ -162,7 +159,7 @@ fun ShareFormatScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .couiBackdrop(effectBackdrop)
+                .couiBackdrop(staticBackdrop)
                 .background(colors.background),
         )
         Box(
@@ -180,7 +177,6 @@ fun ShareFormatScreen(
                 val pageOverscroll = rememberCouiOverscrollEffect()
                 val pageTfv = if (isWork) workTfv else authorTfv
                 val variables = if (isWork) WORK_VARIABLES else AUTHOR_VARIABLES
-                val chipRenderers = if (isWork) workChipRenderers else authorChipRenderers
                 val previewText = if (isWork) {
                     ShareFormatter.formatWork(
                         template = workTfv.text,
@@ -282,14 +278,11 @@ fun ShareFormatScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        variables.forEachIndexed { index, option ->
-                            ChipTab(
-                                selected = false,
+                        variables.forEach { option ->
+                            TagButton(
+                                text = stringResource(option.labelRes),
                                 onClick = { insertPageVariable(option.token) },
-                                label = stringResource(option.labelRes),
-                                backdrop = effectBackdrop,
-                                dark = effectDark,
-                                renderer = chipRenderers[index],
+                                backdrop = staticBackdrop,
                             )
                         }
                     }
@@ -391,7 +384,7 @@ private fun ShareFormatTopBar(
     onBack: () -> Unit,
     onRequestReset: () -> Unit,
 ) {
-    val restartIcon = ImageVector.vectorResource(R.drawable.ic_restart_alt)
+    val restartIcon = LucideThin.RotateCcw
     TopAppBarSurface(
         modifier = Modifier.fillMaxWidth(),
         backdrop = backdrop,
@@ -408,7 +401,7 @@ private fun ShareFormatTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            CircleIconButton(
+            CircleTopBarButton(
                 icon = CouiIcons.Filled.Back,
                 contentDescription = stringResource(R.string.action_back),
                 onClick = onBack,
@@ -435,7 +428,7 @@ private fun ShareFormatTopBar(
                     enabled = true,
                 )
             }
-            CircleIconButton(
+            CircleTopBarButton(
                 icon = restartIcon,
                 contentDescription = stringResource(R.string.share_format_reset),
                 onClick = onRequestReset,

@@ -86,10 +86,10 @@ import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
-import moe.huiguang.pixiv.design.components.CircleIconButton
+import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowChip
-import moe.huiguang.pixiv.design.components.SwipeDeleteRow
-import moe.huiguang.pixiv.design.components.SwipeRevealController
+import moe.huiguang.pixiv.design.components.SwipeRevealRow
+import moe.huiguang.pixiv.design.components.SwipeRevealState
 import moe.huiguang.pixiv.design.components.WorkRowBody
 import moe.huiguang.pixiv.design.components.dismissSwipeOnOutsideTap
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
@@ -149,7 +149,7 @@ fun rememberSearchTabState(): SearchTabState {
  * and smoothly expands [SearchBar] to full width with COUI's sticky cancel capsule when searching.
  */
 @Composable
-fun SearchTopChrome(
+fun SearchTopBar(
     tabState: SearchTabState,
     hasHistory: Boolean,
     backdrop: CouiBackdrop,
@@ -277,7 +277,7 @@ fun SearchTopChrome(
                                 }
                                 .then(if (tabState.searching) Modifier.clearAndSetSemantics {} else Modifier),
                         ) {
-                            CircleIconButton(
+                            CircleTopBarButton(
                                 icon = CouiIcons.Filled.More,
                                 contentDescription = stringResource(R.string.search_filter_menu),
                                 onClick = { menuExpanded = true },
@@ -388,7 +388,7 @@ fun SearchTab(
     padding: PaddingValues,
     settings: SettingsStore,
     tabState: SearchTabState = rememberSearchTabState(),
-    effectBackdrop: CouiBackdrop,
+    staticBackdrop: CouiBackdrop,
     scrollToTopTick: Int = 0,
     onOpenHistory: (HistoryEntry) -> Unit,
 ) {
@@ -398,7 +398,7 @@ fun SearchTab(
     val effectDark = isDarkBackdrop(colors.background)
     val state by settings.state.collectAsState()
     val filter = tabState.filter
-    val swipeController = remember { SwipeRevealController() }
+    val swipeController = remember { SwipeRevealState() }
     val scrollState = tabState.scrollState
     val overscroll = com.itos.coui.scroll.rememberCouiOverscrollEffect()
 
@@ -422,8 +422,10 @@ fun SearchTab(
     val listTopPadding = defaultTop - (defaultTop - activeTopMin) * activeProgress
     val imePadding = if (LocalWindowInfo.current.isWindowFocused) Modifier.imePadding() else Modifier
 
-    val history = remember(state.history, filter) {
-        state.history.filter { matchesHistoryFilter(it, filter) }
+    val history = remember(state.history, filter, state.contentFilter) {
+        state.history.filter {
+            matchesHistoryFilter(it, filter) && !state.contentFilter.shouldHide(it.xRestrict, it.aiType)
+        }
     }
 
     Box(
@@ -455,14 +457,14 @@ fun SearchTab(
                             text = stringResource(R.string.search_mode_keyword),
                             onClick = { tabState.modeKey = "keyword" },
                             selected = tabState.modeKey == "keyword",
-                            backdrop = effectBackdrop,
+                            backdrop = staticBackdrop,
                             dark = effectDark,
                         )
                         GlowChip(
                             text = stringResource(R.string.search_mode_tag),
                             onClick = { tabState.modeKey = "tag" },
                             selected = tabState.modeKey == "tag",
-                            backdrop = effectBackdrop,
+                            backdrop = staticBackdrop,
                             dark = effectDark,
                         )
                     }
@@ -534,10 +536,10 @@ fun SearchTab(
                 ) { entry ->
                     val rowKey = "${entry.kind}-${entry.pid}"
                     CenteredReadableBox {
-                        SwipeDeleteRow(
+                        SwipeRevealRow(
                             rowKey = rowKey,
                             controller = swipeController,
-                            backdrop = effectBackdrop,
+                            backdrop = staticBackdrop,
                             onClick = { onOpenHistory(entry) },
                             onDelete = { settings.removeHistory(entry.pid, entry.kind) },
                         ) {
@@ -546,6 +548,10 @@ fun SearchTab(
                                 title = entry.title,
                                 author = if (entry.kind == HistoryEntry.KIND_AUTHOR) "" else entry.userName,
                                 meta = workMeta(entry.kind, entry.illustType, entry.pid),
+                                listQuality = state.listQuality,
+                                xRestrict = entry.xRestrict,
+                                aiType = entry.aiType,
+                                contentFilter = state.contentFilter,
                                 modifier = Modifier.fillMaxWidth().padding(10.dp),
                             )
                         }

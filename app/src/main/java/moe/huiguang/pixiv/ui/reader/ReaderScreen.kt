@@ -171,16 +171,17 @@ import moe.huiguang.pixiv.data.store.ReaderStyle
 import moe.huiguang.pixiv.data.store.ReadingStore
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
+import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.CenteredReadableBox
-import moe.huiguang.pixiv.design.components.CircleIconButton
-import moe.huiguang.pixiv.design.components.FloatingToolbar
-import moe.huiguang.pixiv.design.components.FloatingToolbarAction
+import moe.huiguang.pixiv.design.components.CircleTopBarButton
+import moe.huiguang.pixiv.design.components.LabeledFloatingToolbar
+import moe.huiguang.pixiv.design.components.LabeledToolbarItem
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.SecondaryButton
-import moe.huiguang.pixiv.design.components.SettingSwitchRow
+import moe.huiguang.pixiv.design.components.SwitchSettingItem
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.copyPlainText
@@ -1131,25 +1132,25 @@ fun ReaderScreen(
                 .padding(bottom = navBottom + 12.dp, start = 16.dp, end = 16.dp),
         ) {
             val toolbarItems = listOf(
-                FloatingToolbarAction(
+                LabeledToolbarItem(
                     value = ReaderToolbarAction.TOC,
                     label = stringResource(R.string.reader_toc),
                     icon = CouiIcons.Outlined.ListFilter,
                     enabled = chapters.isNotEmpty(),
                 ),
-                FloatingToolbarAction(
+                LabeledToolbarItem(
                     value = ReaderToolbarAction.BOOKMARK,
                     label = stringResource(if (bookmarked) R.string.reader_bookmarked_short else R.string.reader_bookmark),
-                    iconRes = if (bookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark_outlined,
+                    icon = if (bookmarked) LucideThin.BookmarkCheck else LucideThin.Bookmark,
                     selected = bookmarked,
                     tint = if (bookmarked) accent else null,
                 ),
-                FloatingToolbarAction(
+                LabeledToolbarItem(
                     value = ReaderToolbarAction.STYLE,
                     label = stringResource(R.string.reader_style),
                     icon = CouiIcons.Outlined.SliderCustom,
                 ),
-                FloatingToolbarAction(
+                LabeledToolbarItem(
                     value = ReaderToolbarAction.MODE,
                     label = stringResource(if (paged) R.string.reader_page_turn_scroll else R.string.reader_page_turn_paged),
                     icon = if (paged) CouiIcons.Outlined.LayoutSpliced else CouiIcons.Filled.BookOpen,
@@ -1178,7 +1179,7 @@ fun ReaderScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp),
                 )
-                FloatingToolbar(
+                LabeledFloatingToolbar(
                     items = toolbarItems,
                     onItemClick = { action ->
                         when (action) {
@@ -1510,7 +1511,7 @@ private fun ReaderTopBar(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircleIconButton(
+            CircleTopBarButton(
                 icon = CouiIcons.Filled.Back,
                 contentDescription = stringResource(R.string.action_back),
                 onClick = onBack,
@@ -1526,7 +1527,7 @@ private fun ReaderTopBar(
                     .weight(1f)
                     .height(38.dp),
                 shape = CouiCapsuleShape,
-                whiteGlass = true,
+                whiteMaterial = true,
                 interactive = false,
                 foregroundComposition = true,
             ) {
@@ -1544,7 +1545,7 @@ private fun ReaderTopBar(
             }
             Spacer(Modifier.width(8.dp))
             Box {
-                CircleIconButton(
+                CircleTopBarButton(
                     icon = CouiIcons.Filled.More,
                     contentDescription = stringResource(R.string.action_more),
                     onClick = { menuExpanded = true },
@@ -1591,8 +1592,9 @@ private fun ReaderBottomProgressBar(
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    val sliderColors = remember(accent, dark, canSeek) {
-        CouiSliderDefaults.colors(accent, dark, enabled = canSeek)
+    val sliderAccent = CouiTheme.colorSchemeFor(dark).controlAccent
+    val sliderColors = remember(sliderAccent, dark, canSeek) {
+        CouiSliderDefaults.colors(sliderAccent, dark, enabled = canSeek)
     }
     var dragging by remember { mutableStateOf(false) }
     var draftFraction by remember { mutableFloatStateOf(0f) }
@@ -1611,7 +1613,7 @@ private fun ReaderBottomProgressBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        CircleIconButton(
+        CircleTopBarButton(
             icon = CouiIcons.Filled.Back,
             contentDescription = stringResource(R.string.reader_progress_prev_step),
             onClick = {
@@ -1623,8 +1625,8 @@ private fun ReaderBottomProgressBar(
             enabled = canStepPrev.value,
             size = 40.dp,
             blurRadius = 25f,
-            whiteGlass = false,
-            toolbarGlass = true,
+            whiteMaterial = false,
+            toolbarMaterial = true,
         )
         Box(
             modifier = Modifier
@@ -1640,13 +1642,13 @@ private fun ReaderBottomProgressBar(
                     .height(44.dp)
                     .onSizeChanged { capsuleWidthPx = it.width },
                 shape = CouiCapsuleShape,
-                whiteGlass = false,
-                toolbarGlass = true,
+                whiteMaterial = false,
+                toolbarMaterial = true,
                 blurRadius = 25f,
                 interactive = false,
                 foregroundComposition = true,
             ) {
-                CouiSteppedProgressSlider(
+                SteppedProgressSlider(
                     fraction = displayFraction,
                     colors = sliderColors,
                     dark = dark,
@@ -1689,8 +1691,8 @@ private fun ReaderBottomProgressBar(
                     dark = dark,
                     shape = CouiCapsuleShape,
                     preset = SpotlightPreset.OpaqueSmall2,
-                    whiteGlass = false,
-                    toolbarGlass = true,
+                    whiteMaterial = false,
+                    toolbarMaterial = true,
                     blurRadius = 25f,
                     interactive = false,
                     foregroundComposition = true,
@@ -1712,7 +1714,7 @@ private fun ReaderBottomProgressBar(
                 }
             }
         }
-        CircleIconButton(
+        CircleTopBarButton(
             icon = CouiIcons.Filled.Next,
             contentDescription = stringResource(R.string.reader_progress_next_step),
             onClick = {
@@ -1724,14 +1726,14 @@ private fun ReaderBottomProgressBar(
             enabled = canStepNext.value,
             size = 40.dp,
             blurRadius = 25f,
-            whiteGlass = false,
-            toolbarGlass = true,
+            whiteMaterial = false,
+            toolbarMaterial = true,
         )
     }
 }
 
 @Composable
-private fun CouiSteppedProgressSlider(
+private fun SteppedProgressSlider(
     fraction: Float,
     colors: CouiSliderColors,
     dark: Boolean,
@@ -1761,7 +1763,7 @@ private fun CouiSteppedProgressSlider(
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
         label = "readerSliderThumb",
     )
-    val (spotlightInput, drawSpotlight) = rememberCouiSpotlight(
+    val (spotspotlightInput, drawSpotlight) = rememberCouiSpotlight(
         interactive = enabled,
         preset = SpotlightPreset.OpaqueMedium1,
         dark = dark,
@@ -1770,7 +1772,7 @@ private fun CouiSteppedProgressSlider(
 
     Canvas(
         modifier = modifier
-            .then(spotlightInput)
+            .then(spotspotlightInput)
             .pointerInput(enabled, steps, trackPadPx) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -1882,8 +1884,8 @@ private fun CouiSteppedProgressSlider(
 }
 
 private fun performSteppedSliderHaptic(view: View, haptics: HapticFeedback, isEndpoint: Boolean) {
-    val couiCode = if (isEndpoint) 306 else 305
-    if (view.performHapticFeedback(couiCode)) return
+    val hapticCode = if (isEndpoint) 306 else 305
+    if (view.performHapticFeedback(hapticCode)) return
     val fallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         if (isEndpoint) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
     } else {
@@ -1949,8 +1951,8 @@ private fun TypographySheet(
 ) {
     val colors = CouiPageDefaults.themeColors()
     val haptics = LocalHapticFeedback.current
-    val checkIcon = ImageVector.vectorResource(R.drawable.ic_check)
-    val restartIcon = ImageVector.vectorResource(R.drawable.ic_restart_alt)
+    val checkIcon = LucideThin.Check
+    val restartIcon = LucideThin.RotateCcw
     val sheetMaterial = if (CouiDialogDefaults.isMaterialSupported() && windowBackdrop != null) {
         CouiSheetDefaults.material(dark)
     } else {
@@ -2105,7 +2107,7 @@ private fun TypographySheet(
         }
         Spacer(Modifier.height(12.dp))
         Group {
-            SettingSwitchRow(
+            SwitchSettingItem(
                 title = stringResource(R.string.reader_indent),
                 checked = style.indent,
                 onCheckedChange = onIndent,

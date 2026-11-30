@@ -12,7 +12,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -106,11 +105,11 @@ private val SwipeOpenSpring = spring<Float>(dampingRatio = 0.68f, stiffness = 17
 private val SwipeCloseSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 210f)
 
 /**
- * Shared coordinator for a list of [SwipeDeleteRow]s: ensures only one row is
+ * Shared coordinator for a list of [SwipeRevealRow]s: ensures only one row is
  * swiped open at a time and provides its root bounds so outside taps dismiss it.
  */
 @Stable
-class SwipeRevealController {
+class SwipeRevealState {
     var openKey by mutableStateOf<Any?>(null)
         private set
     var openBoundsInRoot by mutableStateOf<Rect?>(null)
@@ -135,43 +134,10 @@ class SwipeRevealController {
 }
 
 /**
- * Consumes unconsumed horizontal drags that start within a card so parent
- * `HorizontalPager` containers never pan or switch categories on card swipes,
- * while leaving vertical scrolling and card taps unaffected.
- */
-fun Modifier.blockParentHorizontalDrag(): Modifier = pointerInput(Unit) {
-    val slop = viewConfiguration.touchSlop
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-        var totalDx = 0f
-        var totalDy = 0f
-        var lockedHorizontal = false
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Main)
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (!change.pressed) break
-            val delta = change.position - change.previousPosition
-            if (!lockedHorizontal) {
-                totalDx += delta.x
-                totalDy += delta.y
-                if (abs(totalDx) > slop && abs(totalDx) >= abs(totalDy)) {
-                    lockedHorizontal = true
-                } else if (abs(totalDy) > slop && abs(totalDy) > abs(totalDx)) {
-                    break
-                }
-            }
-            if (lockedHorizontal && !change.isConsumed) {
-                change.consume()
-            }
-        }
-    }
-}
-
-/**
- * Dismisses any currently half-swiped [SwipeDeleteRow] when the user taps
+ * Dismisses any currently half-swiped [SwipeRevealRow] when the user taps
  * anywhere outside that row, consuming the tap so items behind do not trigger.
  */
-fun Modifier.dismissSwipeOnOutsideTap(controller: SwipeRevealController): Modifier {
+fun Modifier.dismissSwipeOnOutsideTap(controller: SwipeRevealState): Modifier {
     val activeKey = controller.openKey ?: return this
     var rootOrigin = Offset.Zero
     return this
@@ -211,9 +177,9 @@ fun Modifier.dismissSwipeOnOutsideTap(controller: SwipeRevealController): Modifi
  * metaball fusion, color-range gradient blending, overlap fade, and contour glow.
  */
 @Composable
-fun SwipeDeleteRow(
+fun SwipeRevealRow(
     rowKey: Any,
-    controller: SwipeRevealController,
+    controller: SwipeRevealState,
     backdrop: CouiBackdrop,
     onClick: () -> Unit,
     onDelete: () -> Unit,
@@ -223,7 +189,7 @@ fun SwipeDeleteRow(
 ) {
     val dark = CouiTheme.isDark
     val destructiveColor = if (dark) CouiColor.Night.RED else CouiColor.Day.RED
-    SwipeActionRow(
+    SwipeRevealActionRow(
         rowKey = rowKey,
         controller = controller,
         backdrop = backdrop,
@@ -251,9 +217,9 @@ fun SwipeDeleteRow(
  * emergence, stretch-to-commit gesture, and customizable trailing action FAB.
  */
 @Composable
-fun SwipeActionRow(
+fun SwipeRevealActionRow(
     rowKey: Any,
-    controller: SwipeRevealController,
+    controller: SwipeRevealState,
     backdrop: CouiBackdrop,
     actionColor: Color,
     actionLabel: String,
@@ -291,7 +257,6 @@ fun SwipeActionRow(
             .onGloballyPositioned { coords ->
                 if (isOpen) controller.openBoundsInRoot = coords.boundsInRoot()
             }
-            .blockParentHorizontalDrag()
             .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
         SwipeRevealSurface(
@@ -388,7 +353,6 @@ private fun SwipeRevealSurface(
     val openRestPx = deleteActionSizePx + actionGapPx
     val openThresholdPx = with(density) { CouiSwipeRevealDefaults.openTriggerDistance.toPx() }
     val deleteCommitPx = openRestPx + with(density) { DeleteCommitStretch.toPx() }
-    val rightSwipeLimitPx = openRestPx * 1.5f
     val cardCornerRadiusPx = with(density) { 18.dp.toPx() }
 
     val offsetPx = remember { Animatable(0f) }
@@ -476,89 +440,122 @@ private fun SwipeRevealSurface(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = minHeight)
-            .pointerInput(openRestPx, rightSwipeLimitPx, deleteCommitPx, layoutDirection, maxVelocityPx) {
+            .pointerInput(openRestPx, deleteCommitPx, layoutDirection, maxVelocityPx) {
                 val velocityTracker = VelocityTracker()
-                var lastPointerPosition = Offset.Zero
-                var hasVelocitySample = false
                 val direction = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        if (deleteAnimating) return@detectHorizontalDragGestures
-                        isDragging = true
-                        dragStartOffsetPx = offsetPx.value
-                        dragOffsetPx = offsetPx.value
-                        settlingTargetPx = null
-                        velocityTracker.resetTracking()
-                        hasVelocitySample = false
-                        val previousMotion = motionJob
-                        motionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            previousMotion?.cancelAndJoin()
-                            offsetPx.stop()
-                        }
-                        latestOnOpenChange(true)
-                    },
-                    onHorizontalDrag = { change, dragAmount ->
-                        if (deleteAnimating || !isDragging) return@detectHorizontalDragGestures
-                        change.consume()
-                        if (!hasVelocitySample) {
-                            velocityTracker.addPosition(change.previousUptimeMillis, change.previousPosition)
-                            hasVelocitySample = true
-                        }
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        lastPointerPosition = change.position
-                        val next = (dragOffsetPx + dragAmount * direction).coerceAtMost(rightSwipeLimitPx)
-                        dragOffsetPx = next
-                        if (next < 0f && !latestIsOpen) latestOnOpenChange(true)
-                        val deleteCommitReached = -next >= deleteCommitPx
-                        if (deleteCommitReached && !deleteHapticPerformed) {
-                            hapticFeedback.performHapticFeedback(HapticFeedbackType.ToggleOn)
-                            deleteHapticPerformed = true
-                        } else if (!deleteCommitReached) {
-                            deleteHapticPerformed = false
-                        }
-                        val previousMotion = motionJob
-                        motionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            previousMotion?.cancelAndJoin()
-                            offsetPx.snapTo(next)
-                        }
-                    },
-                    onDragEnd = {
-                        if (deleteAnimating || !isDragging) return@detectHorizontalDragGestures
-                        isDragging = false
-                        val velocity = if (hasVelocitySample) {
-                            velocityTracker.addPosition(SystemClock.uptimeMillis(), lastPointerPosition)
-                            velocityTracker.calculateVelocity().x.coerceIn(-maxVelocityPx, maxVelocityPx) * direction
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (deleteAnimating) return@awaitEachGesture
+                    var pointerId = down.id
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var draggingStarted = false
+                    var lastPointerPosition = down.position
+                    var hasVelocitySample = false
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId }
+                            ?: event.changes.firstOrNull { it.pressed }
+                            ?: break
+                        pointerId = change.id
+
+                        if (!draggingStarted) {
+                            if (!change.pressed) break
+                            val delta = change.position - change.previousPosition
+                            totalDx += delta.x
+                            totalDy += delta.y
+                            if (abs(totalDy) > slop && abs(totalDy) > abs(totalDx)) {
+                                break
+                            }
+                            if (abs(totalDx) > slop && abs(totalDx) >= abs(totalDy)) {
+                                val directedDx = totalDx * direction
+                                val canStart = latestIsOpen || offsetPx.value < 0f || directedDx < 0f
+                                if (!canStart) {
+                                    // Closed card + right swipe: ignore so HorizontalPager can handle it.
+                                    break
+                                }
+                                draggingStarted = true
+                                isDragging = true
+                                dragStartOffsetPx = offsetPx.value
+                                dragOffsetPx = offsetPx.value
+                                settlingTargetPx = null
+                                velocityTracker.resetTracking()
+                                velocityTracker.addPosition(change.previousUptimeMillis, change.previousPosition)
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                lastPointerPosition = change.position
+                                hasVelocitySample = true
+                                val previousMotion = motionJob
+                                motionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    previousMotion?.cancelAndJoin()
+                                    offsetPx.stop()
+                                }
+                                latestOnOpenChange(true)
+                                change.consume()
+                                val next = (dragOffsetPx + totalDx * direction).coerceAtMost(0f)
+                                dragOffsetPx = next
+                                val currentJob = motionJob
+                                motionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    currentJob?.cancelAndJoin()
+                                    offsetPx.snapTo(next)
+                                }
+                            }
                         } else {
-                            0f
+                            if (!change.pressed) {
+                                isDragging = false
+                                val velocity = if (hasVelocitySample) {
+                                    velocityTracker.addPosition(SystemClock.uptimeMillis(), lastPointerPosition)
+                                    velocityTracker.calculateVelocity().x.coerceIn(-maxVelocityPx, maxVelocityPx) * direction
+                                } else {
+                                    0f
+                                }
+                                val currentRevealPx = -dragOffsetPx
+                                if (currentRevealPx >= deleteCommitPx) {
+                                    runDeleteAnimation()
+                                } else {
+                                    val pulledBackFromOpen = dragStartOffsetPx < -openThresholdPx &&
+                                        dragOffsetPx - dragStartOffsetPx >= openThresholdPx
+                                    val target = when {
+                                        pulledBackFromOpen -> 0f
+                                        currentRevealPx >= openThresholdPx -> -openRestPx
+                                        else -> 0f
+                                    }
+                                    settleTo(target, velocity, dragOffsetPx)
+                                    latestOnOpenChange(target != 0f)
+                                }
+                                break
+                            }
+                            if (change.isConsumed) {
+                                isDragging = false
+                                val target = if (latestIsOpen) -openRestPx else 0f
+                                settleTo(target, velocity = 0f, dragEndOffset = dragOffsetPx)
+                                latestOnOpenChange(target != 0f)
+                                break
+                            }
+                            val dragAmount = change.position.x - change.previousPosition.x
+                            change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            lastPointerPosition = change.position
+                            hasVelocitySample = true
+                            val next = (dragOffsetPx + dragAmount * direction).coerceAtMost(0f)
+                            dragOffsetPx = next
+                            if (next < 0f && !latestIsOpen) latestOnOpenChange(true)
+                            val deleteCommitReached = -next >= deleteCommitPx
+                            if (deleteCommitReached && !deleteHapticPerformed) {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.ToggleOn)
+                                deleteHapticPerformed = true
+                            } else if (!deleteCommitReached) {
+                                deleteHapticPerformed = false
+                            }
+                            val previousMotion = motionJob
+                            motionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                previousMotion?.cancelAndJoin()
+                                offsetPx.snapTo(next)
+                            }
                         }
-                        if (dragOffsetPx > 0f) {
-                            settleTo(0f, velocity, dragOffsetPx)
-                            latestOnOpenChange(false)
-                            return@detectHorizontalDragGestures
-                        }
-                        val currentRevealPx = -dragOffsetPx
-                        if (currentRevealPx >= deleteCommitPx) {
-                            runDeleteAnimation()
-                            return@detectHorizontalDragGestures
-                        }
-                        val pulledBackFromOpen = dragStartOffsetPx < -openThresholdPx &&
-                            dragOffsetPx - dragStartOffsetPx >= openThresholdPx
-                        val target = when {
-                            pulledBackFromOpen -> 0f
-                            currentRevealPx >= openThresholdPx -> -openRestPx
-                            else -> 0f
-                        }
-                        settleTo(target, velocity, dragOffsetPx)
-                        latestOnOpenChange(target != 0f)
-                    },
-                    onDragCancel = {
-                        if (deleteAnimating || !isDragging) return@detectHorizontalDragGestures
-                        isDragging = false
-                        val target = if (latestIsOpen) -openRestPx else 0f
-                        settleTo(target, velocity = 0f, dragEndOffset = dragOffsetPx)
-                        latestOnOpenChange(target != 0f)
-                    },
-                )
+                    }
+                }
             },
     ) {
         val fullContentWidth = maxWidth
@@ -567,11 +564,9 @@ private fun SwipeRevealSurface(
             deleteEndPx = fullWidthPx + deleteActionSizePx
         }
         val leftShrinkPx = (-offsetPx.value).coerceAtLeast(0f)
-        val rightShrinkPx = offsetPx.value.coerceAtLeast(0f)
         val deleteCommitted = leftShrinkPx >= deleteCommitPx
         val revealFraction = (leftShrinkPx / openRestPx).coerceIn(0f, 1f)
-        val visibleShrinkPx = max(leftShrinkPx, rightShrinkPx)
-        val visibleCardWidthPx = (fullWidthPx - visibleShrinkPx).coerceAtLeast(1f)
+        val visibleCardWidthPx = (fullWidthPx - leftShrinkPx).coerceAtLeast(1f)
         val visibleCardWidth = with(density) { visibleCardWidthPx.toDp() }
         val deleteStretchPx = (leftShrinkPx - openRestPx).coerceAtLeast(0f)
         val deleteActionWidthPx = deleteActionSizePx + deleteStretchPx
@@ -670,7 +665,6 @@ private fun SwipeRevealSurface(
                 openRestPx = openRestPx,
                 deleteCommitPx = deleteCommitPx,
                 leftShrinkPx = leftShrinkPx,
-                rightShrinkPx = rightShrinkPx,
                 cardCornerRadiusPx = cardCornerRadiusPx,
                 deleteAlpha = deleteAlpha.value,
                 deleteAnimating = deleteAnimating,
@@ -710,7 +704,6 @@ private fun SwipeRevealActivePair(
     openRestPx: Float,
     deleteCommitPx: Float,
     leftShrinkPx: Float,
-    rightShrinkPx: Float,
     cardCornerRadiusPx: Float,
     deleteAlpha: Float,
     deleteAnimating: Boolean,
@@ -736,12 +729,10 @@ private fun SwipeRevealActivePair(
     val deleteCommitted = leftShrinkPx >= deleteCommitPx
     val revealFraction = (leftShrinkPx / openRestPx).coerceIn(0f, 1f)
 
-    val cardBounds = if (rightShrinkPx > 0f) {
-        if (isRtl) Rect(0f, 0f, visibleCardWidthPx, rowHeightPx)
-        else Rect(fullContentWidthPx - visibleCardWidthPx, 0f, fullContentWidthPx.toFloat(), rowHeightPx)
+    val cardBounds = if (isRtl) {
+        Rect(fullContentWidthPx - visibleCardWidthPx, 0f, fullContentWidthPx.toFloat(), rowHeightPx)
     } else {
-        if (isRtl) Rect(fullContentWidthPx - visibleCardWidthPx, 0f, fullContentWidthPx.toFloat(), rowHeightPx)
-        else Rect(0f, 0f, visibleCardWidthPx, rowHeightPx)
+        Rect(0f, 0f, visibleCardWidthPx, rowHeightPx)
     }
     val stickGapPx = with(density) { 1.dp.toPx() }
     val stickWidthPx = deleteActionSizePx + stickGapPx
@@ -859,7 +850,7 @@ private fun SwipeRevealActivePair(
 
         Box(
             modifier = Modifier
-                .align(if (rightShrinkPx > 0f) Alignment.CenterEnd else Alignment.CenterStart)
+                .align(Alignment.CenterStart)
                 .width(visibleCardWidth)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -891,7 +882,7 @@ private fun SwipeRevealActivePair(
         ) {
             ShiftedFixedWidthContent(
                 fullWidthPx = fullContentWidthPx,
-                shiftPx = if (rightShrinkPx > 0f) 0 else -leftShrinkPx.roundToInt(),
+                shiftPx = -leftShrinkPx.roundToInt(),
                 content = content,
             )
         }

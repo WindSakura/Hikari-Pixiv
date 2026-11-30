@@ -5,6 +5,10 @@ import moe.huiguang.pixiv.data.model.ReadingMark
 import moe.huiguang.pixiv.data.model.uncropThumb
 import moe.huiguang.pixiv.data.media.ImageDownloader
 import moe.huiguang.pixiv.data.store.AppLanguage
+import moe.huiguang.pixiv.data.store.ContentBadgeKind
+import moe.huiguang.pixiv.data.store.ContentFilter
+import moe.huiguang.pixiv.data.store.ContentFilterPolicy
+import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.InMemoryKeyValueStore
 import moe.huiguang.pixiv.data.store.PaperTheme
 import moe.huiguang.pixiv.data.store.ReadingStore
@@ -155,6 +159,60 @@ class StoreTest {
         store.setLeftHanded(true)
         assertTrue(store.current.leftHanded)
         assertTrue(SettingsStore(kv).current.leftHanded)
+    }
+
+    @Test
+    fun `content filter, quality tiers, and bottom scroll button persist across reloads`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        assertEquals(ContentFilterPolicy.SHOW, store.current.r18Filter)
+        assertEquals(ContentFilterPolicy.SHOW, store.current.r18gFilter)
+        assertEquals(ContentFilterPolicy.SHOW, store.current.aiFilter)
+        assertEquals(ImageQuality.LOW, store.current.waterfallQuality)
+        assertEquals(ImageQuality.MEDIUM, store.current.listQuality)
+        assertEquals(ImageQuality.MEDIUM, store.current.detailQuality)
+        assertTrue(store.current.bottomBarScrollToTop)
+
+        store.setR18Filter(ContentFilterPolicy.BLUR)
+        store.setR18gFilter(ContentFilterPolicy.FILTER)
+        store.setAiFilter(ContentFilterPolicy.BLUR)
+        store.setWaterfallQuality(ImageQuality.HIGH)
+        store.setListQuality(ImageQuality.ORIGINAL)
+        store.setDetailQuality(ImageQuality.ORIGINAL)
+        store.setBottomBarScrollToTop(false)
+        store.setDeveloperModeEnabled(true)
+        store.addHistory(HistoryEntry(pid = "999", kind = HistoryEntry.KIND_ILLUST, title = "t", thumbUrl = "", at = 1L, xRestrict = 2, aiType = 2))
+
+        val reloaded = SettingsStore(kv).current
+        assertEquals(ContentFilterPolicy.BLUR, reloaded.r18Filter)
+        assertEquals(ContentFilterPolicy.FILTER, reloaded.r18gFilter)
+        assertEquals(ContentFilterPolicy.BLUR, reloaded.aiFilter)
+        assertEquals(ImageQuality.HIGH, reloaded.waterfallQuality)
+        // List cards must never keep ORIGINAL; it coerces down to HIGH.
+        assertEquals(ImageQuality.HIGH, reloaded.listQuality)
+        assertEquals(ImageQuality.ORIGINAL, reloaded.detailQuality)
+        assertFalse(reloaded.bottomBarScrollToTop)
+        assertTrue(reloaded.developerModeEnabled)
+        assertEquals(2, reloaded.history.single().xRestrict)
+        assertEquals(2, reloaded.history.single().aiType)
+    }
+
+    @Test
+    fun `content filter prioritizes R-18G over R-18 over AI and enforces hide or blur`() {
+        val filter = ContentFilter(
+            r18 = ContentFilterPolicy.SHOW,
+            r18g = ContentFilterPolicy.BLUR,
+            ai = ContentFilterPolicy.SHOW,
+        )
+        assertEquals(listOf(ContentBadgeKind.R18G, ContentBadgeKind.AI), filter.activeBadges(2, 2))
+        assertEquals(listOf(ContentBadgeKind.R18, ContentBadgeKind.AI), filter.activeBadges(1, 2))
+        assertTrue(filter.shouldBlur(2, 2))
+        assertFalse(filter.shouldBlur(1, 2))
+        assertFalse(filter.shouldHide(2, 2))
+
+        val strictAi = filter.copy(ai = ContentFilterPolicy.FILTER)
+        assertTrue(strictAi.shouldHide(2, 2))
+        assertFalse(strictAi.shouldHide(2, 1))
     }
 
     @Test

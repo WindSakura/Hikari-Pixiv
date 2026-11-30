@@ -52,6 +52,71 @@ enum class PaperTheme(val key: String) {
     }
 }
 
+/** Per-category filtering policy configured under Settings -> Content -> Content Filter. */
+enum class ContentFilterPolicy(val key: String) {
+    FILTER("filter"),
+    SHOW("show"),
+    BLUR("blur"),
+    ;
+
+    companion object {
+        fun fromKey(value: String?): ContentFilterPolicy? =
+            entries.firstOrNull { it.key == value }
+    }
+}
+
+/** Content warning badge types ordered by visual display priority: R18G > R18 > AI. */
+enum class ContentBadgeKind {
+    R18G,
+    R18,
+    AI,
+}
+
+/** Combined filtering & masking rules evaluated by feeds, cards, and detail screens. */
+data class ContentFilter(
+    val r18: ContentFilterPolicy = ContentFilterPolicy.SHOW,
+    val r18g: ContentFilterPolicy = ContentFilterPolicy.SHOW,
+    val ai: ContentFilterPolicy = ContentFilterPolicy.SHOW,
+) {
+    fun shouldHide(xRestrict: Int, aiType: Int): Boolean =
+        (xRestrict == 2 && r18g == ContentFilterPolicy.FILTER) ||
+            (xRestrict == 1 && r18 == ContentFilterPolicy.FILTER) ||
+            (aiType == 2 && ai == ContentFilterPolicy.FILTER)
+
+    fun shouldBlur(xRestrict: Int, aiType: Int): Boolean =
+        (xRestrict == 2 && r18g == ContentFilterPolicy.BLUR) ||
+            (xRestrict == 1 && r18 == ContentFilterPolicy.BLUR) ||
+            (aiType == 2 && ai == ContentFilterPolicy.BLUR)
+
+    /** Active warning badges sorted by priority: R-18G, then R-18, then AI. */
+    fun activeBadges(xRestrict: Int, aiType: Int): List<ContentBadgeKind> = buildList {
+        if (xRestrict == 2 && r18g != ContentFilterPolicy.FILTER) add(ContentBadgeKind.R18G)
+        if (xRestrict == 1 && r18 != ContentFilterPolicy.FILTER) add(ContentBadgeKind.R18)
+        if (aiType == 2 && ai != ContentFilterPolicy.FILTER) add(ContentBadgeKind.AI)
+    }
+
+    val allowR18Search: Boolean
+        get() = r18 != ContentFilterPolicy.FILTER || r18g != ContentFilterPolicy.FILTER
+}
+
+/** Image quality tier aligned with Pixiv presets: square_medium (LOW), medium (MEDIUM), large (HIGH), original (ORIGINAL). */
+enum class ImageQuality(val key: String) {
+    LOW("low"),
+    MEDIUM("medium"),
+    HIGH("high"),
+    ORIGINAL("original"),
+    ;
+
+    companion object {
+        fun fromKey(value: String?, default: ImageQuality): ImageQuality =
+            entries.firstOrNull { it.key == value } ?: default
+
+        /** Waterfall and list cards forbid ORIGINAL to avoid decoding huge raw assets while scrolling. */
+        fun coerceCardQuality(quality: ImageQuality): ImageQuality =
+            if (quality == ORIGINAL) HIGH else quality
+    }
+}
+
 /** Reader typography, persisted so the next novel opens with the same look. */
 data class ReaderStyle(
     val fontSize: Int = 17,
@@ -66,8 +131,13 @@ data class ReaderStyle(
 /** Everything the UI needs to observe in one snapshot. */
 data class SettingsState(
     val session: Session? = null,
-    /** `true` = R-18 works start hidden and need a tap; `false` = show directly. */
-    val revealR18: Boolean = true,
+    val r18Filter: ContentFilterPolicy = ContentFilterPolicy.SHOW,
+    val r18gFilter: ContentFilterPolicy = ContentFilterPolicy.SHOW,
+    val aiFilter: ContentFilterPolicy = ContentFilterPolicy.SHOW,
+    val waterfallQuality: ImageQuality = ImageQuality.LOW,
+    val listQuality: ImageQuality = ImageQuality.MEDIUM,
+    val detailQuality: ImageQuality = ImageQuality.MEDIUM,
+    val bottomBarScrollToTop: Boolean = true,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val contourGlow: Boolean = true,
@@ -80,8 +150,12 @@ data class SettingsState(
     val authorShareFormat: String = "",
     val skippedUpdateTag: String = "",
     val viewerVertical: Boolean = true,
+    val developerModeEnabled: Boolean = false,
     val reader: ReaderStyle = ReaderStyle(),
-)
+) {
+    val revealR18: Boolean get() = r18Filter == ContentFilterPolicy.SHOW
+    val contentFilter: ContentFilter get() = ContentFilter(r18 = r18Filter, r18g = r18gFilter, ai = aiFilter)
+}
 
 /**
  * Persisted session, browsing preferences and lookup history.
@@ -119,8 +193,50 @@ class SettingsStore(private val store: KeyValueStore) {
     // ------------------------------------------------------------ preference
 
     fun setRevealR18(value: Boolean) {
-        store.putBoolean(KEY_REVEAL_R18, value)
-        _state.value = _state.value.copy(revealR18 = value)
+        setR18Filter(if (value) ContentFilterPolicy.SHOW else ContentFilterPolicy.BLUR)
+    }
+
+    fun setR18Filter(policy: ContentFilterPolicy) {
+        store.putString(KEY_R18_POLICY, policy.key)
+        store.putBoolean(KEY_REVEAL_R18, policy == ContentFilterPolicy.SHOW)
+        _state.value = _state.value.copy(r18Filter = policy)
+    }
+
+    fun setR18gFilter(policy: ContentFilterPolicy) {
+        store.putString(KEY_R18G_POLICY, policy.key)
+        _state.value = _state.value.copy(r18gFilter = policy)
+    }
+
+    fun setAiFilter(policy: ContentFilterPolicy) {
+        store.putString(KEY_AI_POLICY, policy.key)
+        _state.value = _state.value.copy(aiFilter = policy)
+    }
+
+    fun setWaterfallQuality(quality: ImageQuality) {
+        val safe = ImageQuality.coerceCardQuality(quality)
+        store.putString(KEY_WATERFALL_QUALITY, safe.key)
+        _state.value = _state.value.copy(waterfallQuality = safe)
+    }
+
+    fun setListQuality(quality: ImageQuality) {
+        val safe = ImageQuality.coerceCardQuality(quality)
+        store.putString(KEY_LIST_QUALITY, safe.key)
+        _state.value = _state.value.copy(listQuality = safe)
+    }
+
+    fun setDetailQuality(quality: ImageQuality) {
+        store.putString(KEY_DETAIL_QUALITY, quality.key)
+        _state.value = _state.value.copy(detailQuality = quality)
+    }
+
+    fun setDeveloperModeEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_DEVELOPER_MODE, enabled)
+        _state.value = _state.value.copy(developerModeEnabled = enabled)
+    }
+
+    fun setBottomBarScrollToTop(enabled: Boolean) {
+        store.putBoolean(KEY_BOTTOM_BAR_SCROLL_TO_TOP, enabled)
+        _state.value = _state.value.copy(bottomBarScrollToTop = enabled)
     }
 
     fun setLanguage(value: AppLanguage) {
@@ -281,9 +397,24 @@ class SettingsStore(private val store: KeyValueStore) {
         } else {
             null
         }
+        val legacyRevealR18 = store.getBoolean(KEY_REVEAL_R18, true)
+        val legacyDefaultPolicy = if (legacyRevealR18) ContentFilterPolicy.SHOW else ContentFilterPolicy.BLUR
+        val r18Filter = ContentFilterPolicy.fromKey(store.getString(KEY_R18_POLICY)) ?: legacyDefaultPolicy
+        val r18gFilter = ContentFilterPolicy.fromKey(store.getString(KEY_R18G_POLICY)) ?: r18Filter
+        val aiFilter = ContentFilterPolicy.fromKey(store.getString(KEY_AI_POLICY)) ?: ContentFilterPolicy.SHOW
         return SettingsState(
             session = session,
-            revealR18 = store.getBoolean(KEY_REVEAL_R18, true),
+            r18Filter = r18Filter,
+            r18gFilter = r18gFilter,
+            aiFilter = aiFilter,
+            waterfallQuality = ImageQuality.coerceCardQuality(
+                ImageQuality.fromKey(store.getString(KEY_WATERFALL_QUALITY), ImageQuality.LOW),
+            ),
+            listQuality = ImageQuality.coerceCardQuality(
+                ImageQuality.fromKey(store.getString(KEY_LIST_QUALITY), ImageQuality.MEDIUM),
+            ),
+            detailQuality = ImageQuality.fromKey(store.getString(KEY_DETAIL_QUALITY), ImageQuality.MEDIUM),
+            bottomBarScrollToTop = store.getBoolean(KEY_BOTTOM_BAR_SCROLL_TO_TOP, true),
             language = AppLanguage.fromTag(store.getString(KEY_LANGUAGE)),
             themeMode = ThemeMode.fromKey(store.getString(KEY_THEME)),
             contourGlow = store.getBoolean(KEY_CONTOUR_GLOW, true),
@@ -296,6 +427,7 @@ class SettingsStore(private val store: KeyValueStore) {
             authorShareFormat = store.getString(KEY_AUTHOR_SHARE_FORMAT).orEmpty(),
             skippedUpdateTag = store.getString(KEY_SKIPPED_UPDATE_TAG).orEmpty(),
             viewerVertical = store.getBoolean(KEY_VIEWER_VERTICAL, true),
+            developerModeEnabled = store.getBoolean(KEY_DEVELOPER_MODE, false),
             reader = ReaderStyle(
                 fontSize = store.getString(KEY_READER_FONT)?.toIntOrNull()?.coerceIn(MIN_FONT, MAX_FONT) ?: 17,
                 weight = store.getString(KEY_READER_WEIGHT)?.toIntOrNull() ?: 400,
@@ -326,6 +458,8 @@ class SettingsStore(private val store: KeyValueStore) {
                             at = o.optLong("at"),
                             userName = o.optString("user"),
                             illustType = o.optInt("type", 0),
+                            xRestrict = o.optInt("xr", 0),
+                            aiType = o.optInt("ai", 0),
                         ),
                     )
                 }
@@ -347,6 +481,8 @@ class SettingsStore(private val store: KeyValueStore) {
                     put("at", e.at)
                     put("user", e.userName)
                     put("type", e.illustType)
+                    if (e.xRestrict != 0) put("xr", e.xRestrict)
+                    if (e.aiType != 0) put("ai", e.aiType)
                 },
             )
         }
@@ -375,6 +511,13 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_COOKIE = "session_cookie"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_REVEAL_R18 = "reveal_r18"
+        private const val KEY_R18_POLICY = "r18_policy"
+        private const val KEY_R18G_POLICY = "r18g_policy"
+        private const val KEY_AI_POLICY = "ai_policy"
+        private const val KEY_WATERFALL_QUALITY = "waterfall_quality"
+        private const val KEY_LIST_QUALITY = "list_quality"
+        private const val KEY_DETAIL_QUALITY = "detail_quality"
+        private const val KEY_BOTTOM_BAR_SCROLL_TO_TOP = "bottom_bar_scroll_to_top"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_THEME = "theme_mode"
         private const val KEY_CONTOUR_GLOW = "contour_glow"
@@ -393,6 +536,7 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_READER_LINE_SPACING = "reader_line_spacing"
         private const val KEY_READER_PAGED = "reader_paged"
         private const val KEY_VIEWER_VERTICAL = "viewer_vertical"
+        private const val KEY_DEVELOPER_MODE = "developer_mode"
         private const val MAX_HISTORY = 60
         private const val MIN_FONT = 13
         private const val MAX_FONT = 23

@@ -97,12 +97,12 @@ import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.WindowWidthTier
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.rememberWindowWidthTier
-import moe.huiguang.pixiv.design.components.CircleIconButton
+import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
-import moe.huiguang.pixiv.design.components.TagChip
+import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.ui.common.CategoryBadge
 import moe.huiguang.pixiv.ui.common.IntroCard
 import moe.huiguang.pixiv.ui.common.openExternalUrl
@@ -201,7 +201,7 @@ fun PixivisionScreen(
     val barTitle = (state as? PixivisionUiState.Content)?.detail?.title
         ?: stringResource(R.string.pixivision_title)
 
-    val errorBackdrop = rememberCouiBackdrop()
+    val staticBackdrop = rememberCouiBackdrop()
     Box(
         Modifier
             .fillMaxSize()
@@ -210,7 +210,7 @@ fun PixivisionScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .couiBackdrop(errorBackdrop)
+                .couiBackdrop(staticBackdrop)
                 .background(colors.background),
         )
         when (val current = state) {
@@ -253,7 +253,7 @@ fun PixivisionScreen(
                 RetryErrorState(
                     error = current.message,
                     onRetry = { reloadKey++ },
-                    backdrop = errorBackdrop,
+                    backdrop = staticBackdrop,
                 )
             }
 
@@ -330,6 +330,7 @@ fun PixivisionScreen(
                                     detail = detail,
                                     accentColor = colors.accent,
                                     colors = colors,
+                                    staticBackdrop = staticBackdrop,
                                     onSearchTag = onSearchTag,
                                 )
                             }
@@ -400,6 +401,7 @@ fun PixivisionScreen(
                                             detail = detail,
                                             accentColor = colors.accent,
                                             colors = colors,
+                                            staticBackdrop = staticBackdrop,
                                             onSearchTag = onSearchTag,
                                         )
                                     }
@@ -457,6 +459,7 @@ private fun PixivisionHeaderSection(
     detail: PixivisionDetail,
     accentColor: androidx.compose.ui.graphics.Color,
     colors: com.itos.coui.layout.CouiPageColors,
+    staticBackdrop: CouiBackdrop,
     onSearchTag: (String) -> Unit,
 ) {
     // 1. 特辑封面
@@ -520,7 +523,11 @@ private fun PixivisionHeaderSection(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             detail.tags.forEach { tag ->
-                TagChip(text = tag, onClick = { onSearchTag(tag) })
+                TagButton(
+                    text = tag,
+                    onClick = { onSearchTag(tag) },
+                    backdrop = staticBackdrop,
+                )
             }
         }
     }
@@ -686,7 +693,7 @@ private fun PixivisionTopBar(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircleIconButton(
+            CircleTopBarButton(
                 icon = CouiIcons.Filled.Back,
                 contentDescription = stringResource(R.string.action_back),
                 onClick = onBack,
@@ -717,7 +724,7 @@ private fun PixivisionTopBar(
                 Spacer(Modifier.weight(1f))
             }
             Box {
-                CircleIconButton(
+                CircleTopBarButton(
                     icon = CouiIcons.Filled.More,
                     contentDescription = stringResource(R.string.action_more),
                     onClick = { menuExpanded = true },

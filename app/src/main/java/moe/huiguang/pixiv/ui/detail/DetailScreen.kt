@@ -61,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -71,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
@@ -116,25 +118,35 @@ import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.repo.EngagementEvent
 import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
+import moe.huiguang.pixiv.data.store.ContentBadgeKind
+import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.FavoriteEntry
+import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.design.AdaptiveTokens
+import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
-import moe.huiguang.pixiv.design.components.ActionNavItem
+import moe.huiguang.pixiv.design.components.DetailActionItem
 import moe.huiguang.pixiv.design.components.ArtworkCard
-import moe.huiguang.pixiv.design.components.CircleIconButton
+import moe.huiguang.pixiv.design.components.CircleTopBarButton
+import moe.huiguang.pixiv.design.components.ContentBadgeRow
 import moe.huiguang.pixiv.design.components.DetailSkeleton
-import moe.huiguang.pixiv.design.components.FloatingActionNavBar
+import moe.huiguang.pixiv.design.components.DetailActionBar
 import moe.huiguang.pixiv.design.components.GlowChip
-import moe.huiguang.pixiv.design.components.GlowStatCapsule
+import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.StatValue
-import moe.huiguang.pixiv.design.components.TagChip
+import moe.huiguang.pixiv.design.components.TagButton
+import moe.huiguang.pixiv.design.components.deriveMultiPageUrl
+import moe.huiguang.pixiv.design.components.detailMaxDecodeSizePx
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.components.resolveDetailImageUrl
+import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
+import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.IntroCard
@@ -145,6 +157,7 @@ import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Artwork / manga detail.
@@ -358,6 +371,8 @@ fun DetailScreen(
                 at = System.currentTimeMillis(),
                 userName = work.userName,
                 illustType = work.illustType,
+                xRestrict = work.xRestrict,
+                aiType = work.aiType,
             ),
         )
     }
@@ -452,16 +467,131 @@ fun DetailScreen(
                     val backdrop = rememberCouiBackdrop()
                     // Flat sibling source for the stats capsule; it must not sample
                     // the scrolling content that hosts it.
-                    val effectBackdrop = rememberCouiBackdrop()
+                    val staticBackdrop = rememberCouiBackdrop()
                     val effectDark = isDarkBackdrop(colors.background)
                     val gridState = rememberLazyStaggeredGridState()
                     val overscroll = rememberCouiOverscrollEffect()
+                    val density = LocalDensity.current
+                    val statusTopPx = with(density) { statusTop.toPx() }
                     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                     var currentCoverPage by rememberSaveable(workId) { mutableIntStateOf(0) }
                     val isExpanded = rememberIsLandscapeSplit()
                     val singlePaneColumns = rememberAdaptiveGridColumns()
                     val rightPaneColumns = if (isExpanded) 2 else singlePaneColumns
                     val favoriteColor = if (effectDark) CouiColor.Night.RED else CouiColor.Day.RED
+                    val contentFilter = settingsState.contentFilter
+                    val visibleAuthorWorks = remember(authorWorks, contentFilter) {
+                        authorWorks.filter {
+                            it.id == workDetail.id || !contentFilter.shouldHide(it.xRestrict, it.aiType)
+                        }
+                    }
+                    val visibleRelatedWorks = remember(relatedWorks, contentFilter) {
+                        relatedWorks.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }
+                    }
+                    var pastOtherWorks by remember(workId) { mutableStateOf(false) }
+                    var scrollTopActive by remember(workId) { mutableStateOf(false) }
+                    var autoScrollingToTop by remember(workId) { mutableStateOf(false) }
+                    var lastExpandedMode by remember(workId) { mutableStateOf(DetailPrimaryMode.VIEW_IMAGE) }
+                    val defaultHeaderHeightPx = with(density) { (if (isExpanded) 480.dp else 1100.dp).toPx() }
+                    val defaultOtherWorksHeightPx = with(density) { 180.dp.toPx() }
+                    val knownHeaderHeightPx = remember(workId, isExpanded) { floatArrayOf(defaultHeaderHeightPx) }
+                    val knownOtherWorksHeightPx = remember(workId, isExpanded) { floatArrayOf(defaultOtherWorksHeightPx) }
+
+                    val scrollAnchorState by remember(
+                        gridState,
+                        visibleAuthorWorks.size,
+                        visibleRelatedWorks.size,
+                        relatedLoading,
+                        rightPaneColumns,
+                        statusTopPx,
+                    ) {
+                        derivedStateOf {
+                            val info = gridState.layoutInfo
+                            val visible = info.visibleItemsInfo
+                            val viewportH = info.viewportSize.height.toFloat()
+                            val hasAuthorOtherWorks = visibleAuthorWorks.size > 1
+                            val headerItem = visible.firstOrNull { it.key == "detail-header-body" }
+                            val authorWorksItem = visible.firstOrNull { it.key == "author-other-works" }
+                            val leftDown = if (visible.isEmpty()) {
+                                false
+                            } else if (hasAuthorOtherWorks) {
+                                headerItem == null && authorWorksItem == null && visible.first().index > 1
+                            } else {
+                                headerItem == null && visible.first().index > 0
+                            }
+                            val reachedMiddle = if (visible.isEmpty() || viewportH <= 0f) {
+                                true
+                            } else if (hasAuthorOtherWorks) {
+                                val authorCenterY = authorWorksItem?.let {
+                                    it.offset.y - info.viewportStartOffset + it.size.height * 0.5f
+                                }
+                                val headerTopY = headerItem?.let { it.offset.y - info.viewportStartOffset }
+                                (authorCenterY != null && authorCenterY <= viewportH * 0.52f) ||
+                                    (headerTopY != null && headerTopY >= -statusTopPx) ||
+                                    (headerItem != null && authorWorksItem == null && visible.first().index == 0) ||
+                                    (visible.first().index == 0 && gridState.firstVisibleItemScrollOffset <= statusTopPx)
+                            } else {
+                                val headerBottomY = headerItem?.let {
+                                    it.offset.y - info.viewportStartOffset + it.size.height
+                                }
+                                val headerTopY = headerItem?.let { it.offset.y - info.viewportStartOffset }
+                                (headerBottomY != null && headerBottomY >= viewportH * 0.5f) ||
+                                    (headerTopY != null && headerTopY >= -statusTopPx)
+                            }
+                            val firstRelLayoutIndex = 1 +
+                                (if (hasAuthorOtherWorks) 1 else 0) +
+                                (if (visibleRelatedWorks.isNotEmpty() || relatedLoading) 1 else 0)
+                            val leftRelItem = visible
+                                .filter { it.key.toString().startsWith("rel-") && it.lane == 0 }
+                                .minByOrNull { it.offset.y }
+                                ?: visible
+                                    .filter { it.key.toString().startsWith("rel-") }
+                                    .minByOrNull { it.offset.y }
+                            val topLeftRelRow = leftRelItem?.let {
+                                (it.index - firstRelLayoutIndex).coerceAtLeast(0) / rightPaneColumns.coerceAtLeast(1)
+                            } ?: -1
+                            DetailScrollSnapshot(
+                                leftAuthorWorksDown = leftDown,
+                                authorWorksAtMiddle = reachedMiddle,
+                                topLeftRelRow = topLeftRelRow,
+                                headerHeight = headerItem?.size?.height ?: 0,
+                                otherWorksHeight = authorWorksItem?.size?.height ?: 0,
+                            )
+                        }
+                    }
+                    LaunchedEffect(scrollAnchorState, autoScrollingToTop) {
+                        val snap = scrollAnchorState
+                        if (snap.headerHeight > 0) knownHeaderHeightPx[0] = snap.headerHeight.toFloat()
+                        if (snap.otherWorksHeight > 0) knownOtherWorksHeightPx[0] = snap.otherWorksHeight.toFloat()
+                        if (!pastOtherWorks && snap.leftAuthorWorksDown) {
+                            pastOtherWorks = true
+                        } else if (pastOtherWorks && snap.authorWorksAtMiddle) {
+                            pastOtherWorks = false
+                        }
+                        if (autoScrollingToTop) {
+                            scrollTopActive = false
+                            if (!pastOtherWorks) {
+                                autoScrollingToTop = false
+                            }
+                        } else if (!pastOtherWorks) {
+                            scrollTopActive = false
+                        } else if (!scrollTopActive && snap.topLeftRelRow >= 9) {
+                            scrollTopActive = true
+                        } else if (scrollTopActive && snap.topLeftRelRow in 0..4) {
+                            scrollTopActive = false
+                        }
+                    }
+                    val targetPrimaryMode = when {
+                        autoScrollingToTop -> DetailPrimaryMode.HIDDEN
+                        !pastOtherWorks -> DetailPrimaryMode.VIEW_IMAGE
+                        scrollTopActive && settingsState.bottomBarScrollToTop -> DetailPrimaryMode.SCROLL_TOP
+                        else -> DetailPrimaryMode.HIDDEN
+                    }
+                    if (targetPrimaryMode != DetailPrimaryMode.HIDDEN) {
+                        lastExpandedMode = targetPrimaryMode
+                    }
+                    val primaryVisible = targetPrimaryMode != DetailPrimaryMode.HIDDEN
+                    val displayPrimaryMode = if (primaryVisible) targetPrimaryMode else lastExpandedMode
 
                     val nearRelatedEnd by remember(gridState, relatedWorks, relatedNextIds) {
                         derivedStateOf {
@@ -488,7 +618,7 @@ fun DetailScreen(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .couiBackdrop(effectBackdrop)
+                            .couiBackdrop(staticBackdrop)
                             .background(colors.background),
                     )
                     val renderFeedGrid: @Composable (Boolean) -> Unit = { includeCoverInGrid ->
@@ -517,8 +647,9 @@ fun DetailScreen(
                                             CoverPager(
                                                 detail = workDetail,
                                                 pages = pages,
+                                                detailQuality = settingsState.detailQuality,
                                                 colors = colors,
-                                                backdrop = effectBackdrop,
+                                                backdrop = staticBackdrop,
                                                 onPageChanged = { currentCoverPage = it },
                                                 onOpenViewer = onOpenViewer,
                                                 horizontalPadding = 0.dp,
@@ -552,7 +683,7 @@ fun DetailScreen(
                                                 avatar = avatar,
                                                 colors = colors,
                                                 isFollowed = followedAuthors[current.userId] == true,
-                                                backdrop = effectBackdrop,
+                                                backdrop = staticBackdrop,
                                                 dark = effectDark,
                                                 onToggleFollow = { toggleFollow() },
                                                 onClick = { onOpenAuthor(current.userId) },
@@ -560,17 +691,19 @@ fun DetailScreen(
                                             Spacer(Modifier.height(12.dp))
 
                                             // 4. stats capsule (read-only segmented look)
-                                            GlowStatCapsule(
+                                            StatCapsule(
                                                 stats = listOf(
                                                     StatValue(number(current.viewCount), stringResource(R.string.detail_views)),
                                                     StatValue(number(current.bookmarkCount), stringResource(R.string.detail_bookmarks)),
                                                     StatValue(number(current.likeCount), stringResource(R.string.detail_likes)),
                                                 ),
-                                                backdrop = effectBackdrop,
+                                                backdrop = staticBackdrop,
                                                 dark = effectDark,
                                             )
                                             // 5. caption with clickable internal & external links
-                                            val description = plainCaption(current.description)
+                                            val description = remember(current.description) {
+                                                plainCaption(current.description)
+                                            }
                                             if (description.isNotEmpty()) {
                                                 Spacer(Modifier.height(12.dp))
                                                 IntroCard(
@@ -612,7 +745,14 @@ fun DetailScreen(
                                         )
 
                                         // 6. tags, wrapped
-                                        if (current.tags.isNotEmpty()) {
+                                        val tagChips = remember(current.xRestrict, current.aiType, current.tags) {
+                                            moe.huiguang.pixiv.design.components.buildWorkTagChips(
+                                                xRestrict = current.xRestrict,
+                                                aiType = current.aiType,
+                                                tags = current.tags,
+                                            )
+                                        }
+                                        if (tagChips.isNotEmpty()) {
                                             Spacer(Modifier.height(18.dp))
                                             Text(
                                                 text = stringResource(R.string.detail_tags),
@@ -627,8 +767,17 @@ fun DetailScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
-                                                current.tags.forEach { tag ->
-                                                    TagChip(text = tag, onClick = { onSearchTag(tag) })
+                                                tagChips.forEach { chip ->
+                                                    val tintPair = chip.badgeKind?.let {
+                                                        moe.huiguang.pixiv.design.components.contentTagColors(it, dark)
+                                                    }
+                                                    TagButton(
+                                                        text = chip.label,
+                                                        onClick = { onSearchTag(chip.searchTag) },
+                                                        backdrop = staticBackdrop,
+                                                        colored = tintPair?.first,
+                                                        textColor = tintPair?.second,
+                                                    )
                                                 }
                                             }
                                         }
@@ -637,7 +786,7 @@ fun DetailScreen(
                             }
 
                             // 7. author's neighboring works (3-card horizontal carousel centered on current)
-                            if (authorWorks.size > 1) {
+                            if (visibleAuthorWorks.size > 1) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "author-other-works") {
                                     CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else 640.dp) {
                                         Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -648,9 +797,11 @@ fun DetailScreen(
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                             )
                                             AuthorOtherWorksRow(
-                                                items = authorWorks,
+                                                items = visibleAuthorWorks,
                                                 currentId = current.id,
-                                                revealR18 = settingsState.revealR18,
+                                                contentFilter = contentFilter,
+                                                imageQuality = settingsState.waterfallQuality,
+                                                dark = dark,
                                                 colors = colors,
                                                 onOpenWork = { item ->
                                                     if (item.id != current.id) {
@@ -667,7 +818,7 @@ fun DetailScreen(
                             }
 
                             // 8. related works waterfall
-                            if (relatedWorks.isNotEmpty() || relatedLoading) {
+                            if (visibleRelatedWorks.isNotEmpty() || relatedLoading) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "related-works-header") {
                                     Box(
                                         modifier = Modifier.fillMaxWidth(),
@@ -683,7 +834,7 @@ fun DetailScreen(
                                 }
                             }
 
-                            if (relatedLoading && relatedWorks.isEmpty()) {
+                            if (relatedLoading && visibleRelatedWorks.isEmpty()) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "related-loading") {
                                     Box(
                                         Modifier
@@ -700,14 +851,16 @@ fun DetailScreen(
                                 }
                             } else {
                                 items(
-                                    items = relatedWorks,
+                                    items = visibleRelatedWorks,
                                     key = { "rel-${it.id}" },
                                     contentType = { if (it.category == SearchCategory.NOVEL) "novel" else "artwork" },
                                 ) { item ->
                                     ArtworkCard(
                                         item = item,
-                                        revealR18 = settingsState.revealR18,
-                                        lowQualityThumb = true,
+                                        contentFilter = contentFilter,
+                                        imageQuality = settingsState.waterfallQuality,
+                                        colors = colors,
+                                        dark = dark,
                                         onClick = {
                                             onOpenLinked(
                                                 if (item.category == SearchCategory.NOVEL) "novel" else "illust",
@@ -759,8 +912,9 @@ fun DetailScreen(
                                     CoverPager(
                                         detail = workDetail,
                                         pages = pages,
+                                        detailQuality = settingsState.detailQuality,
                                         colors = colors,
-                                        backdrop = effectBackdrop,
+                                        backdrop = staticBackdrop,
                                         onPageChanged = { currentCoverPage = it },
                                         onOpenViewer = onOpenViewer,
                                         horizontalPadding = 0.dp,
@@ -818,36 +972,72 @@ fun DetailScreen(
                 )
 
                 val actionNavBar: @Composable BoxScope.() -> Unit = {
-                    FloatingActionNavBar(
+                    DetailActionBar(
                         backdrop = backdrop,
                         dark = effectDark,
                         primaryOnLeft = settingsState.leftHanded,
                         items = listOf(
-                            ActionNavItem(
+                            DetailActionItem(
                                 label = stringResource(R.string.detail_action_download),
-                                iconRes = R.drawable.ic_download,
+                                icon = LucideThin.Download,
                                 onClick = { downloadAll() },
                             ),
-                            ActionNavItem(
+                            DetailActionItem(
                                 label = stringResource(
                                     if (isFavorite) R.string.detail_favorited_short else R.string.detail_favorite,
                                 ),
-                                iconRes = if (isFavorite) R.drawable.ic_heart_filled else R.drawable.ic_heart_outlined,
+                                icon = if (isFavorite) CouiIcons.Filled.Favorite else CouiIcons.Outlined.Favorite,
                                 iconTint = if (isFavorite) favoriteColor else null,
                                 haptic = HapticFeedbackType.LongPress,
                                 onClick = { toggleFavorite() },
                             ),
-                            ActionNavItem(
+                            DetailActionItem(
                                 label = stringResource(R.string.detail_action_browser),
-                                iconRes = R.drawable.ic_open_browser,
+                                icon = LucideThin.ExternalLink,
                                 onClick = {
                                     openExternalUrl(context, PixivApi.PAGE_URL + current.id)
                                 },
                             ),
                         ),
-                        primaryIconRes = R.drawable.ic_view_large,
-                        primaryDescription = stringResource(R.string.detail_action_view_image),
-                        onPrimaryClick = { onOpenViewer(currentCoverPage) },
+                        primaryVisible = primaryVisible,
+                        primaryIcon = if (displayPrimaryMode == DetailPrimaryMode.SCROLL_TOP) {
+                            LucideThin.ArrowUpToLine
+                        } else {
+                            LucideThin.Maximize2
+                        },
+                        primaryDescription = stringResource(
+                            if (displayPrimaryMode == DetailPrimaryMode.SCROLL_TOP) {
+                                R.string.action_scroll_to_top
+                            } else {
+                                R.string.detail_action_view_image
+                            },
+                        ),
+                        onPrimaryClick = {
+                            if (targetPrimaryMode == DetailPrimaryMode.SCROLL_TOP) {
+                                autoScrollingToTop = true
+                                scrollTopActive = false
+                                scope.launch {
+                                    try {
+                                        val firstRelLayoutIndex = 1 +
+                                            (if (visibleAuthorWorks.size > 1) 1 else 0) +
+                                            (if (visibleRelatedWorks.isNotEmpty() || relatedLoading) 1 else 0)
+                                        smoothScrollDetailToTop(
+                                            gridState = gridState,
+                                            densityPx = density.density,
+                                            columns = rightPaneColumns,
+                                            firstRelLayoutIndex = firstRelLayoutIndex,
+                                            hasAuthorOtherWorks = visibleAuthorWorks.size > 1,
+                                            knownHeaderHeightPx = knownHeaderHeightPx[0],
+                                            knownOtherWorksHeightPx = knownOtherWorksHeightPx[0],
+                                        )
+                                    } finally {
+                                        autoScrollingToTop = false
+                                    }
+                                }
+                            } else if (targetPrimaryMode == DetailPrimaryMode.VIEW_IMAGE) {
+                                onOpenViewer(currentCoverPage)
+                            }
+                        },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
@@ -920,6 +1110,102 @@ private fun typeLabel(illustType: Int): String = when (illustType) {
     else -> stringResource(R.string.filter_illust)
 }
 
+private enum class DetailPrimaryMode { VIEW_IMAGE, HIDDEN, SCROLL_TOP }
+
+private data class DetailScrollSnapshot(
+    val leftAuthorWorksDown: Boolean,
+    val authorWorksAtMiddle: Boolean,
+    val topLeftRelRow: Int,
+    val headerHeight: Int = 0,
+    val otherWorksHeight: Int = 0,
+)
+
+private suspend fun smoothScrollDetailToTop(
+    gridState: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState,
+    densityPx: Float,
+    columns: Int,
+    firstRelLayoutIndex: Int,
+    hasAuthorOtherWorks: Boolean,
+    knownHeaderHeightPx: Float,
+    knownOtherWorksHeightPx: Float,
+) {
+    if (gridState.firstVisibleItemIndex > 45) {
+        gridState.scrollToItem(32)
+    }
+    if (!gridState.canScrollBackward) return
+    val safeCols = columns.coerceAtLeast(1)
+    val minSpeedPx = 950f * densityPx
+    val maxSpeedPx = 14500f * densityPx
+    val defaultCardHeightPx = 220f * densityPx
+
+    fun estimateRemainingPx(): Float {
+        if (gridState.firstVisibleItemIndex == 0) {
+            return gridState.firstVisibleItemScrollOffset.toFloat().coerceAtLeast(0f)
+        }
+        val info = gridState.layoutInfo
+        val visible = info.visibleItemsInfo
+        val headerItem = visible.firstOrNull { it.key == "detail-header-body" }
+        if (headerItem != null) {
+            return (-(headerItem.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f)
+        }
+        val authorItem = visible.firstOrNull { it.key == "author-other-works" }
+        if (authorItem != null) {
+            val pastAuthor = (-(authorItem.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f)
+            return knownHeaderHeightPx + pastAuthor
+        }
+        val relItems = visible.filter { it.key.toString().startsWith("rel-") }
+        val avgCardH = if (relItems.isNotEmpty()) {
+            relItems.sumOf { it.size.height }.toFloat() / relItems.size
+        } else {
+            defaultCardHeightPx
+        }
+        val firstRel = relItems.minByOrNull { it.offset.y }
+        val relHeader = visible.firstOrNull { it.key == "related-works-header" }
+        val rowsAbove = if (firstRel != null) {
+            (firstRel.index - firstRelLayoutIndex).coerceAtLeast(0) / safeCols
+        } else {
+            0
+        }
+        val partialAbove = firstRel?.let { (-(it.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f) }
+            ?: relHeader?.let { (-(it.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f) }
+            ?: 0f
+        return knownHeaderHeightPx +
+            (if (hasAuthorOtherWorks) knownOtherWorksHeightPx else 0f) +
+            rowsAbove * avgCardH +
+            partialAbove
+    }
+
+    gridState.scroll {
+        var velocityPx = 0f
+        var startNanos = 0L
+        var lastNanos = 0L
+        while (gridState.canScrollBackward) {
+            val shouldStop = withFrameNanos { frameNanos ->
+                if (startNanos == 0L) {
+                    startNanos = frameNanos
+                    lastNanos = frameNanos
+                    return@withFrameNanos false
+                }
+                val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = frameNanos
+                val remaining = estimateRemainingPx()
+                if (remaining <= 0.5f || !gridState.canScrollBackward) {
+                    true
+                } else {
+                    val ramp = ((frameNanos - startNanos) / 90_000_000f).coerceIn(0.2f, 1f)
+                    val desiredSpeed = (remaining / 0.16f).coerceIn(minSpeedPx, maxSpeedPx) * ramp
+                    val blend = (dt * 20f).coerceAtMost(1f)
+                    velocityPx += (desiredSpeed - velocityPx) * blend
+                    val step = (velocityPx * dt).coerceAtMost(remaining)
+                    val consumed = scrollBy(-step)
+                    abs(consumed) < 0.1f && !gridState.canScrollBackward
+                }
+            }
+            if (shouldStop) break
+        }
+    }
+}
+
 @Composable
 private fun DetailTopBar(
     backdrop: com.itos.coui.backdrop.CouiBackdrop,
@@ -956,7 +1242,7 @@ private fun DetailTopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val backIcon = CouiIcons.Filled.Back
-            CircleIconButton(
+            CircleTopBarButton(
                 icon = backIcon,
                 contentDescription = stringResource(R.string.action_back),
                 onClick = onBack,
@@ -979,7 +1265,7 @@ private fun DetailTopBar(
                     .padding(horizontal = 8.dp),
             )
             Box {
-                CircleIconButton(
+                CircleTopBarButton(
                     icon = CouiIcons.Filled.More,
                     contentDescription = stringResource(R.string.action_more),
                     onClick = { menuExpanded = true },
@@ -1022,6 +1308,7 @@ private fun DetailTopBar(
 private fun CoverPager(
     detail: IllustDetail,
     pages: List<IllustPage>,
+    detailQuality: ImageQuality,
     colors: CouiPageColors,
     backdrop: com.itos.coui.backdrop.CouiBackdrop,
     onPageChanged: (Int) -> Unit,
@@ -1064,10 +1351,29 @@ private fun CoverPager(
                 modifier = Modifier.fillMaxSize(),
             ) { index ->
                 val page = pages.getOrNull(index)
+                val coverUrl = if (page != null) {
+                    resolveDetailImageUrl(
+                        smallUrl = page.smallUrl,
+                        regularUrl = page.regularUrl,
+                        originalUrl = page.originalUrl,
+                        quality = detailQuality,
+                        thumbUrl = detail.thumbUrl,
+                    )
+                } else {
+                    resolveDetailImageUrl(
+                        smallUrl = deriveMultiPageUrl(detail.smallUrl, index),
+                        regularUrl = deriveMultiPageUrl(detail.previewUrl, index),
+                        originalUrl = deriveMultiPageUrl(detail.originalUrl, index),
+                        quality = detailQuality,
+                        thumbUrl = deriveMultiPageUrl(detail.thumbUrl, index),
+                    )
+                }
                 RetryableImage(
-                    url = page?.regularUrl ?: detail.previewUrl,
+                    url = coverUrl,
                     contentDescription = detail.title,
                     contentScale = ContentScale.Fit,
+                    allowRgb565 = detailQuality != ImageQuality.ORIGINAL,
+                    maxDecodeSizePx = detailMaxDecodeSizePx(detailQuality),
                     modifier = Modifier
                         .fillMaxSize()
                         .clickable { onOpenViewer(index) },
@@ -1186,7 +1492,9 @@ private val OtherWorkBadgeShape = CachedCouiShape(7.dp, 3f)
 private fun AuthorOtherWorksRow(
     items: List<SearchItem>,
     currentId: String,
-    revealR18: Boolean,
+    contentFilter: ContentFilter,
+    imageQuality: ImageQuality,
+    dark: Boolean,
     colors: CouiPageColors,
     onOpenWork: (SearchItem) -> Unit,
 ) {
@@ -1214,7 +1522,9 @@ private fun AuthorOtherWorksRow(
         ) {
             items(items, key = { it.id }) { item ->
                 val isCurrent = item.id == currentId
-                val maskR18 = item.isAdult && !revealR18
+                val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType)
+                val badges = contentFilter.activeBadges(item.xRestrict, item.aiType)
+                val resolvedUrl = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, imageQuality)
                 Column(
                     modifier = Modifier
                         .width(cardWidth)
@@ -1233,27 +1543,35 @@ private fun AuthorOtherWorksRow(
                             ),
                     ) {
                         RetryableImage(
-                            url = item.thumbUrl.ifBlank { item.fullUrl },
+                            url = resolvedUrl,
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
+                            allowRgb565 = imageQuality != ImageQuality.ORIGINAL,
+                            maxDecodeSizePx = if (maskBlur) 64 else waterfallMaxDecodeSizePx(imageQuality),
                             modifier = Modifier.fillMaxSize(),
                         )
-                        if (maskR18) {
+                        if (maskBlur) {
                             Box(
                                 Modifier
                                     .fillMaxSize()
                                     .background(Color(0xCC141418)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                BasicText(
-                                    text = "R-18",
-                                    style = TextStyle(
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
+                                ContentBadgeRow(
+                                    badges = badges.ifEmpty { listOf(ContentBadgeKind.R18) },
+                                    dark = dark,
+                                    compact = true,
                                 )
                             }
+                        } else if (!isCurrent && badges.isNotEmpty()) {
+                            ContentBadgeRow(
+                                badges = badges,
+                                dark = dark,
+                                compact = true,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(4.dp),
+                            )
                         }
                         if (isCurrent) {
                             Box(

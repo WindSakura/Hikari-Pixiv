@@ -11,9 +11,11 @@ class RouteCodecTest {
     @Test
     fun `every route survives a round trip`() {
         val routes = listOf(
-            Route.Home, Route.Search, Route.Profile, Route.Login, Route.Settings, Route.ShareFormat,
+            Route.Home, Route.Search, Route.Profile, Route.Login, Route.Settings,
+            Route.ContentFilter, Route.QualitySettings, Route.ShareFormat,
             Route.History, Route.Bookmarks, Route.About, Route.AboutDoc("licenses"),
             Route.AboutDoc("license:coui-notice"),
+            Route.DeveloperOptions, Route.DevMockPage("home"),
             Route.Detail("illust", "150930584"),
             Route.Detail("novel", "29404946"),
             Route.Author("3215185"),
@@ -58,7 +60,9 @@ class RouteTest {
     @Test
     fun `secondary routes are pages`() {
         val pages = listOf(
-            Route.Login, Route.Settings, Route.ShareFormat, Route.History, Route.Bookmarks, Route.About, Route.AboutDoc("ack"),
+            Route.Login, Route.Settings, Route.ContentFilter, Route.QualitySettings, Route.ShareFormat,
+            Route.History, Route.Bookmarks, Route.About, Route.AboutDoc("ack"),
+            Route.DeveloperOptions, Route.DevMockPage("author"),
             Route.Detail("illust", "1"), Route.Author("2"), Route.Series("illust", "3", "4"),
             Route.Reader("5"), Route.Viewer("6", 0), Route.SearchResults("q", "tag"),
             Route.UserBookmarks("7"),

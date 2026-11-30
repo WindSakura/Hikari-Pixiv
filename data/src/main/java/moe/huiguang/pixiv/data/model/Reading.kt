@@ -26,6 +26,7 @@ data class BookmarkItem(
     val xRestrict: Int = if (isAdult) 1 else 0,
     val tags: List<String> = emptyList(),
     val bookmarkId: String = "",
+    val aiType: Int = 0,
 ) {
     fun toSearchItem(): SearchItem = SearchItem(
         id = id,
@@ -46,6 +47,7 @@ data class BookmarkItem(
         textCount = textCount,
         tags = tags,
         seriesTitle = null,
+        aiType = aiType,
     )
 }
 

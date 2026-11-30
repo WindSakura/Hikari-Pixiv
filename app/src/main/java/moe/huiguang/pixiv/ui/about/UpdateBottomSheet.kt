@@ -464,7 +464,7 @@ fun UpdateBottomSheet(
                             pct != null -> stringResource(R.string.update_downloading)
                             else -> stringResource(R.string.update_action_now)
                         }
-                        UpdateGlowPrimaryButton(
+                        UpdatePrimaryButton(
                             text = buttonLabel,
                             backdrop = sheetBackdrop,
                             dark = dark,
@@ -501,7 +501,7 @@ fun UpdateBottomSheet(
                     }
 
                     is UpdateUiState.UpToDate -> {
-                        UpdateGlowPrimaryButton(
+                        UpdatePrimaryButton(
                             text = stringResource(R.string.action_close),
                             backdrop = sheetBackdrop,
                             dark = dark,
@@ -511,7 +511,7 @@ fun UpdateBottomSheet(
                     }
 
                     is UpdateUiState.Error -> {
-                        UpdateGlowPrimaryButton(
+                        UpdatePrimaryButton(
                             text = stringResource(R.string.action_retry),
                             backdrop = sheetBackdrop,
                             dark = dark,
@@ -541,7 +541,7 @@ fun UpdateBottomSheet(
                     }
 
                     UpdateUiState.Checking -> {
-                        UpdateGlowPrimaryButton(
+                        UpdatePrimaryButton(
                             text = stringResource(R.string.action_close),
                             backdrop = sheetBackdrop,
                             dark = dark,
@@ -556,7 +556,7 @@ fun UpdateBottomSheet(
 }
 
 @Composable
-private fun UpdateGlowPrimaryButton(
+private fun UpdatePrimaryButton(
     text: String,
     backdrop: CouiBackdrop,
     dark: Boolean,

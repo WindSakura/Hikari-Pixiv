@@ -52,17 +52,19 @@ import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.data.store.ThemeMode
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.NextChevron
-import moe.huiguang.pixiv.design.components.SettingSelectRow
-import moe.huiguang.pixiv.design.components.SettingSwitchRow
-import moe.huiguang.pixiv.ui.common.FloatingSecondaryTopBar
+import moe.huiguang.pixiv.design.components.RadioSettingItem
+import moe.huiguang.pixiv.design.components.SwitchSettingItem
+import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 
-/** Settings: account summary, content, language, storage and about. */
+/** Settings: account summary, content filter, language, interaction, network/storage and about. */
 @Composable
 fun SettingsScreen(
     settings: SettingsStore,
     onBack: () -> Unit,
     onOpenAbout: () -> Unit,
     onClearCaches: () -> Unit,
+    onOpenContentFilter: () -> Unit = {},
+    onOpenQualitySettings: () -> Unit = {},
     onOpenShareFormat: () -> Unit = {},
     onLoggedOut: () -> Unit = { settings.logout() },
 ) {
@@ -176,35 +178,46 @@ fun SettingsScreen(
                 }
 
                 Group(title = stringResource(R.string.profile_group_content)) {
-                    SettingSwitchRow(
-                        title = stringResource(R.string.profile_r18),
-                        summary = stringResource(R.string.profile_r18_summary),
-                        checked = state.revealR18,
-                        onCheckedChange = { settings.setRevealR18(it) },
-                    )
+                    Item(
+                        onClick = onOpenContentFilter,
+                        trailing = { NextChevron() },
+                        summary = {
+                            Text(
+                                text = stringResource(R.string.settings_content_filter_summary),
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_content_filter),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
+                        )
+                    }
                 }
 
                 Group(title = stringResource(R.string.settings_language)) {
                     Column(Modifier.selectableGroup()) {
-                        SettingSelectRow(
+                        RadioSettingItem(
                             title = stringResource(R.string.settings_language_system),
                             selected = state.language == AppLanguage.SYSTEM,
                             onSelect = { applyLanguage(AppLanguage.SYSTEM) },
                         )
                         Divider()
-                        SettingSelectRow(
+                        RadioSettingItem(
                             title = stringResource(R.string.settings_language_zh),
                             selected = state.language == AppLanguage.SIMPLIFIED_CHINESE,
                             onSelect = { applyLanguage(AppLanguage.SIMPLIFIED_CHINESE) },
                         )
                         Divider()
-                        SettingSelectRow(
+                        RadioSettingItem(
                             title = stringResource(R.string.settings_language_hk),
                             selected = state.language == AppLanguage.TRADITIONAL_CHINESE_HK,
                             onSelect = { applyLanguage(AppLanguage.TRADITIONAL_CHINESE_HK) },
                         )
                         Divider()
-                        SettingSelectRow(
+                        RadioSettingItem(
                             title = stringResource(R.string.settings_language_en),
                             selected = state.language == AppLanguage.ENGLISH,
                             onSelect = { applyLanguage(AppLanguage.ENGLISH) },
@@ -214,19 +227,19 @@ fun SettingsScreen(
 
                 Group(title = stringResource(R.string.settings_appearance)) {
                     Column(Modifier.selectableGroup()) {
-                        SettingSelectRow(
+                        RadioSettingItem(
                             title = stringResource(R.string.settings_theme_system),
                             selected = state.themeMode == ThemeMode.SYSTEM,
                             onSelect = { settings.setThemeMode(ThemeMode.SYSTEM) },
                         )
                         Divider()
-                        SettingSelectRow(
+                        RadioSettingItem(
                             title = stringResource(R.string.settings_theme_light),
                             selected = state.themeMode == ThemeMode.LIGHT,
                             onSelect = { settings.setThemeMode(ThemeMode.LIGHT) },
                         )
                         Divider()
-                        SettingSelectRow(
+                        RadioSettingItem(
                             title = stringResource(R.string.settings_theme_dark),
                             selected = state.themeMode == ThemeMode.DARK,
                             onSelect = { settings.setThemeMode(ThemeMode.DARK) },
@@ -235,14 +248,21 @@ fun SettingsScreen(
                 }
 
                 Group(title = stringResource(R.string.settings_interaction)) {
-                    SettingSwitchRow(
+                    SwitchSettingItem(
                         title = stringResource(R.string.settings_contour_glow),
                         summary = stringResource(R.string.settings_contour_glow_summary),
                         checked = state.contourGlow,
                         onCheckedChange = { settings.setContourGlow(it) },
                     )
                     Divider()
-                    SettingSwitchRow(
+                    SwitchSettingItem(
+                        title = stringResource(R.string.settings_scroll_to_top),
+                        summary = stringResource(R.string.settings_scroll_to_top_summary),
+                        checked = state.bottomBarScrollToTop,
+                        onCheckedChange = { settings.setBottomBarScrollToTop(it) },
+                    )
+                    Divider()
+                    SwitchSettingItem(
                         title = stringResource(R.string.settings_left_handed),
                         summary = stringResource(R.string.settings_left_handed_summary),
                         checked = state.leftHanded,
@@ -269,6 +289,24 @@ fun SettingsScreen(
                 }
 
                 Group(title = stringResource(R.string.settings_storage)) {
+                    Item(
+                        onClick = onOpenQualitySettings,
+                        trailing = { NextChevron() },
+                        summary = {
+                            Text(
+                                text = stringResource(R.string.settings_quality_summary),
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_quality),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
+                        )
+                    }
+                    Divider()
                     Item(
                         onClick = {
                             val initial = state.downloadTreeUri.takeIf { it.isNotBlank() }?.let(Uri::parse)
@@ -329,7 +367,7 @@ fun SettingsScreen(
             }
         }
 
-        FloatingSecondaryTopBar(
+        SecondaryTopBar(
             title = stringResource(R.string.settings_title),
             backdrop = backdrop,
             onBack = onBack,

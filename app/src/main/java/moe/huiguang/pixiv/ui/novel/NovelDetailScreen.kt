@@ -93,16 +93,17 @@ import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
 import moe.huiguang.pixiv.data.store.FavoriteEntry
 import moe.huiguang.pixiv.design.AdaptiveTokens
+import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.CenteredReadableBox
-import moe.huiguang.pixiv.design.components.ActionNavItem
-import moe.huiguang.pixiv.design.components.CircleIconButton
-import moe.huiguang.pixiv.design.components.FloatingActionNavBar
+import moe.huiguang.pixiv.design.components.DetailActionItem
+import moe.huiguang.pixiv.design.components.CircleTopBarButton
+import moe.huiguang.pixiv.design.components.DetailActionBar
 import moe.huiguang.pixiv.design.components.GlowChip
-import moe.huiguang.pixiv.design.components.GlowStatCapsule
+import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.StatValue
-import moe.huiguang.pixiv.design.components.TagChip
+import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.IntroCard
@@ -140,7 +141,7 @@ fun NovelDetailScreen(
     val backdrop = rememberCouiBackdrop()
     // Flat sibling source for the stats capsule (the scrolling content is the
     // backdrop of the floating header, so it cannot host the capsule itself).
-    val effectBackdrop = rememberCouiBackdrop()
+    val staticBackdrop = rememberCouiBackdrop()
     val scroll = rememberScrollState()
     val density = LocalDensity.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -244,6 +245,8 @@ fun NovelDetailScreen(
                 at = System.currentTimeMillis(),
                 userName = work.userName,
                 illustType = -1,
+                xRestrict = work.xRestrict,
+                aiType = work.aiType,
             ),
         )
     }
@@ -339,7 +342,7 @@ fun NovelDetailScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .couiBackdrop(effectBackdrop)
+                .couiBackdrop(staticBackdrop)
                 .background(colors.background),
         )
         Box(
@@ -372,7 +375,7 @@ fun NovelDetailScreen(
                     RetryErrorState(
                         error = error,
                         onRetry = { reloadKey++ },
-                        backdrop = effectBackdrop,
+                        backdrop = staticBackdrop,
                         fillScreen = false,
                         modifier = Modifier.padding(top = 48.dp),
                         extraAction = {
@@ -391,7 +394,7 @@ fun NovelDetailScreen(
                         novel = current,
                         avatar = avatar,
                         colors = colors,
-                        backdrop = effectBackdrop,
+                        backdrop = staticBackdrop,
                         dark = effectDark,
                         api = api,
                         isFollowed = followedAuthors[current.userId] == true,
@@ -467,34 +470,34 @@ fun NovelDetailScreen(
 
         if (current != null) {
             val favoriteColor = if (effectDark) CouiColor.Night.RED else CouiColor.Day.RED
-            FloatingActionNavBar(
+            DetailActionBar(
                 backdrop = backdrop,
                 dark = effectDark,
                 primaryOnLeft = settingsState.leftHanded,
                 items = listOf(
-                    ActionNavItem(
+                    DetailActionItem(
                         label = stringResource(R.string.reader_export),
-                        iconRes = R.drawable.ic_export,
+                        icon = LucideThin.FileOutput,
                         onClick = { exportTxt() },
                     ),
-                    ActionNavItem(
+                    DetailActionItem(
                         label = stringResource(
                             if (isFavorite) R.string.detail_favorited_short else R.string.detail_favorite,
                         ),
-                        iconRes = if (isFavorite) R.drawable.ic_heart_filled else R.drawable.ic_heart_outlined,
+                        icon = if (isFavorite) CouiIcons.Filled.Favorite else CouiIcons.Outlined.Favorite,
                         iconTint = if (isFavorite) favoriteColor else null,
                         haptic = HapticFeedbackType.LongPress,
                         onClick = { toggleFavorite() },
                     ),
-                    ActionNavItem(
+                    DetailActionItem(
                         label = stringResource(R.string.detail_action_browser),
-                        iconRes = R.drawable.ic_open_browser,
+                        icon = LucideThin.ExternalLink,
                         onClick = {
                             openExternalUrl(context, PixivApi.NOVEL_PAGE_URL + current.id)
                         },
                     ),
                 ),
-                primaryIconRes = R.drawable.ic_read_book,
+                primaryIcon = CouiIcons.Filled.BookOpen,
                 primaryDescription = stringResource(R.string.novel_start_reading),
                 onPrimaryClick = onStartReading,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -565,7 +568,7 @@ private fun NovelTopBar(
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircleIconButton(
+            CircleTopBarButton(
                 icon = CouiIcons.Filled.Back,
                 contentDescription = stringResource(R.string.action_back),
                 onClick = onBack,
@@ -595,7 +598,7 @@ private fun NovelTopBar(
             )
             if (hasNovel) {
                 Box {
-                    CircleIconButton(
+                    CircleTopBarButton(
                         icon = CouiIcons.Filled.More,
                         contentDescription = stringResource(R.string.action_more),
                         onClick = { menuExpanded = true },
@@ -731,7 +734,7 @@ private fun NovelDetailContent(
 
         // Two capsules (reading size / reader reactions), no dividers.
         Spacer(Modifier.height(14.dp))
-        GlowStatCapsule(
+        StatCapsule(
             stats = listOf(
                 StatValue("${novel.characterCount}", stringResource(R.string.novel_chars)),
                 StatValue(
@@ -744,7 +747,7 @@ private fun NovelDetailContent(
             modifier = Modifier.padding(horizontal = 20.dp),
         )
         Spacer(Modifier.height(8.dp))
-        GlowStatCapsule(
+        StatCapsule(
             stats = listOf(
                 StatValue("${novel.bookmarkCount}", stringResource(R.string.detail_bookmarks)),
                 StatValue("${novel.viewCount}", stringResource(R.string.detail_views)),
@@ -806,7 +809,14 @@ private fun NovelDetailContent(
         )
 
         // Tags: no group card, matching the artwork detail page.
-        if (novel.tags.isNotEmpty()) {
+        val tagChips = remember(novel.xRestrict, novel.aiType, novel.tags) {
+            moe.huiguang.pixiv.design.components.buildWorkTagChips(
+                xRestrict = novel.xRestrict,
+                aiType = novel.aiType,
+                tags = novel.tags,
+            )
+        }
+        if (tagChips.isNotEmpty()) {
             Spacer(Modifier.height(18.dp))
             Text(
                 text = stringResource(R.string.detail_tags),
@@ -821,8 +831,17 @@ private fun NovelDetailContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                novel.tags.forEach { tag ->
-                    TagChip(text = tag, onClick = { onSearchTag(tag) })
+                tagChips.forEach { chip ->
+                    val tintPair = chip.badgeKind?.let {
+                        moe.huiguang.pixiv.design.components.contentTagColors(it, CouiTheme.isDark)
+                    }
+                    TagButton(
+                        text = chip.label,
+                        onClick = { onSearchTag(chip.searchTag) },
+                        backdrop = backdrop,
+                        colored = tintPair?.first,
+                        textColor = tintPair?.second,
+                    )
                 }
             }
         }

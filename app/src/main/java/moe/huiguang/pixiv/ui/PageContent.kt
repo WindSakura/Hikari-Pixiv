@@ -16,6 +16,8 @@ import moe.huiguang.pixiv.ui.about.AboutDocScreen
 import moe.huiguang.pixiv.ui.about.AboutScreen
 import moe.huiguang.pixiv.ui.author.AuthorScreen
 import moe.huiguang.pixiv.ui.bookmarks.BookmarksScreen
+import moe.huiguang.pixiv.ui.dev.DevMockPageScreen
+import moe.huiguang.pixiv.ui.dev.DeveloperOptionsScreen
 import moe.huiguang.pixiv.ui.common.PlaceholderScreen
 import moe.huiguang.pixiv.ui.common.comingSoon
 import moe.huiguang.pixiv.ui.detail.DetailScreen
@@ -27,6 +29,8 @@ import moe.huiguang.pixiv.ui.profile.ProfileListScreen
 import moe.huiguang.pixiv.ui.reader.ReaderScreen
 import moe.huiguang.pixiv.ui.search.SearchResultsScreen
 import moe.huiguang.pixiv.ui.series.SeriesScreen
+import moe.huiguang.pixiv.ui.settings.ContentFilterScreen
+import moe.huiguang.pixiv.ui.settings.QualitySettingsScreen
 import moe.huiguang.pixiv.ui.settings.SettingsScreen
 import moe.huiguang.pixiv.ui.settings.ShareFormatScreen
 import moe.huiguang.pixiv.ui.viewer.ViewerScreen
@@ -181,8 +185,20 @@ fun PageContent(
                 onBack = onBack,
                 onOpenAbout = { onOpen(Route.About) },
                 onClearCaches = { container.clearCaches() },
+                onOpenContentFilter = { onOpen(Route.ContentFilter) },
+                onOpenQualitySettings = { onOpen(Route.QualitySettings) },
                 onOpenShareFormat = { onOpen(Route.ShareFormat) },
                 onLoggedOut = { container.logout() },
+            )
+
+            Route.ContentFilter -> ContentFilterScreen(
+                settings = container.settings,
+                onBack = onBack,
+            )
+
+            Route.QualitySettings -> QualitySettingsScreen(
+                settings = container.settings,
+                onBack = onBack,
             )
 
             Route.ShareFormat -> ShareFormatScreen(
@@ -221,6 +237,20 @@ fun PageContent(
                 onBack = onBack,
                 onOpenDoc = { doc -> onOpen(Route.AboutDoc(doc)) },
                 settings = container.settings,
+                onOpenDeveloperOptions = { onOpen(Route.DeveloperOptions) },
+            )
+
+            Route.DeveloperOptions -> DeveloperOptionsScreen(
+                settings = container.settings,
+                onBack = onBack,
+                onOpenMockPage = { page -> onOpen(Route.DevMockPage(page)) },
+            )
+
+            is Route.DevMockPage -> DevMockPageScreen(
+                page = route.page,
+                settings = container.settings,
+                onBack = onBack,
+                onOpenMockPage = { page -> onOpen(Route.DevMockPage(page)) },
             )
 
             is Route.AboutDoc -> AboutDocScreen(

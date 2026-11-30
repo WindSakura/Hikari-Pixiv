@@ -133,12 +133,13 @@ import com.itos.coui.topappbar.TopAppBarSurface
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.data.media.ImageDownloader
 import moe.huiguang.pixiv.data.model.IllustPage
 import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.store.SettingsStore
-import moe.huiguang.pixiv.design.components.CircleIconButton
+import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
@@ -269,7 +270,7 @@ fun ImageViewerContent(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val dark = CouiTheme.isDark
-    val accent = CouiTheme.colorScheme.accent
+    val accent = CouiTheme.colorScheme.controlAccent
     val canvasBg = if (dark) Color.Black else Color.White
 
     // Match status-bar icon contrast to the current light/dark viewer canvas;
@@ -455,7 +456,7 @@ fun ImageViewerContent(
     val artworkUrl = if (isNumericArtworkId) PixivApi.PAGE_URL + workId else null
 
     val backdrop = rememberCouiBackdrop()
-    val effectBackdrop = rememberCouiBackdrop()
+    val staticBackdrop = rememberCouiBackdrop()
     val overscroll = rememberCouiOverscrollEffect()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -482,12 +483,12 @@ fun ImageViewerContent(
                 .couiBackdrop(backdrop)
                 .background(canvasBg),
         ) {
-            // Flat sibling source for CircleIconButton and page badge so glass tone
+            // Flat sibling source for CircleTopBarButton and page badge so glass tone
             // matches the canvas rather than sampling the underlying artwork colors.
             Box(
                 Modifier
                     .matchParentSize()
-                    .couiBackdrop(effectBackdrop)
+                    .couiBackdrop(staticBackdrop)
                     .background(canvasBg),
             )
 
@@ -495,7 +496,7 @@ fun ImageViewerContent(
                 RetryErrorState(
                     error = error,
                     onRetry = onRetry,
-                    backdrop = effectBackdrop,
+                    backdrop = staticBackdrop,
                 )
             } else if (pages.isEmpty()) {
                 ViewerLoadingSpinner(
@@ -577,11 +578,11 @@ fun ImageViewerContent(
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CircleIconButton(
+                    CircleTopBarButton(
                         icon = CouiIcons.Filled.Back,
                         contentDescription = stringResource(R.string.action_back),
                         onClick = onBack,
-                        backdrop = effectBackdrop,
+                        backdrop = staticBackdrop,
                         dark = dark,
                         blurRadius = 20f,
                         staticSurface = true,
@@ -589,13 +590,13 @@ fun ImageViewerContent(
                     if (pillLabel.isNotEmpty()) {
                         Spacer(Modifier.width(8.dp))
                         GlowSurface(
-                            backdrop = effectBackdrop,
+                            backdrop = staticBackdrop,
                             dark = dark,
                             modifier = Modifier.height(30.dp),
                             shape = CouiCapsuleShape,
                             cornerWeight = 1f,
                             preset = SpotlightPreset.OpaqueSmall2,
-                            whiteGlass = true,
+                            whiteMaterial = true,
                             interactive = false,
                             foregroundComposition = true,
                             staticSurface = true,
@@ -609,12 +610,12 @@ fun ImageViewerContent(
                     }
                     Spacer(Modifier.weight(1f))
                     ChromeButton(
-                        backdrop = effectBackdrop,
+                        backdrop = staticBackdrop,
                         dark = dark,
                         onClick = { saveCurrent() },
                         content = {
                             Image(
-                                painter = painterResource(R.drawable.ic_download),
+                                imageVector = LucideThin.Download,
                                 contentDescription = stringResource(R.string.viewer_save),
                                 colorFilter = ColorFilter.tint(inkColor),
                                 modifier = Modifier.size(22.dp),
@@ -623,14 +624,14 @@ fun ImageViewerContent(
                     )
                     if (pages.size > 1) {
                         Spacer(Modifier.width(8.dp))
-                        CircleIconButton(
+                        CircleTopBarButton(
                             icon = if (vertical) CouiIcons.Outlined.LayoutSpliced else CouiIcons.Filled.FlipPhone,
                             contentDescription = stringResource(
                                 if (vertical) R.string.viewer_mode_horizontal
                                 else R.string.viewer_mode_vertical,
                             ),
                             onClick = { switchMode() },
-                            backdrop = effectBackdrop,
+                            backdrop = staticBackdrop,
                             dark = dark,
                             blurRadius = 20f,
                             staticSurface = true,
@@ -639,11 +640,11 @@ fun ImageViewerContent(
                     if (pages.size > 1 || artworkUrl != null) {
                         Spacer(Modifier.width(8.dp))
                         Box {
-                            CircleIconButton(
+                            CircleTopBarButton(
                                 icon = CouiIcons.Filled.More,
                                 contentDescription = stringResource(R.string.action_more),
                                 onClick = { menuExpanded = true },
-                                backdrop = effectBackdrop,
+                                backdrop = staticBackdrop,
                                 dark = dark,
                                 blurRadius = 20f,
                                 staticSurface = true,
@@ -754,7 +755,7 @@ fun ImageViewerContent(
                 shape = ThumbnailStripShape,
                 cornerWeight = 3f,
                 preset = SpotlightPreset.OpaqueMedium1,
-                whiteGlass = true,
+                whiteMaterial = true,
                 interactive = false,
                 foregroundComposition = true,
             ) {
@@ -826,7 +827,7 @@ private fun ChromeButton(
         cornerWeight = 2f,
         preset = SpotlightPreset.OpaqueSmall2,
         blurRadius = 20f,
-        whiteGlass = true,
+        whiteMaterial = true,
         onClick = onClick,
         foregroundComposition = true,
         staticSurface = true,

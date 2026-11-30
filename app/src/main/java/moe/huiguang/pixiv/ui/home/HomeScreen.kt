@@ -116,6 +116,7 @@ import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.store.HomeFeedCache
+import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
@@ -123,15 +124,16 @@ import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
-import moe.huiguang.pixiv.design.components.CircleIconButton
+import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.WaterfallSkeleton
-import moe.huiguang.pixiv.design.components.downgradeWaterfallThumbUrl
 import moe.huiguang.pixiv.design.components.rememberAdaptiveSegmentedControlWidth
-import moe.huiguang.pixiv.design.components.rememberCouiCardIndication
+import moe.huiguang.pixiv.design.components.rememberCardPressIndication
+import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
+import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
 
 internal const val HOME_FILTER_ILLUST = 1
 internal const val HOME_FILTER_MANGA = 2
@@ -179,10 +181,10 @@ fun rememberHomeTabState(): HomeTabState {
 }
 
 @Composable
-fun HomeTopChrome(
+fun HomeTopBar(
     tabState: HomeTabState,
     backdrop: CouiBackdrop,
-    effectBackdrop: CouiBackdrop = backdrop,
+    staticBackdrop: CouiBackdrop = backdrop,
     statusTop: Dp,
     leftHanded: Boolean = false,
 ) {
@@ -275,8 +277,8 @@ fun HomeScreen(
     settings: SettingsStore,
     cache: HomeFeedCache,
     tabState: HomeTabState = rememberHomeTabState(),
-    effectBackdrop: CouiBackdrop,
-    refreshBackdrop: CouiBackdrop = effectBackdrop,
+    staticBackdrop: CouiBackdrop,
+    refreshBackdrop: CouiBackdrop = staticBackdrop,
     scrollToTopTick: Int = 0,
     onOpenWork: (SearchItem) -> Unit,
     onOpenPixivision: (String) -> Unit,
@@ -332,7 +334,7 @@ fun HomeScreen(
 
     val density = LocalDensity.current
     val dark = CouiTheme.isDark
-    val cardIndication = rememberCouiCardIndication(ArtworkCardOuterShape, dark)
+    val cardIndication = rememberCardPressIndication(ArtworkCardOuterShape, dark)
     val baseTitleStyle = rememberCouiTextStyle(CouiTextKind.ItemTitle)
     val baseSummaryStyle = rememberCouiTextStyle(CouiTextKind.ItemSummary)
     val cardTitleStyle = remember(baseTitleStyle, colors.title) {
@@ -478,6 +480,8 @@ fun HomeScreen(
                             2 -> followingFilter
                             else -> recommendedFilter
                         }
+                        val contentFilter = settingsState.contentFilter
+                        val waterfallQuality = settingsState.waterfallQuality
                         val visible = remember(
                             selected,
                             activeCategory,
@@ -485,8 +489,9 @@ fun HomeScreen(
                             rankingBuckets[rankingTab],
                             recommendedHeadCutoff,
                             followingHeadCutoff,
+                            contentFilter,
                         ) {
-                            when (selected) {
+                            val raw = when (selected) {
                                 1 -> if (rankingTab == 0) current.feed.ranking else rankingBuckets[rankingTab].orEmpty()
                                 2 -> filterHomeWorkStream(
                                     artworks = current.feed.following,
@@ -501,6 +506,7 @@ fun HomeScreen(
                                     headCutoff = recommendedHeadCutoff,
                                 )
                             }
+                            raw.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }
                         }
                         val bucket = selected to activeCategory
                         val isLoadingMore = bucket in loadingMore
@@ -511,7 +517,7 @@ fun HomeScreen(
                         val appContext = LocalContext.current
 
                         val latestVisible by rememberUpdatedState(visible)
-                        LaunchedEffect(gridState, selected, activeCategory) {
+                        LaunchedEffect(gridState, selected, activeCategory, waterfallQuality) {
                             val enqueuedUrls = HashSet<String>(96)
                             val activePreloads = ArrayDeque<Pair<Int, Disposable>>(24)
                             snapshotFlow {
@@ -535,20 +541,18 @@ fun HomeScreen(
                                     val end = (lastIndex + 9).coerceAtMost(list.size)
                                     if (start >= end) return@collectLatest
                                     val loader = appContext.imageLoader
+                                    val maxDecode = waterfallMaxDecodeSizePx(waterfallQuality)
                                     for (i in start until end) {
                                         val item = list[i]
-                                        val raw = item.thumbUrl.ifBlank { item.fullUrl }
-                                        if (raw.isBlank()) continue
-                                        val url = downgradeWaterfallThumbUrl(raw)
-                                        if (!enqueuedUrls.add(url)) continue
-                                        val disposable = loader.enqueue(
-                                            ImageRequest.Builder(appContext)
-                                                .data(url)
-                                                .allowRgb565(true)
-                                                .size(Size(360, 360))
-                                                .precision(Precision.INEXACT)
-                                                .build(),
-                                        )
+                                        if (item.thumbUrl.isBlank() && item.fullUrl.isBlank()) continue
+                                        val url = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, waterfallQuality)
+                                        if (url.isBlank() || !enqueuedUrls.add(url)) continue
+                                        val reqBuilder = ImageRequest.Builder(appContext)
+                                            .data(url)
+                                            .allowRgb565(waterfallQuality != ImageQuality.ORIGINAL)
+                                            .precision(Precision.INEXACT)
+                                        if (maxDecode > 0) reqBuilder.size(Size(maxDecode, maxDecode))
+                                        val disposable = loader.enqueue(reqBuilder.build())
                                         activePreloads.addLast(i to disposable)
                                     }
                                 }
@@ -669,8 +673,8 @@ fun HomeScreen(
                                 ) { item ->
                                     ArtworkCard(
                                         item = item,
-                                        revealR18 = settingsState.revealR18,
-                                        lowQualityThumb = true,
+                                        contentFilter = contentFilter,
+                                        imageQuality = waterfallQuality,
                                         colors = colors,
                                         dark = dark,
                                         cardIndication = cardIndication,
@@ -733,7 +737,7 @@ fun HomeScreen(
                                 .height(34.dp),
                             shape = CouiCapsuleShape,
                             cornerWeight = 1f,
-                            whiteGlass = true,
+                            whiteMaterial = true,
                             interactive = false,
                             foregroundComposition = true,
                         ) {
@@ -841,7 +845,7 @@ private fun HomeOverlayHeader(
                     translationY = switcherShiftYPx * collapseProgressState.value.coerceIn(0f, 1f)
                 },
         ) {
-            SectionSwitcher(
+            CategorySegmentedControl(
                 selected = section,
                 onSelected = onSectionSelected,
                 backdrop = backdrop,
@@ -897,7 +901,7 @@ private fun HomeTopBarSurface(
             )
             Spacer(Modifier.weight(1f))
             Box {
-                CircleIconButton(
+                CircleTopBarButton(
                     icon = CouiIcons.Filled.More,
                     contentDescription = stringResource(R.string.search_menu_category_header),
                     onClick = { menuOpen = true },
@@ -972,7 +976,7 @@ private fun PixivisionCard(
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val interaction = remember { MutableInteractionSource() }
-    val cardIndication = rememberCouiCardIndication(PixivisionCardShape, dark)
+    val cardIndication = rememberCardPressIndication(PixivisionCardShape, dark)
     val haptics = LocalHapticFeedback.current
     Column(
         Modifier
@@ -1046,7 +1050,7 @@ private fun PixivisionCard(
 }
 
 @Composable
-private fun SectionSwitcher(
+private fun CategorySegmentedControl(
     selected: Int,
     onSelected: (Int) -> Unit,
     backdrop: CouiBackdrop,

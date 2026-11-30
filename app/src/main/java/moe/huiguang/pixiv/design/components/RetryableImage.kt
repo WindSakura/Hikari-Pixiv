@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImagePainter
@@ -53,6 +55,25 @@ fun RetryableImage(
     allowRgb565: Boolean = false,
     maxDecodeSizePx: Int = 0,
 ) {
+    if (url == LOCAL_APP_ICON_URI) {
+        Box(
+            modifier = modifier.background(colorResource(R.color.ic_launcher_background)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_launcher_foreground_art),
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        return
+    }
+    if (url.startsWith(LOCAL_PROCEDURAL_PREFIX)) {
+        val seed = url.removePrefix(LOCAL_PROCEDURAL_PREFIX).toIntOrNull() ?: 0
+        ProceduralAnimeArtwork(seed = seed, modifier = modifier)
+        return
+    }
     val context = LocalContext.current
     var attempt by remember(url) { mutableIntStateOf(0) }
     var isError by remember(url, attempt) { mutableStateOf(false) }

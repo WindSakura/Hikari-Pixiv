@@ -53,7 +53,7 @@ sealed interface NovelBlock {
      * One text paragraph (or chunk of an ultra-long paragraph).
      *
      * [leadingWhitespace] preserves author-authored horizontal spacing (e.g. staggered
-     * stream-of-consciousness indentation) so it is never
+     * stream-of-consciousness indentation like Pixiv novel `22378202`) so it is never
      * flattened to uniform 2-em indents or zeroed out.
      */
     data class Paragraph(

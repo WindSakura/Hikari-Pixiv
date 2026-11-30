@@ -33,8 +33,13 @@ data class IllustDetail(
     val bookmarkId: String? = null,
     /** Neighboring works by the same author, ordered newest-first around this work. */
     val authorNeighborWorks: List<SearchItem> = emptyList(),
+    /** ~540px low-quality preview URL when reported by Pixiv `urls.small`. */
+    val smallUrl: String = "",
+    /** Pixiv AI flag: 0 = unspecified, 1 = human, 2 = AI-generated. */
+    val aiType: Int = 0,
 ) {
     val isAdult: Boolean get() = xRestrict > 0
+    val isAi: Boolean get() = aiType == 2
 }
 
 data class RelatedIllustsPage(
@@ -68,6 +73,7 @@ data class IllustPage(
     val originalUrl: String,
     val width: Int,
     val height: Int,
+    val smallUrl: String = "",
 )
 
 /** An image embedded in a novel's body text via a `[uploadedimage:ID]` marker. */
@@ -108,8 +114,11 @@ data class NovelDetail(
     val series: SeriesNav? = null,
     /** Non-null when the signed-in user has bookmarked this novel on Pixiv. */
     val bookmarkId: String? = null,
+    /** Pixiv AI flag: 0 = unspecified, 1 = human, 2 = AI-generated. */
+    val aiType: Int = 0,
 ) {
     val isAdult: Boolean get() = xRestrict > 0
+    val isAi: Boolean get() = aiType == 2
 }
 
 /**
@@ -138,6 +147,8 @@ data class HistoryEntry(
     val userName: String = "",
     /** 0 = illustration, 1 = manga, 2 = ugoira; novels and authors use -1. */
     val illustType: Int = 0,
+    val xRestrict: Int = 0,
+    val aiType: Int = 0,
 ) {
     companion object {
         const val KIND_ILLUST = "illust"

@@ -27,7 +27,7 @@ import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 
-/** One value/label pair shown inside a [GlowStatCapsule]. */
+/** One value/label pair shown inside a [StatCapsule]. */
 data class StatValue(
     val value: String,
     val label: String,
@@ -43,7 +43,7 @@ data class StatValue(
  * level and avoids a render-graph cycle with the scrolling content.
  */
 @Composable
-fun GlowStatCapsule(
+fun StatCapsule(
     stats: List<StatValue>,
     backdrop: CouiBackdrop,
     dark: Boolean,
@@ -62,7 +62,7 @@ fun GlowStatCapsule(
         cornerWeight = 1f,
         interactive = false,
         foregroundComposition = true,
-        whiteGlass = true,
+        whiteMaterial = true,
         staticSurface = true,
     ) {
         Row(

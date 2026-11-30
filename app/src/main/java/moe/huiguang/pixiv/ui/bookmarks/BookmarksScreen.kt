@@ -50,7 +50,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -67,7 +66,6 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
 import com.itos.coui.navigation.CouiNavigationItem
-import com.itos.coui.navigation.NavigationBar
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -78,28 +76,32 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.data.model.BookmarkItem
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.FavoriteStore
+import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.components.ArtworkCard
-import moe.huiguang.pixiv.design.components.CircleIconButton
+import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
-import moe.huiguang.pixiv.design.components.SwipeActionRow
-import moe.huiguang.pixiv.design.components.SwipeRevealController
+import moe.huiguang.pixiv.design.components.SwipeRevealActionRow
+import moe.huiguang.pixiv.design.components.SwipeRevealState
+import moe.huiguang.pixiv.design.components.TabActionBar
 import moe.huiguang.pixiv.design.components.WaterfallSkeleton
 import moe.huiguang.pixiv.design.components.WorkRow
 import moe.huiguang.pixiv.design.components.WorkRowBody
 import moe.huiguang.pixiv.design.components.WorkRowListSkeleton
-import moe.huiguang.pixiv.design.components.blockParentHorizontalDrag
 import moe.huiguang.pixiv.design.components.dismissSwipeOnOutsideTap
-import moe.huiguang.pixiv.ui.common.FloatingSecondaryTopBar
+import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.workMeta
 
 private val PurplePrivateDay = Color(0xFF8E44EC)
@@ -141,7 +143,7 @@ fun BookmarksScreen(
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val backdrop = rememberCouiBackdrop()
-    val effectBackdrop = rememberCouiBackdrop()
+    val staticBackdrop = rememberCouiBackdrop()
     val state by settings.state.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -168,7 +170,7 @@ fun BookmarksScreen(
     var publicFeed by remember(targetUserId) { mutableStateOf(BookmarkFeedState()) }
     var privateFeed by remember(targetUserId) { mutableStateOf(BookmarkFeedState()) }
     var resumeTick by remember { mutableIntStateOf(0) }
-    val swipeController = remember { SwipeRevealController() }
+    val swipeController = remember { SwipeRevealState() }
     val listStates = List(pageCount) { index ->
         rememberSaveable(targetUserId, index, saver = LazyListState.Saver) { LazyListState() }
     }
@@ -354,6 +356,50 @@ fun BookmarksScreen(
     )
     val isLandscapeSplit = rememberIsLandscapeSplit()
     val showVisibilitySwitcher = !isOtherUser && session != null
+    val effectDark = isDarkBackdrop(colors.background)
+    val waterfallColumns = rememberAdaptiveGridColumns().coerceAtLeast(1)
+    var scrollTopActive by remember(targetUserId) { mutableStateOf(false) }
+    var autoScrollingToTop by remember(targetUserId) { mutableStateOf(false) }
+    val activeFirstItem by remember(activeVisibility, isWaterfall, listStates, gridStates) {
+        derivedStateOf {
+            if (isWaterfall) gridStates[activeVisibility].firstVisibleItemIndex
+            else listStates[activeVisibility].firstVisibleItemIndex
+        }
+    }
+    val showThreshold = if (isWaterfall) 4 * waterfallColumns + 1 else 6
+    val hideThreshold = if (isWaterfall) 2 * waterfallColumns else 2
+    LaunchedEffect(activeVisibility, isWaterfall, activeFirstItem, showThreshold, hideThreshold, autoScrollingToTop) {
+        if (autoScrollingToTop) {
+            scrollTopActive = false
+            if (activeFirstItem <= 1) {
+                autoScrollingToTop = false
+            }
+        } else if (!scrollTopActive && activeFirstItem >= showThreshold) {
+            scrollTopActive = true
+        } else if (scrollTopActive && activeFirstItem <= hideThreshold) {
+            scrollTopActive = false
+        }
+    }
+
+    fun scrollBookmarksToTop(targetPage: Int = activeVisibility) {
+        autoScrollingToTop = true
+        scrollTopActive = false
+        scope.launch {
+            try {
+                if (isWaterfall) {
+                    val grid = gridStates[targetPage]
+                    if (grid.firstVisibleItemIndex > 10) grid.scrollToItem(10)
+                    grid.animateScrollToItem(0)
+                } else {
+                    val list = listStates[targetPage]
+                    if (list.firstVisibleItemIndex > 12) list.scrollToItem(12)
+                    list.animateScrollToItem(0)
+                }
+            } finally {
+                autoScrollingToTop = false
+            }
+        }
+    }
 
     Box(
         Modifier
@@ -364,7 +410,7 @@ fun BookmarksScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .couiBackdrop(effectBackdrop)
+                .couiBackdrop(staticBackdrop)
                 .background(colors.background),
         )
         Box(
@@ -376,13 +422,15 @@ fun BookmarksScreen(
             HorizontalPager(
                 state = visibilityPager,
                 beyondViewportPageCount = 1,
-                userScrollEnabled = isLandscapeSplit && !isOtherUser,
+                userScrollEnabled = !isOtherUser,
                 modifier = Modifier.fillMaxSize(),
             ) { selectedVisibility ->
                 val isPrivate = !isOtherUser && selectedVisibility == 1
                 val feed = if (isPrivate) privateFeed else publicFeed
-                val visibleItems = remember(feed.items, filter) {
-                    feed.items?.filter { matchesBookmarkFilter(it, filter) }
+                val visibleItems = remember(feed.items, filter, state.contentFilter) {
+                    feed.items?.filter {
+                        matchesBookmarkFilter(it, filter) && !state.contentFilter.shouldHide(it.xRestrict, it.aiType)
+                    }
                 }
                 BookmarksContent(
                     session = session != null,
@@ -390,7 +438,9 @@ fun BookmarksScreen(
                     isOtherUser = isOtherUser,
                     isPrivate = isPrivate,
                     isWaterfall = isWaterfall,
-                    revealR18 = state.revealR18,
+                    contentFilter = state.contentFilter,
+                    waterfallQuality = state.waterfallQuality,
+                    listQuality = state.listQuality,
                     items = visibleItems,
                     error = feed.error,
                     loadingMore = feed.loadingMore,
@@ -398,7 +448,7 @@ fun BookmarksScreen(
                     gridState = gridStates[selectedVisibility],
                     topPadding = statusTop + 56.dp + 8.dp,
                     bottomPadding = navBottom + if (!isLandscapeSplit && showVisibilitySwitcher) 88.dp else 24.dp,
-                    effectBackdrop = effectBackdrop,
+                    staticBackdrop = staticBackdrop,
                     swipeController = swipeController,
                     onOpen = onOpen,
                     onToggleVisibility = { item -> toggleVisibility(item, fromPrivate = isPrivate) },
@@ -423,21 +473,21 @@ fun BookmarksScreen(
                     selectedIcon = CouiIcons.Filled.Lock,
                 ),
             )
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-            ) {
-                NavigationBar(
-                    backdrop = backdrop,
-                    items = navItems,
-                    selectedIndex = activeVisibility,
-                    onSelection = { target ->
-                        scope.launch { visibilityPager.animateScrollToPage(target) }
-                    },
-                )
-            }
+            TabActionBar(
+                backdrop = backdrop,
+                items = navItems,
+                selectedIndex = activeVisibility,
+                onSelection = { target ->
+                    scope.launch { visibilityPager.animateScrollToPage(target) }
+                },
+                onDoubleTap = { target -> scrollBookmarksToTop(target) },
+                primaryVisible = state.bottomBarScrollToTop && scrollTopActive && !autoScrollingToTop,
+                primaryDescription = stringResource(R.string.action_scroll_to_top),
+                onPrimaryClick = { scrollBookmarksToTop(activeVisibility) },
+                primaryOnLeft = state.leftHanded,
+                dark = effectDark,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
 
         val landscapeSwitcher: (@Composable () -> Unit)? = if (isLandscapeSplit && showVisibilitySwitcher) {
@@ -455,7 +505,7 @@ fun BookmarksScreen(
         } else {
             null
         }
-        FloatingSecondaryTopBar(
+        SecondaryTopBar(
             title = stringResource(R.string.bookmarks_title),
             backdrop = backdrop,
             onBack = onBack,
@@ -470,7 +520,7 @@ fun BookmarksScreen(
                     Spacer(Modifier.width(8.dp))
                 }
                 Box {
-                    CircleIconButton(
+                    CircleTopBarButton(
                         icon = CouiIcons.Filled.More,
                         contentDescription = stringResource(R.string.search_filter_menu),
                         onClick = { menuExpanded = true },
@@ -576,7 +626,9 @@ private fun BookmarksContent(
     isOtherUser: Boolean,
     isPrivate: Boolean,
     isWaterfall: Boolean,
-    revealR18: Boolean,
+    contentFilter: ContentFilter,
+    waterfallQuality: ImageQuality,
+    listQuality: ImageQuality,
     items: List<BookmarkItem>?,
     error: String?,
     loadingMore: Boolean,
@@ -584,8 +636,8 @@ private fun BookmarksContent(
     gridState: LazyStaggeredGridState,
     topPadding: Dp,
     bottomPadding: Dp,
-    effectBackdrop: CouiBackdrop,
-    swipeController: SwipeRevealController,
+    staticBackdrop: CouiBackdrop,
+    swipeController: SwipeRevealState,
     onOpen: (String, String) -> Unit,
     onToggleVisibility: (BookmarkItem) -> Unit,
     onLoadMore: () -> Unit,
@@ -651,7 +703,7 @@ private fun BookmarksContent(
                 }
                 when {
                     error != null -> item(span = StaggeredGridItemSpan.FullLine, key = "error") {
-                        ErrorHint(error = error, backdrop = effectBackdrop, onRetry = onRetry)
+                        ErrorHint(error = error, backdrop = staticBackdrop, onRetry = onRetry)
                     }
                     items == null -> item(span = StaggeredGridItemSpan.FullLine, key = "skeleton") {
                         WaterfallSkeleton(topPadding = 8.dp, bottomPadding = bottomPadding)
@@ -667,8 +719,8 @@ private fun BookmarksContent(
                         ) { item ->
                             ArtworkCard(
                                 item = item.toSearchItem(),
-                                revealR18 = revealR18,
-                                modifier = Modifier.blockParentHorizontalDrag(),
+                                contentFilter = contentFilter,
+                                imageQuality = waterfallQuality,
                                 onClick = { onOpen(item.kind, item.id) },
                             )
                         }
@@ -708,7 +760,7 @@ private fun BookmarksContent(
                     R.string.bookmarks_action_confirm_private
                 },
             )
-            val iconRes = if (isPrivate) R.drawable.ic_eye else R.drawable.ic_eye_off
+            val actionIcon = if (isPrivate) LucideThin.Eye else LucideThin.EyeOff
 
             LazyColumn(
                 state = listState,
@@ -725,7 +777,7 @@ private fun BookmarksContent(
                 }
                 when {
                     error != null -> item(key = "error") {
-                        ErrorHint(error = error, backdrop = effectBackdrop, onRetry = onRetry)
+                        ErrorHint(error = error, backdrop = staticBackdrop, onRetry = onRetry)
                     }
                     items == null -> item(key = "skeleton") {
                         WorkRowListSkeleton(topPadding = 8.dp, bottomPadding = bottomPadding)
@@ -742,10 +794,10 @@ private fun BookmarksContent(
                             CenteredReadableBox {
                                 if (showVisibilitySwitch) {
                                     val rowKey = "${if (isPrivate) "priv" else "pub"}-${item.kind}-${item.id}"
-                                    SwipeActionRow(
+                                    SwipeRevealActionRow(
                                         rowKey = rowKey,
                                         controller = swipeController,
-                                        backdrop = effectBackdrop,
+                                        backdrop = staticBackdrop,
                                         actionColor = actionColor,
                                         actionLabel = actionLabel,
                                         confirmActionLabel = confirmLabel,
@@ -753,7 +805,7 @@ private fun BookmarksContent(
                                         onCommit = { onToggleVisibility(item) },
                                         actionIcon = { _, _ ->
                                             Image(
-                                                painter = painterResource(iconRes),
+                                                imageVector = actionIcon,
                                                 contentDescription = null,
                                                 colorFilter = ColorFilter.tint(Color.White),
                                                 modifier = Modifier.size(24.dp),
@@ -765,6 +817,10 @@ private fun BookmarksContent(
                                             title = item.title,
                                             author = item.userName,
                                             meta = workMeta(item.kind, item.illustType, item.id),
+                                            listQuality = listQuality,
+                                            xRestrict = item.xRestrict,
+                                            aiType = item.aiType,
+                                            contentFilter = contentFilter,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(10.dp),
@@ -776,7 +832,10 @@ private fun BookmarksContent(
                                         title = item.title,
                                         author = item.userName,
                                         meta = workMeta(item.kind, item.illustType, item.id),
-                                        modifier = Modifier.blockParentHorizontalDrag(),
+                                        listQuality = listQuality,
+                                        xRestrict = item.xRestrict,
+                                        aiType = item.aiType,
+                                        contentFilter = contentFilter,
                                         onClick = { onOpen(item.kind, item.id) },
                                     )
                                 }

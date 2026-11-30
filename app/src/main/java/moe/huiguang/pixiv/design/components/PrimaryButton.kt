@@ -38,7 +38,7 @@ fun PrimaryButton(
     backdrop: CouiBackdrop? = null,
 ) {
     val dark = CouiTheme.isDark
-    val accent = CouiTheme.colorScheme.accent
+    val accent = CouiTheme.colorScheme.controlAccent
     val haptics = LocalHapticFeedback.current
     if (backdrop != null) {
         GlowSurface(

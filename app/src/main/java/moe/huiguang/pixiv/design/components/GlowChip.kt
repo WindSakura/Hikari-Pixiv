@@ -18,12 +18,13 @@ import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.effect.SpotlightPreset
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.shape.CouiCapsuleShape
+import com.itos.coui.theme.CouiTheme
 
 /**
  * 32dp capsule chip with the full 凝光 effect set.
  *
  * Restores `GlowSurface` (coloured FAB material, caustic shadow, contour edge,
- * touch-follow spotlight and press rebound, plus `whiteGlass` when unselected
+ * touch-follow spotlight and press rebound, plus `whiteMaterial` when unselected
  * over flat surfaces) and caches static chrome via [staticSurface] when seated
  * on flat backgrounds.
  */
@@ -35,12 +36,17 @@ fun GlowChip(
     dark: Boolean,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
-    whiteGlass: Boolean = false,
+    whiteMaterial: Boolean = false,
     blurRadius: Float = 0f,
+    chipTabShadow: Boolean = false,
     staticSurface: Boolean = true,
+    colored: Color? = null,
+    textColor: Color? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val haptics = LocalHapticFeedback.current
+    val resolvedColored = colored ?: if (selected) CouiTheme.colorSchemeFor(dark).controlAccent else null
+    val resolvedTextColor = textColor ?: if (resolvedColored != null) Color.White else colors.title
     GlowSurface(
         backdrop = backdrop,
         dark = dark,
@@ -49,9 +55,10 @@ fun GlowChip(
         cornerWeight = 1f,
         preset = SpotlightPreset.ChipTab,
         blurRadius = blurRadius,
-        whiteGlass = whiteGlass && !selected,
-        colored = if (selected) colors.accent else null,
-        cancelLightOnScroll = true,
+        whiteMaterial = whiteMaterial && resolvedColored == null && !selected,
+        colored = resolvedColored,
+        chipTabShadow = chipTabShadow && resolvedColored == null && !selected,
+        cancelSpotlightOnScroll = true,
         onClick = {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onClick()
@@ -62,7 +69,7 @@ fun GlowChip(
         BasicText(
             text = text,
             style = TextStyle(
-                color = if (selected) Color.White else colors.title,
+                color = resolvedTextColor,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),

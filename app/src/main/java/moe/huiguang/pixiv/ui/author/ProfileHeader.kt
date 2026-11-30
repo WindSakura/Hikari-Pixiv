@@ -68,7 +68,7 @@ import com.itos.coui.text.Text
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.UserProfile
 import moe.huiguang.pixiv.design.components.GlowChip
-import moe.huiguang.pixiv.design.components.GlowStatCapsule
+import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.StatValue
@@ -313,7 +313,7 @@ internal fun ProfileHeader(
         }
         if (profile != null) {
             Spacer(Modifier.height(12.dp))
-            GlowStatCapsule(
+            StatCapsule(
                 stats = listOf(
                     StatValue("${profile.following}", stringResource(R.string.author_following), onClick = onOpenFollowing),
                     StatValue("${profile.mypixivCount}", stringResource(R.string.author_mypixiv), onClick = onOpenMyPixiv),
@@ -342,7 +342,7 @@ private fun AuthorFollowChip(
         GlowChip(
             text = label,
             selected = !isFollowed,
-            whiteGlass = isFollowed,
+            whiteMaterial = isFollowed,
             onClick = onClick,
             backdrop = backdrop,
             dark = dark,
@@ -357,7 +357,7 @@ private fun AuthorFollowChip(
             cornerWeight = 1f,
             preset = SpotlightPreset.ChipTab,
             colored = Color(0xEAEFF3F6),
-            cancelLightOnScroll = true,
+            cancelSpotlightOnScroll = true,
             onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
@@ -531,7 +531,7 @@ private fun AuthorLinkChip(
         cornerWeight = 1f,
         preset = SpotlightPreset.ChipTab,
         colored = chipColor,
-        cancelLightOnScroll = true,
+        cancelSpotlightOnScroll = true,
         onClick = {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onClick()

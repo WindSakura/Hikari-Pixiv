@@ -1,9 +1,9 @@
 # 绘光 · Huiguang
 
-一款基于原生 Jetpack Compose 与 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`0.0.1-alpha22`）构建的第三方 Pixiv Android 客户端。全应用遵循纯 COUI 视觉与交互规范，不依赖 Material 3，提供插画、漫画、小说及 Pixivision 特辑的完整浏览、搜索、收藏与阅读体验。
+一款基于原生 Jetpack Compose 与 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`0.0.1-alpha23`）构建的第三方 Pixiv Android 客户端。全应用遵循纯 COUI 视觉与交互规范，不依赖 Material 3，提供插画、漫画、小说及 Pixivision 特辑的完整浏览、搜索、收藏与阅读体验。
 
-- **当前版本**：`0.1.7`
-- **项目仓库**：[silorny/Huiguang-Pixiv](https://github.com/silorny/Huiguang-Pixiv)（Apache-2.0）
+- **当前版本**：`0.1.8`
+- **项目仓库**：[silorny/Huiguang-Pixiv](https://github.com/silorny/Huiguang-Pixiv)（MPL-2.0）
 - **应用包名**：`moe.huiguang.pixiv`
 - **支持系统**：Android 14 及以上（`minSdk = 34`，`compileSdk = 37.1`，`targetSdk = 37`）
 - **UI 与构建基线**：Kotlin `2.4.20` + AGP `9.4.1` + Gradle `9.8.0` + Jetpack Compose BOM `2026.08.01`
@@ -25,7 +25,7 @@
 - **启动隐私门禁**：首次启动须确认用户协议与隐私声明后才放行网络加载；拒绝则退出应用。
 - **会话凭证加密与零备份**：通过官方 WebView 登录，应用不读取或保存账号密码；登录 Cookie 通过 `AndroidKeyStore`（AES-256-GCM）加密后存储在私有存储中，验证完成后即刻清理登录 WebView 内的临时会话与缓存，退出登录时同步清除本地 Session、WebView 会话、本地收藏与关注缓存、账号缓存及图片/更新缓存；关闭 `allowBackup` 与跨设备云端数据迁移（`dataExtractionRules`）。
 - **网络域边界隔离**：Pixiv 会话 Cookie 仅发送至 Pixiv 官方 HTTPS 域名，跨站重定向或非 Pixiv 请求时自动剥离 `Cookie`、`Referer`、`Accept-Language`、`Origin` 与 `X-Csrf-Token`；「关于」页展示开发者公开资料与点击「检查更新」时使用无状态独立客户端（`AppUpdateService.publicHttp`）匿名只读访问 GitHub（`api.github.com` / `github.com` / `*.githubusercontent.com`），不携带 Pixiv `Referer`、Cookie 或语言/设备标识头；标签收藏与分享模板等本地偏好仅保存在本机私有存储。
-- **开源协议内置展示**：应用内「设置 → 关于 → 开放源代码许可」提供所有运行时第三方组件（含 `COUI-Kit`、`JetBrains Compose Multiplatform / Multiplatform AndroidX` 等）的许可信息及协议原文（包括 `MPL-2.0`、`Apache-2.0`、`BSD-3-Clause` 与 `COUI-Kit NOTICE`），完整说明亦可见根目录 [`NOTICE`](NOTICE)。
+- **开源协议内置展示**：应用内「设置 → 关于 → 开放源代码许可」提供所有运行时第三方组件（含 `COUI-Kit`、`Lucide Icons`、`Compose Icons`、`AndroidX Navigation 3`、`JetBrains Compose Multiplatform / Multiplatform AndroidX` 等）的许可信息及协议原文（包括 `MPL-2.0`、`Apache-2.0`、`BSD-3-Clause`、`ISC`、`MIT` 与 `COUI-Kit NOTICE`），完整说明亦可见根目录 [`NOTICE`](NOTICE)。
 
 ---
 
@@ -119,7 +119,7 @@ huiguang/
 ├── docs/
 │   ├── design-contract.md       # 视觉基线与组件设计契约
 │   └── data-layer.md            # 数据层接口说明与测试清单
-├── LICENSE                      # Apache License 2.0 项目级开源协议
+├── LICENSE                      # Mozilla Public License 2.0 项目级开源协议
 ├── NOTICE                       # 版权声明、免责声明与第三方开源组件清单
 ├── signing.properties.example   # 本地 Release 签名配置模板
 └── app/build.gradle.kts         # 应用版本、R8 优化与签名加载配置
@@ -129,6 +129,6 @@ huiguang/
 
 ## 许可与免责声明
 
-- 本项目自有源代码基于 [Apache License 2.0](LICENSE) 开源发布。
+- 本项目自有源代码基于 [Mozilla Public License 2.0（MPL-2.0）](LICENSE) 开源发布；依据 MPL-2.0 第 3.2(a) 条，对应版本源代码可通过上述官方仓库获取。
 - 本项目为非官方第三方 Pixiv 客户端，仅供个人学习与技术研究使用，使用前请确认并遵守 Pixiv 社区服务条款。
 - 本应用界面基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（MPL-2.0）构建，相关第三方组件的版权、许可协议与上游声明见 [`NOTICE`](NOTICE) 及 [`app/src/main/assets/licenses/`](app/src/main/assets/licenses/)。

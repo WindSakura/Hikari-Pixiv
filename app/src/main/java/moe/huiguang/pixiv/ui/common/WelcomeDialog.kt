@@ -84,7 +84,7 @@ fun WelcomeConsentDialog(
 ) {
     val dark = CouiTheme.isDark
     val dialogColors = CouiDialogDefaults.themeColors(dark)
-    val accent = CouiTheme.colorScheme.accent
+    val accent = CouiTheme.colorScheme.controlAccent
     val contourEnabled = LocalCouiContourGlowEnabled.current
     val density = LocalDensity.current.density
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -267,7 +267,7 @@ private fun WelcomeActionButton(
         if (glow && Build.VERSION.SDK_INT >= 33) CouiContour(style = CouiContourStyle.Button) else null
     }
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
-    val (lightInput, drawLight) = rememberCouiSpotlight(
+    val (spotlightInput, drawSpotlight) = rememberCouiSpotlight(
         interactive = true,
         dark = dark,
         preset = if (primary) SpotlightPreset.OpaqueMedium1 else SpotlightPreset.OpaqueMedium2,
@@ -286,7 +286,7 @@ private fun WelcomeActionButton(
             }
             .couiTouchMotion(motion, true)
             .couiPressMotion(press, true)
-            .then(lightInput)
+            .then(spotlightInput)
             .clip(CouiCapsuleShape)
             .drawWithContent {
                 drawRect(surfaceColor)
@@ -313,7 +313,7 @@ private fun WelcomeActionButton(
                     drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
                 }
                 drawContent()
-                drawLight?.invoke(this)
+                drawSpotlight?.invoke(this)
             }
             .couiButtonFeedback(dark, source, true)
             .clickable(

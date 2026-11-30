@@ -73,12 +73,12 @@ import moe.huiguang.pixiv.nav.PageActivity
 import moe.huiguang.pixiv.nav.Route
 import moe.huiguang.pixiv.ui.common.WelcomeConsentDialog
 import moe.huiguang.pixiv.ui.home.HomeScreen
-import moe.huiguang.pixiv.ui.home.HomeTopChrome
+import moe.huiguang.pixiv.ui.home.HomeTopBar
 import moe.huiguang.pixiv.ui.home.rememberHomeTabState
 import moe.huiguang.pixiv.ui.profile.ProfileTab
-import moe.huiguang.pixiv.ui.profile.ProfileTopChrome
+import moe.huiguang.pixiv.ui.profile.ProfileTopBar
 import moe.huiguang.pixiv.ui.search.SearchTab
-import moe.huiguang.pixiv.ui.search.SearchTopChrome
+import moe.huiguang.pixiv.ui.search.SearchTopBar
 import moe.huiguang.pixiv.ui.search.rememberSearchTabState
 
 /**
@@ -120,8 +120,8 @@ fun AppRoot(container: AppContainer) {
     val colors = CouiPageDefaults.themeColors()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val pageBackdrop = rememberCouiBackdrop()
-    val flatEffectBackdrop = rememberCouiBackdrop()
+    val bodyBackdrop = rememberCouiBackdrop()
+    val staticBackdrop = rememberCouiBackdrop()
     val contentPadding = PaddingValues(top = statusTop + 64.dp, bottom = navBottom + 88.dp)
     val horizontalInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Horizontal)
@@ -162,9 +162,9 @@ fun AppRoot(container: AppContainer) {
     var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var navCapsuleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    // Single pageBackdrop sibling for TopChrome and NavigationBar relying on COUI's
+    // Single bodyBackdrop sibling for TopChrome and NavigationBar relying on COUI's
     // native in-window RenderNode dependency tracking, paired with a static flat
-    // sibling backdrop for static chrome buttons (e.g. HomeTopChrome's More button).
+    // sibling backdrop for static chrome buttons (e.g. HomeTopBar's More button).
     Box(
         Modifier
             .fillMaxSize()
@@ -222,13 +222,13 @@ fun AppRoot(container: AppContainer) {
         Box(
             Modifier
                 .matchParentSize()
-                .couiBackdrop(flatEffectBackdrop)
+                .couiBackdrop(staticBackdrop)
                 .background(colors.background),
         )
         Box(
             Modifier
                 .fillMaxSize()
-                .couiBackdrop(pageBackdrop)
+                .couiBackdrop(bodyBackdrop)
                 .background(colors.background),
         ) {
             pageStates.SaveableStateProvider(page) {
@@ -239,8 +239,8 @@ fun AppRoot(container: AppContainer) {
                         settings = container.settings,
                         cache = container.homeFeedCache,
                         tabState = homeTabState,
-                        effectBackdrop = flatEffectBackdrop,
-                        refreshBackdrop = flatEffectBackdrop,
+                        staticBackdrop = staticBackdrop,
+                        refreshBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[0],
                         onOpenWork = { item -> open(Route.Detail(kindOf(item), item.id)) },
                         onOpenPixivision = { articleId -> open(Route.Pixivision(articleId)) },
@@ -251,7 +251,7 @@ fun AppRoot(container: AppContainer) {
                         padding = contentPadding,
                         settings = container.settings,
                         tabState = searchTabState,
-                        effectBackdrop = flatEffectBackdrop,
+                        staticBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[1],
                         onOpenHistory = { entry -> open(entry.toRoute()) },
                     )
@@ -262,12 +262,13 @@ fun AppRoot(container: AppContainer) {
                         api = container.api,
                         profileCache = container.selfProfileCache,
                         scroll = profileScrollState,
-                        effectBackdrop = flatEffectBackdrop,
+                        staticBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[2],
                         onLogin = { open(Route.Login) },
                         onOpenSettings = { open(Route.Settings) },
                         onOpenHistory = { open(Route.History) },
                         onOpenBookmarks = { open(Route.Bookmarks) },
+                        onOpenContentFilter = { open(Route.ContentFilter) },
                         onOpenProfileList = { uid, kind -> open(Route.ProfileList(uid, kind)) },
                     )
                 }
@@ -275,25 +276,25 @@ fun AppRoot(container: AppContainer) {
         }
 
         when (page) {
-            0 -> HomeTopChrome(
+            0 -> HomeTopBar(
                 tabState = homeTabState,
-                backdrop = pageBackdrop,
-                effectBackdrop = flatEffectBackdrop,
+                backdrop = bodyBackdrop,
+                staticBackdrop = staticBackdrop,
                 statusTop = statusTop,
                 leftHanded = settingsState.leftHanded,
             )
 
-            1 -> SearchTopChrome(
+            1 -> SearchTopBar(
                 tabState = searchTabState,
                 hasHistory = settingsState.history.isNotEmpty(),
-                backdrop = pageBackdrop,
+                backdrop = bodyBackdrop,
                 statusTop = statusTop,
                 onSubmit = { query, mode -> searchRoute(query, mode)?.let(open) },
             )
 
-            else -> ProfileTopChrome(
+            else -> ProfileTopBar(
                 scroll = profileScrollState,
-                backdrop = pageBackdrop,
+                backdrop = bodyBackdrop,
                 statusTop = statusTop,
             )
         }
@@ -310,7 +311,7 @@ fun AppRoot(container: AppContainer) {
                     .padding(bottom = 8.dp),
             ) {
                 NavigationBar(
-                    backdrop = pageBackdrop,
+                    backdrop = bodyBackdrop,
                     items = items,
                     selectedIndex = page,
                     onSelection = { page = it },

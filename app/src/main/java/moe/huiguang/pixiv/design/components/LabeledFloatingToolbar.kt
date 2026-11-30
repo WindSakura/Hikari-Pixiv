@@ -69,10 +69,10 @@ import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.theme.CouiTheme
 
 /**
- * Action entry for [FloatingToolbar], combining an icon (`icon` or `iconRes`)
+ * Action entry for [LabeledFloatingToolbar], combining an icon (`icon` or `iconRes`)
  * with a concise text label rendered underneath.
  */
-data class FloatingToolbarAction<T : Any>(
+data class LabeledToolbarItem<T : Any>(
     val value: T,
     val label: String,
     val icon: ImageVector? = null,
@@ -82,7 +82,7 @@ data class FloatingToolbarAction<T : Any>(
     val tint: Color? = null,
 ) {
     init {
-        require(icon != null || iconRes != 0) { "FloatingToolbarAction requires icon or iconRes" }
+        require(icon != null || iconRes != 0) { "LabeledToolbarItem requires icon or iconRes" }
     }
 }
 
@@ -91,14 +91,14 @@ private val LabeledToolbarItemMinWidth = 68.dp
 private val LabeledToolbarIconSize = 18.dp
 
 /**
- * COUI floating glass toolbar built with `CouiFloatingToolbarDefaults` +
- * `couiFloatingSurface` + `rememberCouiScaleVisibility`, placing concise text
- * labels underneath each action icon.
+ * 阅读器底部浮动操作栏：官方 `FloatingToolbar` 的项目特化版，用
+ * `CouiFloatingToolbarDefaults` + `couiFloatingSurface` +
+ * `rememberCouiScaleVisibility` 装配，并给每个操作项加文字标签。
  */
 @RequiresApi(34)
 @Composable
-fun <T : Any> FloatingToolbar(
-    items: List<FloatingToolbarAction<T>>,
+fun <T : Any> LabeledFloatingToolbar(
+    items: List<LabeledToolbarItem<T>>,
     onItemClick: (T) -> Unit,
     backdrop: CouiBackdrop,
     modifier: Modifier = Modifier,
@@ -114,7 +114,7 @@ fun <T : Any> FloatingToolbar(
     val visibility = rememberCouiScaleVisibility(visible)
     val motion = rememberCouiTouchMotion(visible)
     val press = rememberCouiPressMotion()
-    val (lightInput, drawLight) = rememberCouiSpotlight(
+    val (spotlightInput, drawSpotlight) = rememberCouiSpotlight(
         interactive = visible,
         preset = SpotlightPreset.OpaqueSmall2,
         dark = style.dark,
@@ -189,14 +189,14 @@ fun <T : Any> FloatingToolbar(
                         alpha = visibility.alpha.value.coerceIn(0f, 1f)
                     }
                     .couiPressMotion(press, visible)
-                    .then(lightInput)
+                    .then(spotlightInput)
                     .drawWithContent {
                         contentLayer.pivotOffset = Offset(widthPx / 2f, heightPx / 2f)
                         contentLayer.renderEffect = visibility.foregroundBlurEffect
                         contentLayer.record { this@drawWithContent.drawContent() }
                     }
                     .clip(shape)
-                    .drawBehind { drawLight?.invoke(this) }
+                    .drawBehind { drawSpotlight?.invoke(this) }
                     .padding(horizontal = 8.dp),
                 horizontalArrangement = if (fillWidth) Arrangement.SpaceEvenly else Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,

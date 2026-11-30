@@ -333,6 +333,77 @@ class PixivApiHttpTest {
     }
 
     @Test
+    fun `illust parser resolves single-page meta_single_page and multi-page meta_pages originals`() {
+        val client = api()
+        val singleJson = org.json.JSONObject(
+            """
+            {
+              "illust": {
+                "id": 1001,
+                "title": "single",
+                "page_count": 1,
+                "image_urls": {
+                  "square_medium": "https://i.pximg.net/c/360x360_70/img-master/p0_square.jpg",
+                  "medium": "https://i.pximg.net/c/540x540_70/img-master/p0_master.jpg",
+                  "large": "https://i.pximg.net/img-master/p0_master1200.jpg"
+                },
+                "meta_single_page": {
+                  "original_image_url": "https://i.pximg.net/img-original/p0.png"
+                },
+                "meta_pages": []
+              }
+            }
+            """.trimIndent(),
+        )
+        val singleDetail = client.parseIllust(singleJson.getJSONObject("illust"))
+        val singlePages = client.parseIllustPagesJson(singleJson)
+        assertEquals("https://i.pximg.net/img-original/p0.png", singleDetail.originalUrl)
+        assertEquals("https://i.pximg.net/img-original/p0.png", singlePages.single().originalUrl)
+
+        val multiJson = org.json.JSONObject(
+            """
+            {
+              "illust": {
+                "id": 2002,
+                "title": "multi",
+                "page_count": 2,
+                "image_urls": {
+                  "square_medium": "https://i.pximg.net/c/360x360_70/img-master/m0_square.jpg",
+                  "medium": "https://i.pximg.net/c/540x540_70/img-master/m0_master.jpg",
+                  "large": "https://i.pximg.net/img-master/m0_master1200.jpg"
+                },
+                "meta_single_page": {},
+                "meta_pages": [
+                  {
+                    "image_urls": {
+                      "square_medium": "https://i.pximg.net/c/360x360_70/img-master/m0_square.jpg",
+                      "medium": "https://i.pximg.net/c/540x540_70/img-master/m0_master.jpg",
+                      "large": "https://i.pximg.net/img-master/m0_master1200.jpg",
+                      "original": "https://i.pximg.net/img-original/m_p0.jpg"
+                    }
+                  },
+                  {
+                    "image_urls": {
+                      "square_medium": "https://i.pximg.net/c/360x360_70/img-master/m1_square.jpg",
+                      "medium": "https://i.pximg.net/c/540x540_70/img-master/m1_master.jpg",
+                      "large": "https://i.pximg.net/img-master/m1_master1200.jpg",
+                      "original": "https://i.pximg.net/img-original/m_p1.png"
+                    }
+                  }
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+        val multiDetail = client.parseIllust(multiJson.getJSONObject("illust"))
+        val multiPages = client.parseIllustPagesJson(multiJson)
+        assertEquals("https://i.pximg.net/img-original/m_p0.jpg", multiDetail.originalUrl)
+        assertEquals(2, multiPages.size)
+        assertEquals("https://i.pximg.net/img-original/m_p0.jpg", multiPages[0].originalUrl)
+        assertEquals("https://i.pximg.net/img-original/m_p1.png", multiPages[1].originalUrl)
+    }
+
+    @Test
     fun `userArtworkItemsPage separates illusts and manga via batch profile endpoint`() = runBlocking {
         val client = api()
         val illusts = client.userArtworkItemsPage("42", SearchCategory.ILLUST, offset = 0, limit = 18)

@@ -47,8 +47,8 @@ android {
         applicationId = "moe.huiguang.pixiv"
         minSdk = 34
         targetSdk = 37
-        versionCode = 21
-        versionName = "0.1.7"
+        versionCode = 22
+        versionName = "0.1.8"
     }
 
     val releaseSigning = if (signingValues.isNotEmpty()) {
@@ -118,6 +118,7 @@ dependencies {
 
     implementation(libs.coui)
     implementation(libs.coui.icons)
+    implementation(libs.lucide.icons)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)

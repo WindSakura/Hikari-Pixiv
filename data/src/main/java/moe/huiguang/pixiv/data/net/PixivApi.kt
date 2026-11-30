@@ -360,6 +360,7 @@ class PixivApi(
             seriesTitle = o.optString("seriesTitle").takeIf { it.isNotEmpty() },
             description = plainSnippet(o.optString("description")),
             readingTime = o.optInt("readingTime"),
+            aiType = o.optInt("aiType", 0),
         )
     }
 
@@ -528,7 +529,9 @@ class PixivApi(
                 if (id.isEmpty()) continue
                 val thumb = o.optString("url")
                 val illustType = o.optString("illust_type").toIntOrNull() ?: 0
-                val xRestrict = o.optJSONObject("illust_content_type")?.optInt("sexual") ?: 0
+                val xRestrict = (o.optJSONObject("illust_content_type")?.optInt("sexual") ?: 0).let {
+                    if (it == 0) o.optInt("x_restrict", 0) else it
+                }
                 add(
                     SearchItem(
                         id = id,
@@ -545,6 +548,7 @@ class PixivApi(
                         textCount = 0,
                         tags = stringArray(o.optJSONArray("tags")),
                         seriesTitle = null,
+                        aiType = o.optInt("aiType", o.optInt("ai_type", 0)),
                     ),
                 )
             }
@@ -592,6 +596,7 @@ class PixivApi(
             textCount = 0,
             tags = stringArray(o.optJSONArray("tags")),
             seriesTitle = null,
+            aiType = o.optInt("aiType", 0),
         )
     }
 
@@ -618,24 +623,89 @@ class PixivApi(
         if (code != 200) return emptyList()
         val json = JSONObject(body)
         if (json.optBoolean("error")) return emptyList()
-        val arr = json.optJSONArray("body") ?: return emptyList()
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val page = arr.optJSONObject(i) ?: continue
-                val urls = page.optJSONObject("urls") ?: continue
-                val regular = urls.optString("regular").ifEmpty { urls.optString("original") }
-                val original = urls.optString("original").ifEmpty { regular }
-                if (regular.isEmpty()) continue
-                add(
-                    IllustPage(
-                        regularUrl = regular,
-                        originalUrl = original,
-                        width = page.optInt("width"),
-                        height = page.optInt("height"),
-                    ),
-                )
+        return parseIllustPagesJson(json)
+    }
+
+    internal fun parseIllustPagesJson(json: JSONObject): List<IllustPage> {
+        // Handle App-API style payloads when present (`illust.meta_pages` / `meta_single_page`)
+        // alongside standard Web Ajax `/ajax/illust/{id}/pages` arrays.
+        val bodyArr = json.optJSONArray("body")
+        if (bodyArr != null) {
+            return buildList {
+                for (i in 0 until bodyArr.length()) {
+                    val page = bodyArr.optJSONObject(i) ?: continue
+                    val urls = page.optJSONObject("urls")
+                        ?: page.optJSONObject("image_urls")
+                        ?: continue
+                    val small = urls.optString("small")
+                        .ifEmpty { urls.optString("medium") }
+                        .ifEmpty { urls.optString("square_medium") }
+                    val regular = urls.optString("regular")
+                        .ifEmpty { urls.optString("large") }
+                        .ifEmpty { urls.optString("original") }
+                    val original = urls.optString("original").ifEmpty { regular }
+                    if (regular.isEmpty() && original.isEmpty()) continue
+                    add(
+                        IllustPage(
+                            regularUrl = regular.ifEmpty { original },
+                            originalUrl = original,
+                            width = page.optInt("width"),
+                            height = page.optInt("height"),
+                            smallUrl = small,
+                        ),
+                    )
+                }
             }
         }
+        val illustObj = json.optJSONObject("illust") ?: json
+        return extractAppApiPages(illustObj)
+    }
+
+    private fun extractAppApiPages(illustObj: JSONObject): List<IllustPage> {
+        val metaPages = illustObj.optJSONArray("meta_pages")
+        if (metaPages != null && metaPages.length() > 0) {
+            return buildList {
+                for (i in 0 until metaPages.length()) {
+                    val entry = metaPages.optJSONObject(i) ?: continue
+                    val imageUrls = entry.optJSONObject("image_urls") ?: continue
+                    val small = imageUrls.optString("medium")
+                        .ifEmpty { imageUrls.optString("square_medium") }
+                    val regular = imageUrls.optString("large")
+                        .ifEmpty { imageUrls.optString("medium") }
+                        .ifEmpty { imageUrls.optString("original") }
+                    val original = imageUrls.optString("original").ifEmpty { regular }
+                    if (regular.isEmpty() && original.isEmpty()) continue
+                    add(
+                        IllustPage(
+                            regularUrl = regular.ifEmpty { original },
+                            originalUrl = original,
+                            width = entry.optInt("width", illustObj.optInt("width")),
+                            height = entry.optInt("height", illustObj.optInt("height")),
+                            smallUrl = small,
+                        ),
+                    )
+                }
+            }
+        }
+        val singleOrig = illustObj.optJSONObject("meta_single_page")
+            ?.optString("original_image_url")
+            .orEmpty()
+        val imageUrls = illustObj.optJSONObject("image_urls") ?: return emptyList()
+        val small = imageUrls.optString("medium").ifEmpty { imageUrls.optString("square_medium") }
+        val regular = imageUrls.optString("large")
+            .ifEmpty { small }
+            .ifEmpty { singleOrig }
+        val original = singleOrig.ifEmpty { imageUrls.optString("original") }.ifEmpty { regular }
+        if (regular.isEmpty() && original.isEmpty()) return emptyList()
+        return listOf(
+            IllustPage(
+                regularUrl = regular.ifEmpty { original },
+                originalUrl = original,
+                width = illustObj.optInt("width"),
+                height = illustObj.optInt("height"),
+                smallUrl = small,
+            ),
+        )
     }
 
     // ----------------------------------------------------------------- novel
@@ -732,6 +802,7 @@ class PixivApi(
             viewCount = b.optInt("viewCount"),
             createDate = b.optString("createDate"),
             bookmarkId = b.optJSONObject("bookmarkData")?.optString("id")?.takeIf { it.isNotEmpty() },
+            aiType = b.optInt("aiType", 0),
         )
     }
 
@@ -776,6 +847,7 @@ class PixivApi(
                 xRestrict = xRestrict,
                 tags = parseBookmarkTags(w.optJSONArray("tags")),
                 bookmarkId = w.optJSONObject("bookmarkData")?.optString("id").orEmpty(),
+                aiType = w.optInt("aiType", 0),
             )
         }
         val novels = bookmarkPage("$baseUrl/ajax/user/$userId/novels/bookmarks", limit, offset, rest) { w ->
@@ -796,6 +868,7 @@ class PixivApi(
                 xRestrict = xRestrict,
                 tags = parseBookmarkTags(w.optJSONArray("tags")),
                 bookmarkId = w.optJSONObject("bookmarkData")?.optString("id").orEmpty(),
+                aiType = w.optInt("aiType", 0),
             )
         }
         return artworks + novels
@@ -1315,6 +1388,7 @@ class PixivApi(
                                     textCount = 0,
                                     tags = d.tags,
                                     seriesTitle = d.series?.title,
+                                    aiType = d.aiType,
                                 )
                             }
                         } catch (e: CancellationException) {
@@ -1477,43 +1551,66 @@ class PixivApi(
 
     // --------------------------------------------------------------- parsing
 
-    private fun parseIllust(b: JSONObject): IllustDetail {
-        val urls = b.optJSONObject("urls")
-        val tagArray = b.optJSONObject("tags")?.optJSONArray("tags")
+    internal fun parseIllust(b: JSONObject): IllustDetail {
+        val urls = b.optJSONObject("urls") ?: b.optJSONObject("image_urls")
+        val tagArray = b.optJSONObject("tags")?.optJSONArray("tags") ?: b.optJSONArray("tags")
         val tags = buildList {
             if (tagArray != null) {
                 for (i in 0 until tagArray.length()) {
-                    val t = tagArray.optJSONObject(i)?.optString("tag").orEmpty()
+                    val obj = tagArray.optJSONObject(i)
+                    val t = obj?.optString("tag")?.ifEmpty { obj.optString("name") }
+                        ?: tagArray.optString(i)
                     if (t.isNotEmpty()) add(t)
                 }
             }
         }
+        val pageCount = b.optInt("pageCount", b.optInt("page_count", 1)).coerceAtLeast(1)
+        val metaPages = b.optJSONArray("meta_pages")
+        val firstMetaImageUrls = metaPages?.optJSONObject(0)?.optJSONObject("image_urls")
         val regular = urls?.optString("regular").orEmpty()
+            .ifEmpty { urls?.optString("large").orEmpty() }
+            .ifEmpty { firstMetaImageUrls?.optString("large").orEmpty() }
         val small = urls?.optString("small").orEmpty()
-        val currentId = b.optString("illustId")
+            .ifEmpty { urls?.optString("medium").orEmpty() }
+            .ifEmpty { firstMetaImageUrls?.optString("medium").orEmpty() }
+        val thumb = urls?.optString("thumb").orEmpty()
+            .ifEmpty { urls?.optString("square_medium").orEmpty() }
+            .ifEmpty { firstMetaImageUrls?.optString("square_medium").orEmpty() }
+            .ifEmpty { small }
+        val original = if (pageCount > 1 && metaPages != null && metaPages.length() > 0) {
+            firstMetaImageUrls?.optString("original").orEmpty()
+                .ifEmpty { urls?.optString("original").orEmpty() }
+        } else {
+            urls?.optString("original").orEmpty()
+                .ifEmpty { b.optJSONObject("meta_single_page")?.optString("original_image_url").orEmpty() }
+                .ifEmpty { firstMetaImageUrls?.optString("original").orEmpty() }
+        }
+        val currentId = b.optString("illustId").ifEmpty { b.optString("id") }
         return IllustDetail(
             id = currentId,
-            title = b.optString("illustTitle"),
-            userId = b.optString("userId"),
-            userName = b.optString("userName"),
-            thumbUrl = urls?.optString("thumb").orEmpty().ifEmpty { small },
+            title = b.optString("illustTitle").ifEmpty { b.optString("title") },
+            userId = b.optString("userId").ifEmpty { b.optJSONObject("user")?.optString("id").orEmpty() },
+            userName = b.optString("userName").ifEmpty { b.optJSONObject("user")?.optString("name").orEmpty() },
+            thumbUrl = thumb,
             previewUrl = regular.ifEmpty { small },
             series = parseSeriesNav(b),
-            originalUrl = urls?.optString("original").orEmpty(),
-            pageCount = b.optInt("pageCount", 1),
+            originalUrl = original,
+            pageCount = pageCount,
             illustType = b.optInt("illustType", 0),
-            xRestrict = b.optInt("xRestrict", 0),
+            xRestrict = b.optInt("xRestrict", b.optInt("x_restrict", 0)),
             width = b.optInt("width"),
             height = b.optInt("height"),
             tags = tags,
-            bookmarkCount = b.optInt("bookmarkCount"),
+            bookmarkCount = b.optInt("bookmarkCount", b.optInt("total_bookmarks")),
             likeCount = b.optInt("likeCount"),
-            viewCount = b.optInt("viewCount"),
-            createDate = b.optString("createDate"),
-            description = b.optString("description"),
+            viewCount = b.optInt("viewCount", b.optInt("total_view")),
+            createDate = b.optString("createDate").ifEmpty { b.optString("create_date") },
+            description = b.optString("description").ifEmpty { b.optString("caption") },
             userAvatarUrl = b.optString("userImage"),
             bookmarkId = b.optJSONObject("bookmarkData")?.optString("id")?.takeIf { it.isNotEmpty() },
             authorNeighborWorks = parseUserIllustNeighbors(b.optJSONObject("userIllusts"), currentId),
+            smallUrl = small,
+            aiType = b.optInt("aiType", b.optInt("illust_ai_type", 0)),
         )
     }
 
@@ -2012,6 +2109,7 @@ class PixivApi(
                         textCount = 0,
                         tags = stringArray(o.optJSONArray("tags")),
                         seriesTitle = null,
+                        aiType = o.optInt("aiType", 0),
                     ),
                 )
             }
@@ -2049,6 +2147,7 @@ class PixivApi(
                         seriesTitle = o.optString("seriesTitle").takeIf { it.isNotEmpty() },
                         description = plainSnippet(o.optString("description")),
                         readingTime = o.optInt("readingTime"),
+                        aiType = o.optInt("aiType", 0),
                     ),
                 )
             }

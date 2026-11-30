@@ -111,6 +111,7 @@ object HomeFeedCodec {
                     item.seriesTitle?.let { put("series", it) }
                     if (item.description.isNotEmpty()) put("desc", item.description)
                     if (item.readingTime > 0) put("read", item.readingTime)
+                    if (item.aiType != 0) put("ai", item.aiType)
                 },
             )
         }
@@ -150,6 +151,7 @@ object HomeFeedCodec {
                         seriesTitle = o.optString("series").takeIf { it.isNotEmpty() },
                         description = o.optString("desc"),
                         readingTime = o.optInt("read"),
+                        aiType = o.optInt("ai", 0),
                     ),
                 )
             }

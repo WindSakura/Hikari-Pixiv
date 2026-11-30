@@ -1,0 +1,159 @@
+package moe.huiguang.pixiv.ui.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Divider
+import com.itos.coui.layout.Group
+import com.itos.coui.scroll.couiVerticalScroll
+import com.itos.coui.scroll.rememberCouiOverscrollEffect
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
+import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.data.store.ContentFilterPolicy
+import moe.huiguang.pixiv.data.store.SettingsStore
+import moe.huiguang.pixiv.design.AdaptiveTokens
+import moe.huiguang.pixiv.design.components.RadioSettingItem
+import moe.huiguang.pixiv.ui.common.SecondaryTopBar
+
+/** Secondary settings page for per-category R-18, R-18G, and AI content filtering. */
+@Composable
+fun ContentFilterScreen(
+    settings: SettingsStore,
+    onBack: () -> Unit,
+) {
+    val state by settings.state.collectAsState()
+    val policyOptions = listOf(
+        ContentFilterPolicy.FILTER to stringResource(R.string.content_filter_mode_filter),
+        ContentFilterPolicy.SHOW to stringResource(R.string.content_filter_mode_show),
+        ContentFilterPolicy.BLUR to stringResource(R.string.content_filter_mode_blur),
+    )
+
+    SettingsSubpageScaffold(
+        title = stringResource(R.string.settings_content_filter),
+        onBack = onBack,
+    ) {
+        OptionRadioGroup(
+            title = stringResource(R.string.content_filter_r18),
+            summary = stringResource(R.string.profile_r18_summary),
+            options = policyOptions,
+            selected = state.r18Filter,
+            onSelect = settings::setR18Filter,
+        )
+        OptionRadioGroup(
+            title = stringResource(R.string.content_filter_r18g),
+            options = policyOptions,
+            selected = state.r18gFilter,
+            onSelect = settings::setR18gFilter,
+        )
+        OptionRadioGroup(
+            title = stringResource(R.string.content_filter_ai),
+            options = policyOptions,
+            selected = state.aiFilter,
+            onSelect = settings::setAiFilter,
+        )
+    }
+}
+
+@Composable
+internal fun SettingsSubpageScaffold(
+    title: String,
+    onBack: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = CouiPageDefaults.themeColors()
+    val backdrop = rememberCouiBackdrop()
+    val overscroll = rememberCouiOverscrollEffect()
+    val scroll = rememberScrollState()
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(colors.background),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .couiBackdrop(backdrop)
+                .background(colors.background),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .couiVerticalScroll(scroll, overscrollEffect = overscroll)
+                    .padding(top = statusTop + 56.dp + 8.dp, bottom = navBottom + 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(
+                    Modifier
+                        .widthIn(max = AdaptiveTokens.ReadableMaxWidth)
+                        .fillMaxWidth(),
+                ) {
+                    content()
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+        }
+        SecondaryTopBar(
+            title = title,
+            backdrop = backdrop,
+            onBack = onBack,
+        )
+    }
+}
+
+@Composable
+internal fun <T> OptionRadioGroup(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    summary: String? = null,
+) {
+    val colors = CouiPageDefaults.themeColors()
+    Group(title = title) {
+        Column(Modifier.selectableGroup()) {
+            options.forEachIndexed { index, (value, label) ->
+                if (index > 0) Divider()
+                RadioSettingItem(
+                    title = label,
+                    selected = selected == value,
+                    onSelect = { onSelect(value) },
+                )
+            }
+        }
+    }
+    if (!summary.isNullOrBlank()) {
+        Text(
+            text = summary,
+            kind = CouiTextKind.ItemSummary,
+            color = colors.summary,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+        )
+    }
+}

@@ -31,7 +31,7 @@ import com.itos.coui.theme.LocalCouiTextStyle
 import com.itos.coui.topappbar.TopAppBar
 import com.itos.coui.topappbar.TopAppBarSurface
 import moe.huiguang.pixiv.R
-import moe.huiguang.pixiv.design.components.CircleIconButton
+import moe.huiguang.pixiv.design.components.CircleTopBarButton
 
 /**
  * A secondary page shell: top bar with a back action and a padded body.
@@ -77,7 +77,7 @@ fun PlaceholderScreen(
 }
 
 @Composable
-fun FloatingSecondaryTopBar(
+fun SecondaryTopBar(
     title: String,
     backdrop: CouiBackdrop,
     onBack: () -> Unit,
@@ -99,7 +99,7 @@ fun FloatingSecondaryTopBar(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircleIconButton(
+            CircleTopBarButton(
                 icon = CouiIcons.Filled.Back,
                 contentDescription = stringResource(R.string.action_back),
                 onClick = onBack,

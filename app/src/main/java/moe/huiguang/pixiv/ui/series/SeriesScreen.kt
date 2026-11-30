@@ -38,7 +38,7 @@ import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.SecondaryButton
 import moe.huiguang.pixiv.design.components.WorkRow
-import moe.huiguang.pixiv.ui.common.FloatingSecondaryTopBar
+import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.workMeta
 
 /**
@@ -220,7 +220,7 @@ fun SeriesScreen(
             }
         }
 
-        FloatingSecondaryTopBar(
+        SecondaryTopBar(
             title = title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.series_title),
             backdrop = backdrop,
             onBack = onBack,

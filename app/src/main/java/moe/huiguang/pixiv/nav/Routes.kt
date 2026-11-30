@@ -14,11 +14,15 @@ sealed interface Route {
     // Secondary pages, each hosted by its own PageActivity.
     data object Login : Route
     data object Settings : Route
+    data object ContentFilter : Route
+    data object QualitySettings : Route
     data object ShareFormat : Route
     data object History : Route
     data object Bookmarks : Route
     data object About : Route
     data class AboutDoc(val doc: String) : Route
+    data object DeveloperOptions : Route
+    data class DevMockPage(val page: String) : Route
 
     // Work pages.
     /** Search results for [query]; [mode] is `keyword` or `tag`. */
@@ -56,11 +60,15 @@ object RouteCodec {
         Route.Profile -> "profile"
         Route.Login -> "login"
         Route.Settings -> "settings"
+        Route.ContentFilter -> "contentfilter"
+        Route.QualitySettings -> "qualitysettings"
         Route.ShareFormat -> "shareformat"
         Route.History -> "history"
         Route.Bookmarks -> "bookmarks"
         Route.About -> "about"
         is Route.AboutDoc -> "aboutdoc|${encodeComponent(route.doc)}"
+        Route.DeveloperOptions -> "devoptions"
+        is Route.DevMockPage -> "devmock|${encodeComponent(route.page)}"
         is Route.Detail -> "detail|${encodeComponent(route.kind)}|${encodeComponent(route.id)}"
         is Route.SearchResults -> "results|${encodeComponent(route.query)}|${encodeComponent(route.mode)}"
         is Route.Author -> "author|${encodeComponent(route.id)}"
@@ -81,6 +89,8 @@ object RouteCodec {
             "profile" -> Route.Profile
             "login" -> Route.Login
             "settings" -> Route.Settings
+            "contentfilter" -> Route.ContentFilter
+            "qualitysettings" -> Route.QualitySettings
             "shareformat" -> Route.ShareFormat
             "history" -> Route.History
             "bookmarks" -> Route.Bookmarks
@@ -88,6 +98,13 @@ object RouteCodec {
             "aboutdoc" -> if (parts.size == 2) {
                 val doc = decodeComponent(parts[1])
                 if (isValidAboutDoc(doc)) Route.AboutDoc(doc) else null
+            } else {
+                null
+            }
+            "devoptions" -> Route.DeveloperOptions
+            "devmock" -> if (parts.size == 2) {
+                val page = decodeComponent(parts[1])
+                if (isValidAboutDoc(page)) Route.DevMockPage(page) else null
             } else {
                 null
             }

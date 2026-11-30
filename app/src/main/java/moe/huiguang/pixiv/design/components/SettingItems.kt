@@ -32,7 +32,7 @@ import com.itos.coui.theme.CouiTheme
  * owns `toggleable` and shares its [MutableInteractionSource] with [Switch].
  */
 @Composable
-fun SettingSwitchRow(
+fun SwitchSettingItem(
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -74,7 +74,7 @@ fun SettingSwitchRow(
                 checked = checked,
                 onCheckedChange = null,
                 dark = dark,
-                colors = CouiSwitchDefaults.colors(colors.accent, dark),
+                colors = CouiSwitchDefaults.colors(CouiTheme.colorSchemeFor(dark).controlAccent, dark),
                 enabled = enabled,
                 interactionSource = source,
                 onDragCheckedChange = onCheckedChange,
@@ -88,7 +88,7 @@ fun SettingSwitchRow(
  * `selectable` with `Role.RadioButton` and COUI state feedback.
  */
 @Composable
-fun SettingSelectRow(
+fun RadioSettingItem(
     title: String,
     selected: Boolean,
     onSelect: () -> Unit,

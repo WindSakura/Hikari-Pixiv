@@ -16,13 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -36,9 +37,13 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.data.model.UserSearchItem
+import moe.huiguang.pixiv.data.store.ContentBadgeKind
+import moe.huiguang.pixiv.data.store.ContentFilter
+import moe.huiguang.pixiv.data.store.ImageQuality
+import moe.huiguang.pixiv.design.shape.CachedCouiShape
 
-private val UserCardShape = RoundedCornerShape(18.dp)
-private val UserPreviewThumbShape = RoundedCornerShape(12.dp)
+private val UserCardShape = CachedCouiShape(18.dp, 3f)
+private val UserPreviewThumbShape = CachedCouiShape(12.dp, 3f)
 
 /** Author card shown in the "作者" tab of search results. */
 @Composable
@@ -47,11 +52,13 @@ fun UserCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     outerPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+    contentFilter: ContentFilter = ContentFilter(),
+    listQuality: ImageQuality = ImageQuality.MEDIUM,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val interaction = remember { MutableInteractionSource() }
-    val cardIndication = rememberCouiCardIndication(UserCardShape, dark)
+    val cardIndication = rememberCardPressIndication(UserCardShape, dark)
     val placeholderColor = colors.background.copy(alpha = 0.5f)
     val haptics = LocalHapticFeedback.current
 
@@ -123,26 +130,63 @@ fun UserCard(
                 }
             }
         }
-        if (user.recentWorks.isNotEmpty()) {
+        val previews = remember(user.recentWorks, contentFilter) {
+            user.recentWorks.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }.take(3)
+        }
+        if (previews.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                user.recentWorks.take(3).forEach { work ->
-                    RetryableImage(
-                        url = work.thumbUrl,
-                        contentDescription = work.title,
-                        contentScale = ContentScale.Crop,
-                        placeholderColor = placeholderColor,
-                        modifier = Modifier
+                previews.forEach { work ->
+                    val maskBlur = contentFilter.shouldBlur(work.xRestrict, work.aiType)
+                    val badges = contentFilter.activeBadges(work.xRestrict, work.aiType)
+                    val thumbUrl = resolveWaterfallThumbUrl(work.thumbUrl, work.fullUrl, listQuality)
+                    Box(
+                        Modifier
                             .weight(1f)
                             .aspectRatio(1f)
                             .clip(UserPreviewThumbShape)
                             .background(colors.background),
-                    )
+                    ) {
+                        RetryableImage(
+                            url = thumbUrl,
+                            contentDescription = work.title,
+                            contentScale = ContentScale.Crop,
+                            placeholderColor = placeholderColor,
+                            allowRgb565 = listQuality != ImageQuality.ORIGINAL,
+                            maxDecodeSizePx = if (maskBlur) 64 else listMaxDecodeSizePx(listQuality),
+                            modifier = Modifier
+                                .matchParentSize()
+                                .then(if (maskBlur) Modifier.blur(6.dp) else Modifier),
+                        )
+                        if (maskBlur) {
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .background(Color(0x55000000)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ContentBadgeRow(
+                                    badges = badges.ifEmpty { listOf(ContentBadgeKind.R18) }.take(1),
+                                    dark = dark,
+                                    compact = true,
+                                )
+                            }
+                        } else if (badges.isNotEmpty()) {
+                            ContentBadgeRow(
+                                badges = badges,
+                                dark = dark,
+                                compact = true,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(4.dp),
+                            )
+                        }
+                    }
                 }
-                repeat(3 - user.recentWorks.take(3).size) {
+                repeat(3 - previews.size) {
                     Spacer(Modifier.weight(1f))
                 }
             }
