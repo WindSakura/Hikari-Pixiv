@@ -1,8 +1,11 @@
 package moe.huiguang.pixiv
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebStorage
+import android.widget.Toast
 import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
@@ -11,6 +14,8 @@ import coil3.request.crossfade
 import coil3.size.Precision
 import kotlinx.coroutines.Dispatchers
 import okio.Path.Companion.toOkioPath
+import moe.huiguang.pixiv.data.media.DownloadManager
+import moe.huiguang.pixiv.data.media.DownloadTaskStatus
 import moe.huiguang.pixiv.data.media.ImageDownloader
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.repo.EngagementRepository
@@ -43,9 +48,26 @@ class AppContainer(context: Context) {
     val reading: ReadingStore = ReadingStore(SharedPreferencesStore(readingPrefs))
 
     val api: PixivApi = PixivApi(debugLogging = BuildConfig.DEBUG)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     val downloads: ImageDownloader = ImageDownloader(
         client = api.client,
         downloadTreeUriProvider = { settings.current.downloadTreeUri },
+    )
+    val downloadManager: DownloadManager = DownloadManager(
+        context = app,
+        downloader = downloads,
+        settings = settings,
+        onTaskTerminal = { snapshot ->
+            val msgRes = if (snapshot.status == DownloadTaskStatus.COMPLETED) {
+                R.string.download_toast_success
+            } else {
+                R.string.download_toast_failed
+            }
+            mainHandler.post {
+                Toast.makeText(app, app.getString(msgRes), Toast.LENGTH_SHORT).show()
+            }
+        },
     )
 
     /** Keeps the last few search result pages so rotation never refetches them. */

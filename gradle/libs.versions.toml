@@ -2,7 +2,7 @@
 agp = "9.4.1"
 kotlin = "2.4.20"
 composeBom = "2026.08.01"
-coui = "0.0.1-alpha23"
+coui = "0.0.1-alpha24"
 lucide = "1.1.0"
 coreKtx = "1.19.1"
 activityCompose = "1.13.0"

@@ -531,6 +531,20 @@ class PixivApiHttpTest {
         assertEquals(SearchCategory.MANGA, more[0].category)
     }
 
+    @Test
+    fun `production api blocks non-official remote hosts and untrusted media urls`() {
+        val prodApi = PixivApi(cookieProvider = { "PHPSESSID=secret_token" })
+        val evilReq = okhttp3.Request.Builder().url("https://evil.example/leak").get().build()
+        val failed = runCatching { prodApi.client.newCall(evilReq).execute().close() }.exceptionOrNull()
+        assertTrue(failed is java.io.IOException)
+
+        assertTrue(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("https://i.pximg.net/img-original/img/1_p0.jpg"))
+        assertTrue(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("https://embed.pixiv.net/pixivision/1.jpg"))
+        assertTrue(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("http://127.0.0.1:8080/test.png"))
+        assertFalse(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("http://i.pximg.net/img-original/img/1_p0.jpg"))
+        assertFalse(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("https://evil.example/track.png"))
+    }
+
     private companion object {
         const val ILLUST_JSON = """
         {"error":false,"body":{

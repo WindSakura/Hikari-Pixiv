@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -118,6 +119,8 @@ import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.ui.author.ProfileHeader
 import moe.huiguang.pixiv.ui.common.IntroCard
+import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
+import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.WelcomeConsentDialog
 import moe.huiguang.pixiv.ui.common.WorkMetaHeader
@@ -346,6 +349,8 @@ private fun MockHomeScreen(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val overscroll = rememberCouiOverscrollEffect()
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val columns = rememberAdaptiveGridColumns()
 
     val sectionLabels = listOf(
         stringResource(R.string.home_section_recommend),
@@ -446,10 +451,18 @@ private fun MockHomeScreen(
             items = navItems,
             selectedIndex = pagerState.currentPage,
             onSelection = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
-            onDoubleTap = { idx -> scope.launch { gridStates[idx].animateScrollToItem(0) } },
+            onDoubleTap = { idx ->
+                scope.launch {
+                    smoothScrollStaggeredGridToTop(gridStates[idx], density.density, columns)
+                }
+            },
             primaryVisible = bottomBarScrollToTop && scrollTopActive,
             primaryDescription = stringResource(R.string.action_scroll_to_top),
-            onPrimaryClick = { scope.launch { activeGrid.animateScrollToItem(0) } },
+            onPrimaryClick = {
+                scope.launch {
+                    smoothScrollStaggeredGridToTop(activeGrid, density.density, columns)
+                }
+            },
             primaryOnLeft = leftHanded,
             dark = effectDark,
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -791,6 +804,8 @@ private fun MockAuthorScreen(
     val backdrop = rememberCouiBackdrop()
     val overscroll = rememberCouiOverscrollEffect()
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val columns = rememberAdaptiveGridColumns()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
@@ -914,10 +929,18 @@ private fun MockAuthorScreen(
             items = navItems,
             selectedIndex = pagerState.currentPage,
             onSelection = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
-            onDoubleTap = { idx -> scope.launch { gridStates[idx].animateScrollToItem(0) } },
+            onDoubleTap = { idx ->
+                scope.launch {
+                    smoothScrollStaggeredGridToTop(gridStates[idx], density.density, columns)
+                }
+            },
             primaryVisible = bottomBarScrollToTop && scrollTopActive,
             primaryDescription = stringResource(R.string.action_scroll_to_top),
-            onPrimaryClick = { scope.launch { activeGrid.animateScrollToItem(0) } },
+            onPrimaryClick = {
+                scope.launch {
+                    smoothScrollStaggeredGridToTop(activeGrid, density.density, columns)
+                }
+            },
             primaryOnLeft = leftHanded,
             dark = effectDark,
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -951,6 +974,7 @@ private fun MockDetailScreen(
 
     val (detail, pages) = remember(resources, appName, works) { buildMockDetail(resources, appName, works) }
     val gridState = rememberLazyStaggeredGridState()
+    val density = LocalDensity.current
     val columns = rememberAdaptiveGridColumns()
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { pages.size })
     val primaryMode by remember(gridState) {
@@ -1174,8 +1198,13 @@ private fun MockDetailScreen(
                 if (primaryMode == 2) R.string.action_scroll_to_top else R.string.detail_action_view_image,
             ),
             onPrimaryClick = {
-                if (primaryMode == 2) scope.launch { gridState.animateScrollToItem(0) }
-                else onOfflineNotice()
+                if (primaryMode == 2) {
+                    scope.launch {
+                        smoothScrollStaggeredGridToTop(gridState, density.density, columns)
+                    }
+                } else {
+                    onOfflineNotice()
+                }
             },
             primaryOnLeft = leftHanded,
             dark = effectDark,
@@ -1208,6 +1237,8 @@ private fun MockTabbedCollectionScreen(
     val backdrop = rememberCouiBackdrop()
     val overscroll = rememberCouiOverscrollEffect()
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val columns = rememberAdaptiveGridColumns()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var isWaterfall by remember { mutableStateOf(true) }
@@ -1343,9 +1374,9 @@ private fun MockTabbedCollectionScreen(
         fun scrollToTop(idx: Int) {
             scope.launch {
                 if (idx == authorTabIndex || !isWaterfall) {
-                    listStates[idx].animateScrollToItem(0)
+                    smoothScrollListToTop(listStates[idx], density.density)
                 } else {
-                    gridStates[idx].animateScrollToItem(0)
+                    smoothScrollStaggeredGridToTop(gridStates[idx], density.density, columns)
                 }
             }
         }

@@ -4,6 +4,19 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+        </intent>
+    </queries>
+
     <application
         android:name=".App"
         android:allowBackup="false"
@@ -13,7 +26,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Huiguang">
+        android:theme="@style/Theme.Hikari">
 
         <activity
             android:name=".MainActivity"
@@ -37,6 +50,90 @@
             android:configChanges="locale|layoutDirection|orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".nav.ExternalLinkActivity"
+            android:configChanges="locale|layoutDirection|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@style/Theme.Hikari.Translucent" />
+
+        <activity-alias
+            android:name=".nav.ExternalProcessTextAlias"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/process_text_open_with_huiguang"
+            android:targetActivity=".nav.ExternalLinkActivity">
+            <intent-filter android:label="@string/process_text_open_with_huiguang">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".nav.ExternalAppLinkAlias"
+            android:enabled="true"
+            android:exported="true"
+            android:targetActivity=".nav.ExternalLinkActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="www.pixiv.net" />
+                <data android:host="pixiv.net" />
+                <data android:host="touch.pixiv.net" />
+                <data android:pathPrefix="/artworks/" />
+                <data android:pathPrefix="/illusts/" />
+                <data android:pathPrefix="/i/" />
+                <data android:pathPrefix="/member_illust.php" />
+                <data android:pathPrefix="/novel/" />
+                <data android:pathPrefix="/users/" />
+                <data android:pathPrefix="/u/" />
+                <data android:pathPrefix="/member.php" />
+                <data android:pathPrefix="/bookmark.php" />
+                <data android:pathPrefix="/tags/" />
+                <data android:pathPrefix="/jump.php" />
+                <data android:pathPrefix="/en/artworks/" />
+                <data android:pathPrefix="/en/illusts/" />
+                <data android:pathPrefix="/en/i/" />
+                <data android:pathPrefix="/en/novel/" />
+                <data android:pathPrefix="/en/users/" />
+                <data android:pathPrefix="/en/u/" />
+                <data android:pathPrefix="/en/tags/" />
+                <data android:pathPrefix="/en/jump.php" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="pixiv.me" />
+                <data android:host="www.pixiv.me" />
+                <data android:pathPrefix="/" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="www.pixivision.net" />
+                <data android:host="pixivision.net" />
+                <data android:pathPrefix="/a/" />
+                <data android:pathPrefix="/zh/a/" />
+                <data android:pathPrefix="/zh-tw/a/" />
+                <data android:pathPrefix="/en/a/" />
+                <data android:pathPrefix="/ja/a/" />
+                <data android:pathPrefix="/ko/a/" />
+            </intent-filter>
+        </activity-alias>
 
         <provider
             android:name="androidx.core.content.FileProvider"

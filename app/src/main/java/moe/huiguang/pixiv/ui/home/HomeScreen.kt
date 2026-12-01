@@ -134,6 +134,7 @@ import moe.huiguang.pixiv.design.components.rememberAdaptiveSegmentedControlWidt
 import moe.huiguang.pixiv.design.components.rememberCardPressIndication
 import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
 import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
+import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
 
 internal const val HOME_FILTER_ILLUST = 1
 internal const val HOME_FILTER_MANGA = 2
@@ -211,7 +212,6 @@ fun HomeTopBar(
         val activeWorkFilter = (if (section == 2) followingFilter else recommendedFilter)
             .takeIf { (it and (HOME_FILTER_ILLUST or HOME_FILTER_MANGA or HOME_FILTER_NOVEL)) != 0 }
             ?: DEFAULT_HOME_WORK_FILTER
-        val selectedCount = Integer.bitCount(activeWorkFilter)
         val illustSelected = (activeWorkFilter and HOME_FILTER_ILLUST) != 0
         val mangaSelected = (activeWorkFilter and HOME_FILTER_MANGA) != 0
         val novelSelected = (activeWorkFilter and HOME_FILTER_NOVEL) != 0
@@ -220,22 +220,16 @@ fun HomeTopBar(
                 value = HOME_FILTER_ILLUST,
                 text = stringResource(R.string.filter_illust),
                 selected = illustSelected,
-                checked = illustSelected,
-                enabled = !(illustSelected && selectedCount == 1),
             ),
             CouiMenuItem(
                 value = HOME_FILTER_MANGA,
                 text = stringResource(R.string.filter_manga),
                 selected = mangaSelected,
-                checked = mangaSelected,
-                enabled = !(mangaSelected && selectedCount == 1),
             ),
             CouiMenuItem(
                 value = HOME_FILTER_NOVEL,
                 text = stringResource(R.string.filter_novel),
                 selected = novelSelected,
-                checked = novelSelected,
-                enabled = !(novelSelected && selectedCount == 1),
             ),
         )
     }
@@ -280,6 +274,7 @@ fun HomeScreen(
     staticBackdrop: CouiBackdrop,
     refreshBackdrop: CouiBackdrop = staticBackdrop,
     scrollToTopTick: Int = 0,
+    onScrollToTopFinished: () -> Unit = {},
     onOpenWork: (SearchItem) -> Unit,
     onOpenPixivision: (String) -> Unit,
     onLogin: () -> Unit,
@@ -306,12 +301,19 @@ fun HomeScreen(
     val followingFilter = tabState.followingFilter
     val activeGrid = gridStates[section]
 
+    val density = LocalDensity.current
+    val scrollToTopColumns = rememberAdaptiveGridColumns().coerceAtLeast(1)
     LaunchedEffect(scrollToTopTick) {
         if (scrollToTopTick > 0) {
-            if (activeGrid.firstVisibleItemIndex > 12) {
-                activeGrid.scrollToItem(8)
+            try {
+                smoothScrollStaggeredGridToTop(
+                    gridState = activeGrid,
+                    densityPx = density.density,
+                    columns = scrollToTopColumns,
+                )
+            } finally {
+                onScrollToTopFinished()
             }
-            activeGrid.animateScrollToItem(0)
         }
     }
 
@@ -332,7 +334,6 @@ fun HomeScreen(
         }
     }
 
-    val density = LocalDensity.current
     val dark = CouiTheme.isDark
     val cardIndication = rememberCardPressIndication(ArtworkCardOuterShape, dark)
     val baseTitleStyle = rememberCouiTextStyle(CouiTextKind.ItemTitle)
@@ -815,6 +816,7 @@ private fun HomeOverlayHeader(
             statusTop = statusTop,
             appTitle = appTitle,
             expandedTitleStyle = expandedTitleStyle,
+            singleSelectMenu = section == 1,
             categoryItems = categoryItems,
             onCategorySelected = onCategorySelected,
         )
@@ -863,6 +865,7 @@ private fun HomeTopBarSurface(
     statusTop: Dp,
     appTitle: String,
     expandedTitleStyle: TextStyle,
+    singleSelectMenu: Boolean,
     categoryItems: List<CouiMenuItem<Int>>,
     onCategorySelected: (Int) -> Unit,
 ) {
@@ -912,13 +915,14 @@ private fun HomeTopBarSurface(
                 Menu(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
+                    showSelectionCheckmark = true,
                     headerText = stringResource(R.string.search_menu_category_header),
                     headerTextAlign = TextAlign.Start,
                     modifier = Modifier.widthIn(min = 168.dp),
                     offset = DpOffset(0.dp, 8.dp),
                     items = categoryItems,
                     onItemClick = { item ->
-                        if (item.checked == null) {
+                        if (singleSelectMenu) {
                             menuOpen = false
                         }
                         onCategorySelected(item.value)

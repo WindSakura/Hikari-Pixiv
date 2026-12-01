@@ -61,7 +61,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -90,7 +89,6 @@ import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.dialog.CouiDialogDefaults
-import com.itos.coui.dialog.LoadingDialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.layout.CouiPageDefaults
@@ -107,8 +105,13 @@ import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBarSurface
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.data.media.DownloadManager
+import moe.huiguang.pixiv.data.media.DownloadPageTarget
+import moe.huiguang.pixiv.data.media.DownloadWorkRequest
 import moe.huiguang.pixiv.data.media.ImageDownloader
+import moe.huiguang.pixiv.data.media.OfflineIllustRecord
 import moe.huiguang.pixiv.data.model.CaptionTarget
+import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.IllustDetail
 import moe.huiguang.pixiv.data.model.IllustPage
 import moe.huiguang.pixiv.data.model.SearchCategory
@@ -155,9 +158,9 @@ import moe.huiguang.pixiv.ui.common.SeriesSection
 import moe.huiguang.pixiv.ui.common.WorkMetaHeader
 import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
+import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
 import java.text.NumberFormat
 import java.util.Locale
-import kotlin.math.abs
 
 /**
  * Artwork / manga detail.
@@ -173,6 +176,7 @@ fun DetailScreen(
     api: PixivApi,
     cache: ArtworkCache,
     downloads: ImageDownloader,
+    downloadManager: DownloadManager? = null,
     engagement: EngagementRepository,
     settings: moe.huiguang.pixiv.data.store.SettingsStore,
     onBack: () -> Unit,
@@ -194,8 +198,10 @@ fun DetailScreen(
     var pages by remember(workId) { mutableStateOf(cached?.pages ?: emptyList()) }
     var loading by remember(workId) { mutableStateOf(cached == null) }
     var error by remember(workId) { mutableStateOf<String?>(null) }
-    var downloading by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    val offlineRevision = downloadManager?.offlineRevision?.collectAsState()?.value ?: 0
+    var offlineRecord by remember(workId) { mutableStateOf<OfflineIllustRecord?>(null) }
+    var offlineChecked by remember(workId) { mutableStateOf(downloadManager == null) }
     var resumeTick by remember { mutableIntStateOf(0) }
     var avatar by remember(workId) { mutableStateOf<String?>(null) }
     var authorWorks by remember(workId) {
@@ -289,10 +295,45 @@ fun DetailScreen(
         )
     }
 
+    LaunchedEffect(workId, offlineRevision) {
+        val offline = downloadManager?.loadOfflineIllust(workId)
+        offlineRecord = offline
+        if (offline != null) {
+            val restoredPages = offline.resolvedPages()
+            if (detail == null) {
+                detail = offline.detail
+                pages = restoredPages
+                cache.put(workId, ArtworkCache.Entry(offline.detail, restoredPages))
+                error = null
+                loading = false
+            } else if (pages.isEmpty()) {
+                pages = restoredPages
+            }
+        }
+        offlineChecked = true
+    }
+
     LaunchedEffect(workId, reloadKey) {
         if (cached != null && reloadKey == 0) return@LaunchedEffect
-        loading = true
-        error = null
+        val offline = downloadManager?.loadOfflineIllust(workId)
+        if (offline != null) {
+            offlineRecord = offline
+            val restoredPages = offline.resolvedPages()
+            if (detail == null) {
+                detail = offline.detail
+                pages = restoredPages
+                cache.put(workId, ArtworkCache.Entry(offline.detail, restoredPages))
+                error = null
+                loading = false
+            } else if (pages.isEmpty()) {
+                pages = restoredPages
+            }
+        }
+        offlineChecked = true
+        if (detail == null) {
+            loading = true
+            error = null
+        }
         runCatching {
             val loaded = api.illust(workId) ?: error(resources.getString(R.string.error_illust_not_found))
             val loadedPages = api.illustPages(workId)
@@ -301,8 +342,19 @@ fun DetailScreen(
         }.onSuccess { (d, p) ->
             detail = d
             pages = p
-        }.onFailure {
-            error = it.message ?: resources.getString(R.string.error_load_failed)
+            error = null
+        }.onFailure { err ->
+            val fallbackOffline = offline ?: downloadManager?.loadOfflineIllust(workId)
+            if (fallbackOffline != null) {
+                val restoredPages = fallbackOffline.resolvedPages()
+                offlineRecord = fallbackOffline
+                if (detail == null) detail = fallbackOffline.detail
+                if (pages.isEmpty()) pages = restoredPages
+                cache.put(workId, ArtworkCache.Entry(detail ?: fallbackOffline.detail, pages))
+                error = null
+            } else if (detail == null) {
+                error = err.message ?: resources.getString(R.string.error_load_failed)
+            }
         }
         loading = false
     }
@@ -382,21 +434,51 @@ fun DetailScreen(
         val targets = pages.ifEmpty {
             listOf(IllustPage(work.previewUrl, work.originalUrl, work.width, work.height))
         }
-        downloading = resources.getString(R.string.detail_downloading, 0, targets.size)
-        scope.launch {
-            var ok = 0
-            targets.forEachIndexed { index, page ->
-                downloading = resources.getString(R.string.detail_downloading, index + 1, targets.size)
-                val name = ImageDownloader.fileNameFor(page.originalUrl, work.id, index)
-                runCatching { downloads.download(context, page.originalUrl, name) }
-                    .onSuccess { ok++ }
-            }
-            downloading = null
+        val typeLabel = resources.getString(
+            when (work.illustType) {
+                1 -> R.string.filter_manga
+                2 -> R.string.work_type_ugoira
+                else -> R.string.filter_illust
+            },
+        )
+        if (downloadManager != null) {
+            val req = DownloadWorkRequest(
+                workId = work.id,
+                kind = HistoryEntry.KIND_ILLUST,
+                illustType = work.illustType,
+                title = work.title,
+                userName = work.userName,
+                userId = work.userId,
+                thumbUrl = work.thumbUrl,
+                xRestrict = work.xRestrict,
+                aiType = work.aiType,
+                typeLabel = typeLabel,
+                items = targets.mapIndexed { index, page ->
+                    DownloadPageTarget.RemoteImage(index, page.originalUrl)
+                },
+                offlineIllust = work,
+                offlinePages = targets,
+            )
+            downloadManager.enqueue(req)
             Toast.makeText(
                 context,
-                resources.getString(R.string.detail_download_done, ok, targets.size),
-                Toast.LENGTH_LONG,
+                resources.getString(R.string.download_task_enqueued),
+                Toast.LENGTH_SHORT,
             ).show()
+        } else {
+            scope.launch {
+                var ok = 0
+                targets.forEachIndexed { index, page ->
+                    val name = ImageDownloader.fileNameFor(page.originalUrl, work.id, index)
+                    runCatching { downloads.download(context, page.originalUrl, name) }
+                        .onSuccess { ok++ }
+                }
+                Toast.makeText(
+                    context,
+                    resources.getString(R.string.detail_download_done, ok, targets.size),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
         }
     }
 
@@ -621,6 +703,10 @@ fun DetailScreen(
                             .couiBackdrop(staticBackdrop)
                             .background(colors.background),
                     )
+                    val localPageUris = offlineRecord?.localPageUris.orEmpty()
+                    val expectedTotalPages = maxOf(pages.size, workDetail.pageCount, 1)
+                    val isWorkDownloaded = localPageUris.isNotEmpty() && localPageUris.size >= expectedTotalPages
+
                     val renderFeedGrid: @Composable (Boolean) -> Unit = { includeCoverInGrid ->
                         LazyVerticalStaggeredGrid(
                             columns = StaggeredGridCells.Fixed(rightPaneColumns),
@@ -647,6 +733,8 @@ fun DetailScreen(
                                             CoverPager(
                                                 detail = workDetail,
                                                 pages = pages,
+                                                localPageUris = localPageUris,
+                                                offlineReady = offlineChecked,
                                                 detailQuality = settingsState.detailQuality,
                                                 colors = colors,
                                                 backdrop = staticBackdrop,
@@ -912,6 +1000,8 @@ fun DetailScreen(
                                     CoverPager(
                                         detail = workDetail,
                                         pages = pages,
+                                        localPageUris = localPageUris,
+                                        offlineReady = offlineChecked,
                                         detailQuality = settingsState.detailQuality,
                                         colors = colors,
                                         backdrop = staticBackdrop,
@@ -950,6 +1040,7 @@ fun DetailScreen(
                     effectDark = effectDark,
                     title = current.title,
                     isFavorite = isFavorite,
+                    isDownloaded = isWorkDownloaded,
                     backgroundColor = colors.background,
                     onBack = onBack,
                     onToggleFavorite = { toggleFavorite() },
@@ -978,8 +1069,11 @@ fun DetailScreen(
                         primaryOnLeft = settingsState.leftHanded,
                         items = listOf(
                             DetailActionItem(
-                                label = stringResource(R.string.detail_action_download),
-                                icon = LucideThin.Download,
+                                label = stringResource(
+                                    if (isWorkDownloaded) R.string.detail_action_downloaded else R.string.detail_action_download,
+                                ),
+                                icon = if (isWorkDownloaded) LucideThin.Check else LucideThin.Download,
+                                iconTint = if (isWorkDownloaded) colors.accent else null,
                                 onClick = { downloadAll() },
                             ),
                             DetailActionItem(
@@ -1077,11 +1171,6 @@ fun DetailScreen(
         }
     }
 
-    LoadingDialog(
-        visible = downloading != null,
-        message = downloading ?: stringResource(R.string.search_loading),
-    )
-
     pendingExternalUrl?.let { url ->
         ExternalLinkConfirmDialog(
             visible = externalLinkDialogVisible,
@@ -1129,81 +1218,48 @@ private suspend fun smoothScrollDetailToTop(
     knownHeaderHeightPx: Float,
     knownOtherWorksHeightPx: Float,
 ) {
-    if (gridState.firstVisibleItemIndex > 45) {
-        gridState.scrollToItem(32)
-    }
-    if (!gridState.canScrollBackward) return
     val safeCols = columns.coerceAtLeast(1)
-    val minSpeedPx = 950f * densityPx
-    val maxSpeedPx = 14500f * densityPx
     val defaultCardHeightPx = 220f * densityPx
-
-    fun estimateRemainingPx(): Float {
-        if (gridState.firstVisibleItemIndex == 0) {
-            return gridState.firstVisibleItemScrollOffset.toFloat().coerceAtLeast(0f)
-        }
-        val info = gridState.layoutInfo
-        val visible = info.visibleItemsInfo
-        val headerItem = visible.firstOrNull { it.key == "detail-header-body" }
-        if (headerItem != null) {
-            return (-(headerItem.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f)
-        }
-        val authorItem = visible.firstOrNull { it.key == "author-other-works" }
-        if (authorItem != null) {
-            val pastAuthor = (-(authorItem.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f)
-            return knownHeaderHeightPx + pastAuthor
-        }
-        val relItems = visible.filter { it.key.toString().startsWith("rel-") }
-        val avgCardH = if (relItems.isNotEmpty()) {
-            relItems.sumOf { it.size.height }.toFloat() / relItems.size
-        } else {
-            defaultCardHeightPx
-        }
-        val firstRel = relItems.minByOrNull { it.offset.y }
-        val relHeader = visible.firstOrNull { it.key == "related-works-header" }
-        val rowsAbove = if (firstRel != null) {
-            (firstRel.index - firstRelLayoutIndex).coerceAtLeast(0) / safeCols
-        } else {
-            0
-        }
-        val partialAbove = firstRel?.let { (-(it.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f) }
-            ?: relHeader?.let { (-(it.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f) }
-            ?: 0f
-        return knownHeaderHeightPx +
-            (if (hasAuthorOtherWorks) knownOtherWorksHeightPx else 0f) +
-            rowsAbove * avgCardH +
-            partialAbove
-    }
-
-    gridState.scroll {
-        var velocityPx = 0f
-        var startNanos = 0L
-        var lastNanos = 0L
-        while (gridState.canScrollBackward) {
-            val shouldStop = withFrameNanos { frameNanos ->
-                if (startNanos == 0L) {
-                    startNanos = frameNanos
-                    lastNanos = frameNanos
-                    return@withFrameNanos false
-                }
-                val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-                lastNanos = frameNanos
-                val remaining = estimateRemainingPx()
-                if (remaining <= 0.5f || !gridState.canScrollBackward) {
-                    true
+    smoothScrollStaggeredGridToTop(
+        gridState = gridState,
+        densityPx = densityPx,
+        columns = safeCols,
+        customRemainingPx = {
+            val info = gridState.layoutInfo
+            val visible = info.visibleItemsInfo
+            val headerItem = visible.firstOrNull { it.key == "detail-header-body" }
+            if (headerItem != null) {
+                (-(headerItem.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f)
+            } else {
+                val authorItem = visible.firstOrNull { it.key == "author-other-works" }
+                if (authorItem != null) {
+                    val pastAuthor = (-(authorItem.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f)
+                    knownHeaderHeightPx + pastAuthor
                 } else {
-                    val ramp = ((frameNanos - startNanos) / 90_000_000f).coerceIn(0.2f, 1f)
-                    val desiredSpeed = (remaining / 0.16f).coerceIn(minSpeedPx, maxSpeedPx) * ramp
-                    val blend = (dt * 20f).coerceAtMost(1f)
-                    velocityPx += (desiredSpeed - velocityPx) * blend
-                    val step = (velocityPx * dt).coerceAtMost(remaining)
-                    val consumed = scrollBy(-step)
-                    abs(consumed) < 0.1f && !gridState.canScrollBackward
+                    val relItems = visible.filter { it.key.toString().startsWith("rel-") }
+                    val avgCardH = if (relItems.isNotEmpty()) {
+                        relItems.sumOf { it.size.height }.toFloat() / relItems.size
+                    } else {
+                        defaultCardHeightPx
+                    }
+                    val firstRel = relItems.minByOrNull { it.offset.y }
+                    val relHeader = visible.firstOrNull { it.key == "related-works-header" }
+                    val rowsAbove = if (firstRel != null) {
+                        (firstRel.index - firstRelLayoutIndex).coerceAtLeast(0) / safeCols
+                    } else {
+                        0
+                    }
+                    val partialAbove = firstRel?.let { (-(it.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f) }
+                        ?: relHeader?.let { (-(it.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f) }
+                        ?: 0f
+                    knownHeaderHeightPx +
+                        (if (hasAuthorOtherWorks) knownOtherWorksHeightPx else 0f) +
+                        rowsAbove * avgCardH +
+                        partialAbove
                 }
             }
-            if (shouldStop) break
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -1212,6 +1268,7 @@ private fun DetailTopBar(
     effectDark: Boolean,
     title: String,
     isFavorite: Boolean,
+    isDownloaded: Boolean,
     backgroundColor: Color,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -1276,6 +1333,7 @@ private fun DetailTopBar(
                 Menu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
+                    showSelectionCheckmark = true,
                     modifier = Modifier.widthIn(min = 168.dp),
                     offset = DpOffset(0.dp, 8.dp),
                     items = listOf(
@@ -1283,7 +1341,13 @@ private fun DetailTopBar(
                             value = 0,
                             text = stringResource(if (isFavorite) R.string.detail_favorited_short else R.string.detail_favorite),
                         ),
-                        CouiMenuItem(value = 1, text = stringResource(R.string.detail_action_download)),
+                        CouiMenuItem(
+                            value = 1,
+                            text = stringResource(
+                                if (isDownloaded) R.string.detail_action_downloaded else R.string.detail_action_download,
+                            ),
+                            selected = isDownloaded,
+                        ),
                         CouiMenuItem(value = 2, text = stringResource(R.string.detail_open_browser)),
                         CouiMenuItem(value = 3, text = stringResource(R.string.detail_copy_link)),
                         CouiMenuItem(value = 4, text = stringResource(R.string.detail_action_share)),
@@ -1308,6 +1372,8 @@ private fun DetailTopBar(
 private fun CoverPager(
     detail: IllustDetail,
     pages: List<IllustPage>,
+    localPageUris: Map<Int, String> = emptyMap(),
+    offlineReady: Boolean = true,
     detailQuality: ImageQuality,
     colors: CouiPageColors,
     backdrop: com.itos.coui.backdrop.CouiBackdrop,
@@ -1351,33 +1417,44 @@ private fun CoverPager(
                 modifier = Modifier.fillMaxSize(),
             ) { index ->
                 val page = pages.getOrNull(index)
-                val coverUrl = if (page != null) {
-                    resolveDetailImageUrl(
-                        smallUrl = page.smallUrl,
-                        regularUrl = page.regularUrl,
-                        originalUrl = page.originalUrl,
-                        quality = detailQuality,
-                        thumbUrl = detail.thumbUrl,
+                val localUri = localPageUris[index]
+                if (!offlineReady && localUri == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(colors.card)
+                            .clickable { onOpenViewer(index) },
                     )
                 } else {
-                    resolveDetailImageUrl(
-                        smallUrl = deriveMultiPageUrl(detail.smallUrl, index),
-                        regularUrl = deriveMultiPageUrl(detail.previewUrl, index),
-                        originalUrl = deriveMultiPageUrl(detail.originalUrl, index),
-                        quality = detailQuality,
-                        thumbUrl = deriveMultiPageUrl(detail.thumbUrl, index),
+                    val coverUrl = localUri ?: if (page != null) {
+                        resolveDetailImageUrl(
+                            smallUrl = page.smallUrl,
+                            regularUrl = page.regularUrl,
+                            originalUrl = page.originalUrl,
+                            quality = detailQuality,
+                            thumbUrl = detail.thumbUrl,
+                        )
+                    } else {
+                        resolveDetailImageUrl(
+                            smallUrl = deriveMultiPageUrl(detail.smallUrl, index),
+                            regularUrl = deriveMultiPageUrl(detail.previewUrl, index),
+                            originalUrl = deriveMultiPageUrl(detail.originalUrl, index),
+                            quality = detailQuality,
+                            thumbUrl = deriveMultiPageUrl(detail.thumbUrl, index),
+                        )
+                    }
+                    RetryableImage(
+                        url = coverUrl,
+                        contentDescription = detail.title,
+                        contentScale = ContentScale.Fit,
+                        constrainToBounds = localUri == null,
+                        allowRgb565 = localUri == null && detailQuality != ImageQuality.ORIGINAL,
+                        maxDecodeSizePx = if (localUri != null) 0 else detailMaxDecodeSizePx(detailQuality),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable { onOpenViewer(index) },
                     )
                 }
-                RetryableImage(
-                    url = coverUrl,
-                    contentDescription = detail.title,
-                    contentScale = ContentScale.Fit,
-                    allowRgb565 = detailQuality != ImageQuality.ORIGINAL,
-                    maxDecodeSizePx = detailMaxDecodeSizePx(detailQuality),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable { onOpenViewer(index) },
-                )
             }
             if (pages.size > 1) {
                 GlowSurface(

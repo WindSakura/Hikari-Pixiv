@@ -136,7 +136,7 @@ class HomeViewModel(
                 .onSuccess { fetched ->
                     val unique = fetched.distinctBy { it.category to it.id }
                     if (BuildConfig.DEBUG) {
-                        Log.d("HuiguangHome", "ranking tab=$tab page=1 count=${unique.size}")
+                        Log.d("HikariHome", "ranking tab=$tab page=1 count=${unique.size}")
                     }
                     _rankingBuckets.value = _rankingBuckets.value + (tab to unique)
                     pageByBucket[bucket] = 1
@@ -144,7 +144,7 @@ class HomeViewModel(
                 }
                 .onFailure { e ->
                     if (BuildConfig.DEBUG) {
-                        Log.w("HuiguangHome", "ranking tab=$tab failed", e)
+                        Log.w("HikariHome", "ranking tab=$tab failed", e)
                     }
                     _rankingErrors.value = _rankingErrors.value + (tab to (e.message ?: e.javaClass.simpleName))
                 }

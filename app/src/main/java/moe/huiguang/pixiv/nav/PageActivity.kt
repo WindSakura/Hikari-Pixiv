@@ -6,7 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.compose.runtime.Composable
 import moe.huiguang.pixiv.App
-import moe.huiguang.pixiv.HuiguangActivity
+import moe.huiguang.pixiv.HikariActivity
 import moe.huiguang.pixiv.ui.PageContent
 
 /**
@@ -17,7 +17,7 @@ import moe.huiguang.pixiv.ui.PageContent
  * The Activity stack is the back stack. Nothing here intercepts back, so the
  * ROM plays its predictive back animation when the gesture starts.
  */
-class PageActivity : HuiguangActivity() {
+class PageActivity : HikariActivity() {
 
     private var route: Route? = null
 
@@ -47,11 +47,16 @@ class PageActivity : HuiguangActivity() {
 
         private const val EXTRA_ROUTE = "moe.huiguang.pixiv.ROUTE"
 
+        /** Builds an [Intent] targeting [PageActivity] for the given page [route]. */
+        fun intent(context: Context, route: Route): Intent {
+            require(Route.isPage(route)) { "tab routes belong to MainActivity: $route" }
+            return Intent(context, PageActivity::class.java)
+                .putExtra(EXTRA_ROUTE, RouteCodec.encode(route))
+        }
+
         /** Starts [route] as a new Activity in the current task. */
         fun open(context: Context, route: Route) {
-            require(Route.isPage(route)) { "tab routes belong to MainActivity: $route" }
-            val intent = Intent(context, PageActivity::class.java)
-                .putExtra(EXTRA_ROUTE, RouteCodec.encode(route))
+            val intent = intent(context, route)
             if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
         }

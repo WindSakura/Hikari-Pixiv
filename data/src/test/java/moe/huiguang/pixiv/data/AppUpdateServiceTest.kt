@@ -36,7 +36,7 @@ class AppUpdateServiceTest {
                       "tag_name":"v0.1.3",
                       "published_at":"2026-11-25T08:00:00Z",
                       "body":"- 新增自訂分享格式\n- 優化效能",
-                      "html_url":"https://github.com/silorny/Huiguang-Pixiv/releases/tag/v0.1.3",
+                      "html_url":"https://github.com/silorny/Hikari-Pixiv/releases/tag/v0.1.3",
                       "assets":[{"name":"huiguang-v0.1.3.apk","size":8,"browser_download_url":"$serverUrl/download.apk"}]
                     }]
                 """.trimIndent().toByteArray(Charsets.UTF_8)
@@ -97,9 +97,9 @@ class AppUpdateServiceTest {
 
     @Test
     fun `isAllowedReleaseHtmlUrl accepts only repo github prefix`() {
-        assertTrue(AppUpdateService.isAllowedReleaseHtmlUrl("https://github.com/silorny/Huiguang-Pixiv/releases/tag/v0.1.3"))
+        assertTrue(AppUpdateService.isAllowedReleaseHtmlUrl("https://github.com/silorny/Hikari-Pixiv/releases/tag/v0.1.3"))
         assertFalse(AppUpdateService.isAllowedReleaseHtmlUrl("https://github.com/evil/repo/releases"))
-        assertFalse(AppUpdateService.isAllowedReleaseHtmlUrl("http://github.com/silorny/Huiguang-Pixiv/releases"))
+        assertFalse(AppUpdateService.isAllowedReleaseHtmlUrl("http://github.com/silorny/Hikari-Pixiv/releases"))
         assertFalse(AppUpdateService.isAllowedReleaseHtmlUrl("javascript:alert(1)"))
     }
 
@@ -107,7 +107,7 @@ class AppUpdateServiceTest {
     fun `isAllowedApkDownloadUrl accepts only official release downloads`() {
         assertTrue(
             AppUpdateService.isAllowedApkDownloadUrl(
-                "https://github.com/silorny/Huiguang-Pixiv/releases/download/v0.1.3/app.apk",
+                "https://github.com/silorny/Hikari-Pixiv/releases/download/v0.1.3/app.apk",
             ),
         )
         assertFalse(
@@ -117,7 +117,7 @@ class AppUpdateServiceTest {
         )
         assertFalse(
             AppUpdateService.isAllowedApkDownloadUrl(
-                "http://github.com/silorny/Huiguang-Pixiv/releases/download/v0.1.3/app.apk",
+                "http://github.com/silorny/Hikari-Pixiv/releases/download/v0.1.3/app.apk",
             ),
         )
     }
@@ -138,8 +138,8 @@ class AppUpdateServiceTest {
                       <entry>
                         <id>tag:github.com,2008:Repository/1/v0.1.4</id>
                         <updated>2026-11-25T10:00:00Z</updated>
-                        <link rel="alternate" type="text/html" href="https://github.com/silorny/Huiguang-Pixiv/releases/tag/v0.1.4"/>
-                        <title>Huiguang v0.1.4</title>
+                        <link rel="alternate" type="text/html" href="https://github.com/silorny/Hikari-Pixiv/releases/tag/v0.1.4"/>
+                        <title>Hikari v0.1.4</title>
                         <content type="html">&lt;h2&gt;更新说明&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;修复 403 限流&lt;/li&gt;&lt;/ul&gt;</content>
                       </entry>
                     </feed>
@@ -152,7 +152,7 @@ class AppUpdateServiceTest {
                 val html = """
                     <ul>
                       <li>
-                        <a href="/web/releases/download/v0.1.4/Huiguang-v0.1.4.apk">Huiguang-v0.1.4.apk</a>
+                        <a href="/web/releases/download/v0.1.4/Hikari-v0.1.4.apk">Hikari-v0.1.4.apk</a>
                         <span data-sha="$padding">sha256</span>
                         <span class="color-fg-muted">4.20 MB</span>
                       </li>
@@ -176,7 +176,7 @@ class AppUpdateServiceTest {
             assertEquals("0.1.4", release.versionName)
             assertEquals("2026.11.25", release.publishedDate)
             assertEquals("更新说明\n• 修复 403 限流", release.releaseNotes)
-            assertEquals("$serverUrl/web/releases/download/v0.1.4/Huiguang-v0.1.4.apk", release.apkDownloadUrl)
+            assertEquals("$serverUrl/web/releases/download/v0.1.4/Hikari-v0.1.4.apk", release.apkDownloadUrl)
             assertEquals("4.2 MB", release.formattedSize)
         } finally {
             server.stop(0)
@@ -199,10 +199,10 @@ class AppUpdateServiceTest {
         val json = """
             [
               {
-                "tag_name": "v0.1.5",
-                "published_at": "2026-11-27T01:00:00Z",
-                "html_url": "https://github.com/silorny/Huiguang-Pixiv/releases/tag/v0.1.5",
-                "body": "## 简体中文\n- 新增多语言更新说明\n- 优化更新弹窗\n\n---\n\n## 繁體中文\n- 新增多語言更新說明\n- 優化更新彈窗\n\n---\n\n## English\n- Add localized update notes\n- Refine update bottom sheet",
+                "tag_name": "v0.1.9",
+                "published_at": "2026-12-01T01:00:00Z",
+                "html_url": "https://github.com/silorny/Hikari-Pixiv/releases/tag/v0.1.9",
+                "body": "## 简体中文\n- 新增多语言更新说明\n- 优化更新弹窗\n\n---\n\n## 繁體中文\n- 新增多語言更新說明\n- 優化更新彈窗\n\n---\n\n## English\n- Add localized update notes\n- Refine update bottom sheet\n\n---\n\n## 日本語\n- 多言語リリースノートに対応\n- アップデート画面を改善",
                 "assets": []
               }
             ]
@@ -213,6 +213,8 @@ class AppUpdateServiceTest {
         assertEquals("• 新增多語言更新說明\n• 優化更新彈窗", parsed.releaseNotesFor("zh-Hant-TW"))
         assertEquals("• Add localized update notes\n• Refine update bottom sheet", parsed.releaseNotesFor("en"))
         assertEquals("• Add localized update notes\n• Refine update bottom sheet", parsed.releaseNotesFor("en-US"))
+        assertEquals("• 多言語リリースノートに対応\n• アップデート画面を改善", parsed.releaseNotesFor("ja"))
+        assertEquals("• 多言語リリースノートに対応\n• アップデート画面を改善", parsed.releaseNotesFor("ja-JP"))
     }
 
     @Test
@@ -222,7 +224,7 @@ class AppUpdateServiceTest {
               {
                 "tag_name": "v0.1.6",
                 "published_at": "2026-11-27T02:00:00Z",
-                "html_url": "https://github.com/silorny/Huiguang-Pixiv/releases/tag/v0.1.6",
+                "html_url": "https://github.com/silorny/Hikari-Pixiv/releases/tag/v0.1.6",
                 "body": "<!-- lang:zh-CN -->\n- 仅包含简体与英文\n<!-- /lang -->\n<!-- lang:en -->\n- Simplified and English only\n<!-- /lang -->",
                 "assets": []
               }
@@ -244,15 +246,17 @@ class AppUpdateServiceTest {
               <entry>
                 <id>tag:github.com,2008:Repository/1/v0.1.7</id>
                 <updated>2026-11-27T03:00:00Z</updated>
-                <link rel="alternate" type="text/html" href="https://github.com/silorny/Huiguang-Pixiv/releases/tag/v0.1.7"/>
-                <title>Huiguang v0.1.7</title>
-                <content type="html">&lt;!-- lang:zh-CN --&gt;&lt;ul&gt;&lt;li&gt;修复问题&lt;/li&gt;&lt;/ul&gt;&lt;!-- lang:en --&gt;&lt;ul&gt;&lt;li&gt;Bug fixes&lt;/li&gt;&lt;/ul&gt;</content>
+                <link rel="alternate" type="text/html" href="https://github.com/silorny/Hikari-Pixiv/releases/tag/v0.1.7"/>
+                <title>Hikari v0.1.7</title>
+                <content type="html">&lt;!-- lang:zh-CN --&gt;&lt;ul&gt;&lt;li&gt;修复问题&lt;/li&gt;&lt;/ul&gt;&lt;!-- lang:zh-HK --&gt;&lt;ul&gt;&lt;li&gt;修復問題&lt;/li&gt;&lt;/ul&gt;&lt;!-- lang:en --&gt;&lt;ul&gt;&lt;li&gt;Bug fixes&lt;/li&gt;&lt;/ul&gt;&lt;!-- lang:ja --&gt;&lt;ul&gt;&lt;li&gt;不具合修正&lt;/li&gt;&lt;/ul&gt;</content>
               </entry>
             </feed>
         """.trimIndent()
-        val parsed = AppUpdateService.parseAtomReleases(atom, "https://github.com/silorny/Huiguang-Pixiv").single()
+        val parsed = AppUpdateService.parseAtomReleases(atom, "https://github.com/silorny/Hikari-Pixiv").single()
         assertEquals("• 修复问题", parsed.releaseNotesFor("zh-CN"))
+        assertEquals("• 修復問題", parsed.releaseNotesFor("zh-HK"))
         assertEquals("• Bug fixes", parsed.releaseNotesFor("en"))
+        assertEquals("• 不具合修正", parsed.releaseNotesFor("ja-JP"))
         assertFalse(parsed.releaseNotes.contains("__LANG_MARKER__"))
     }
 
@@ -263,7 +267,7 @@ class AppUpdateServiceTest {
               {
                 "tag_name": "v0.1.8",
                 "published_at": "2026-11-27T04:00:00Z",
-                "html_url": "https://github.com/silorny/Huiguang-Pixiv/releases/tag/v0.1.8",
+                "html_url": "https://github.com/silorny/Hikari-Pixiv/releases/tag/v0.1.8",
                 "body": "- Fix English font rendering\n- Improve Chinese layout",
                 "assets": []
               }

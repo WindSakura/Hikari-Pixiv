@@ -14,7 +14,7 @@ import com.itos.coui.theme.CouiTheme
  * 除这里以外，界面不得再包 MaterialTheme 或自行构造色板。
  */
 @Composable
-fun HuiguangTheme(
+fun HikariTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     contourGlow: Boolean = true,
     content: @Composable () -> Unit,

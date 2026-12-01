@@ -147,6 +147,7 @@ import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
+import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
 
 /**
  * Author page: unified vertical scroll hosting [ProfileHeader] + [SegmentedControl] above a
@@ -547,20 +548,28 @@ fun AuthorScreen(
         scrollTopActive = false
         scope.launch {
             try {
-                val grid = gridStates[targetPage]
-                if (grid.firstVisibleItemIndex > 10) {
-                    grid.scrollToItem(10)
+                val cols = if (isExpandedTwoPane) {
+                    computeAdaptiveGridColumns(
+                        availableWidth = (windowSize.width - AdaptiveTokens.AuthorPaneWidth).coerceAtLeast(320.dp),
+                    )
+                } else {
+                    portraitColumns
                 }
-                grid.animateScrollToItem(0)
-                if (headerOffsetPx > 0f) {
-                    animate(
-                        initialValue = headerOffsetPx,
-                        targetValue = 0f,
-                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
-                    ) { value, _ ->
-                        headerOffsetPx = value
-                    }
-                }
+                smoothScrollStaggeredGridToTop(
+                    gridState = gridStates[targetPage],
+                    densityPx = density.density,
+                    columns = cols,
+                    firstGridItemIndex = 1,
+                    headerItemKey = "top-anchor-$targetPage",
+                    extraOffsetPx = { headerOffsetPx },
+                    consumeExtraOffsetPx = { delta ->
+                        headerOffsetPx = if (delta.isInfinite()) {
+                            0f
+                        } else {
+                            (headerOffsetPx - delta).coerceAtLeast(0f)
+                        }
+                    },
+                )
             } finally {
                 autoScrollingToTop = false
             }
@@ -1148,6 +1157,7 @@ private fun AuthorTopBar(
                 Menu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
+                    showSelectionCheckmark = true,
                     headerText = stringResource(R.string.search_menu_category_header),
                     headerTextAlign = TextAlign.Start,
                     modifier = Modifier.widthIn(min = 168.dp),

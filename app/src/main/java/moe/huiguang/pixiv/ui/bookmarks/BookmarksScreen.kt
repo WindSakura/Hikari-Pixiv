@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -102,15 +103,17 @@ import moe.huiguang.pixiv.design.components.WorkRowListSkeleton
 import moe.huiguang.pixiv.design.components.dismissSwipeOnOutsideTap
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
+import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
+import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
 import moe.huiguang.pixiv.ui.common.workMeta
 
 private val PurplePrivateDay = Color(0xFF8E44EC)
 private val PurplePrivateNight = Color(0xFF9E66FF)
 
-private const val MENU_FILTER_ALL = 0
-private const val MENU_FILTER_ILLUST = 1
-private const val MENU_FILTER_MANGA = 2
-private const val MENU_FILTER_NOVEL = 3
+private const val BOOKMARK_FILTER_ILLUST = 1
+private const val BOOKMARK_FILTER_MANGA = 2
+private const val BOOKMARK_FILTER_NOVEL = 4
+private const val BOOKMARK_FILTER_ALL = BOOKMARK_FILTER_ILLUST or BOOKMARK_FILTER_MANGA or BOOKMARK_FILTER_NOVEL
 private const val MENU_VISIBILITY_PUBLIC = 10
 private const val MENU_VISIBILITY_PRIVATE = 11
 private const val MENU_LAYOUT_LIST = 20
@@ -164,7 +167,8 @@ fun BookmarksScreen(
             .collect { savedVisibility = it }
     }
 
-    var filter by rememberSaveable { mutableIntStateOf(0) } // 0 = all, 1 = illust, 2 = manga, 3 = novel
+    var filterMask by rememberSaveable { mutableIntStateOf(BOOKMARK_FILTER_ALL) }
+    val activeFilterMask = filterMask.takeIf { (it and BOOKMARK_FILTER_ALL) != 0 } ?: BOOKMARK_FILTER_ALL
     var isWaterfall by rememberSaveable { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     var publicFeed by remember(targetUserId) { mutableStateOf(BookmarkFeedState()) }
@@ -197,7 +201,7 @@ fun BookmarksScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(activeVisibility, filter, isWaterfall) {
+    LaunchedEffect(activeVisibility, activeFilterMask, isWaterfall) {
         swipeController.close()
     }
 
@@ -381,19 +385,25 @@ fun BookmarksScreen(
         }
     }
 
+    val density = LocalDensity.current
     fun scrollBookmarksToTop(targetPage: Int = activeVisibility) {
         autoScrollingToTop = true
         scrollTopActive = false
         scope.launch {
             try {
                 if (isWaterfall) {
-                    val grid = gridStates[targetPage]
-                    if (grid.firstVisibleItemIndex > 10) grid.scrollToItem(10)
-                    grid.animateScrollToItem(0)
+                    smoothScrollStaggeredGridToTop(
+                        gridState = gridStates[targetPage],
+                        densityPx = density.density,
+                        columns = waterfallColumns,
+                        firstGridItemIndex = 1,
+                        headerItemKey = "top-anchor",
+                    )
                 } else {
-                    val list = listStates[targetPage]
-                    if (list.firstVisibleItemIndex > 12) list.scrollToItem(12)
-                    list.animateScrollToItem(0)
+                    smoothScrollListToTop(
+                        listState = listStates[targetPage],
+                        densityPx = density.density,
+                    )
                 }
             } finally {
                 autoScrollingToTop = false
@@ -427,9 +437,9 @@ fun BookmarksScreen(
             ) { selectedVisibility ->
                 val isPrivate = !isOtherUser && selectedVisibility == 1
                 val feed = if (isPrivate) privateFeed else publicFeed
-                val visibleItems = remember(feed.items, filter, state.contentFilter) {
+                val visibleItems = remember(feed.items, activeFilterMask, state.contentFilter) {
                     feed.items?.filter {
-                        matchesBookmarkFilter(it, filter) && !state.contentFilter.shouldHide(it.xRestrict, it.aiType)
+                        matchesBookmarkFilter(it, activeFilterMask) && !state.contentFilter.shouldHide(it.xRestrict, it.aiType)
                     }
                 }
                 BookmarksContent(
@@ -528,6 +538,9 @@ fun BookmarksScreen(
                         dark = dark,
                         blurRadius = 20f,
                     )
+                    val illustSelected = (activeFilterMask and BOOKMARK_FILTER_ILLUST) != 0
+                    val mangaSelected = (activeFilterMask and BOOKMARK_FILTER_MANGA) != 0
+                    val novelSelected = (activeFilterMask and BOOKMARK_FILTER_NOVEL) != 0
                     val menuItems = buildList {
                         if (!isOtherUser) {
                             add(
@@ -562,54 +575,61 @@ fun BookmarksScreen(
                         )
                         add(
                             CouiMenuItem(
-                                value = MENU_FILTER_ALL,
-                                text = stringResource(R.string.filter_all),
-                                selected = filter == 0,
+                                value = BOOKMARK_FILTER_ILLUST,
+                                text = stringResource(R.string.filter_illust),
+                                selected = illustSelected,
                                 dividerBefore = true,
                             ),
                         )
                         add(
                             CouiMenuItem(
-                                value = MENU_FILTER_ILLUST,
-                                text = stringResource(R.string.filter_illust),
-                                selected = filter == 1,
-                            ),
-                        )
-                        add(
-                            CouiMenuItem(
-                                value = MENU_FILTER_MANGA,
+                                value = BOOKMARK_FILTER_MANGA,
                                 text = stringResource(R.string.filter_manga),
-                                selected = filter == 2,
+                                selected = mangaSelected,
                             ),
                         )
                         add(
                             CouiMenuItem(
-                                value = MENU_FILTER_NOVEL,
+                                value = BOOKMARK_FILTER_NOVEL,
                                 text = stringResource(R.string.filter_novel),
-                                selected = filter == 3,
+                                selected = novelSelected,
                             ),
                         )
                     }
                     Menu(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
+                        showSelectionCheckmark = true,
                         headerText = stringResource(R.string.search_menu_category_header),
                         headerTextAlign = TextAlign.Start,
                         modifier = Modifier.widthIn(min = 168.dp),
                         offset = DpOffset(0.dp, 8.dp),
                         items = menuItems,
                         onItemClick = { item ->
-                            menuExpanded = false
                             when (item.value) {
-                                MENU_VISIBILITY_PUBLIC -> scope.launch { visibilityPager.animateScrollToPage(0) }
-                                MENU_VISIBILITY_PRIVATE -> scope.launch { visibilityPager.animateScrollToPage(1) }
-                                MENU_LAYOUT_LIST -> isWaterfall = false
-                                MENU_LAYOUT_WATERFALL -> isWaterfall = true
-                                MENU_FILTER_ALL,
-                                MENU_FILTER_ILLUST,
-                                MENU_FILTER_MANGA,
-                                MENU_FILTER_NOVEL,
-                                -> filter = item.value
+                                MENU_VISIBILITY_PUBLIC -> {
+                                    menuExpanded = false
+                                    scope.launch { visibilityPager.animateScrollToPage(0) }
+                                }
+                                MENU_VISIBILITY_PRIVATE -> {
+                                    menuExpanded = false
+                                    scope.launch { visibilityPager.animateScrollToPage(1) }
+                                }
+                                MENU_LAYOUT_LIST -> {
+                                    menuExpanded = false
+                                    isWaterfall = false
+                                }
+                                MENU_LAYOUT_WATERFALL -> {
+                                    menuExpanded = false
+                                    isWaterfall = true
+                                }
+                                BOOKMARK_FILTER_ILLUST,
+                                BOOKMARK_FILTER_MANGA,
+                                BOOKMARK_FILTER_NOVEL,
+                                -> {
+                                    val next = activeFilterMask xor item.value
+                                    if (next != 0) filterMask = next
+                                }
                             }
                         },
                     )
@@ -699,7 +719,7 @@ private fun BookmarksContent(
                 verticalItemSpacing = 12.dp,
             ) {
                 item(span = StaggeredGridItemSpan.FullLine, key = "top-anchor") {
-                    Spacer(Modifier.height(0.dp))
+                    Spacer(Modifier.fillMaxWidth().height(1.dp))
                 }
                 when {
                     error != null -> item(span = StaggeredGridItemSpan.FullLine, key = "error") {
@@ -773,7 +793,7 @@ private fun BookmarksContent(
                 ),
             ) {
                 item(key = "top-anchor") {
-                    Spacer(Modifier.height(0.dp))
+                    Spacer(Modifier.fillMaxWidth().height(1.dp))
                 }
                 when {
                     error != null -> item(key = "error") {
@@ -901,9 +921,11 @@ private fun EmptyHint(text: String) {
     }
 }
 
-internal fun matchesBookmarkFilter(item: BookmarkItem, filter: Int): Boolean = when (filter) {
-    1 -> item.kind == HistoryEntry.KIND_ILLUST && item.illustType != 1
-    2 -> item.kind == HistoryEntry.KIND_ILLUST && item.illustType == 1
-    3 -> item.kind == HistoryEntry.KIND_NOVEL
-    else -> true
+internal fun matchesBookmarkFilter(item: BookmarkItem, filterMask: Int): Boolean {
+    val bit = when {
+        item.kind == HistoryEntry.KIND_NOVEL -> BOOKMARK_FILTER_NOVEL
+        item.kind == HistoryEntry.KIND_ILLUST && item.illustType == 1 -> BOOKMARK_FILTER_MANGA
+        else -> BOOKMARK_FILTER_ILLUST
+    }
+    return (filterMask and bit) != 0
 }

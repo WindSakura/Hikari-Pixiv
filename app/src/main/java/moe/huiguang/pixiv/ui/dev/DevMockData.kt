@@ -251,7 +251,7 @@ internal fun buildMockAuthorProfile(
         appendLine("https://skeb.jp/@huiguang")
         appendLine("https://huiguang.booth.pm")
         appendLine("https://youtube.com/@huiguang")
-        appendLine("https://github.com/silorny/Huiguang-Pixiv")
+        appendLine("https://github.com/silorny/Hikari-Pixiv")
         appendLine("https://space.bilibili.com/1")
         appendLine("https://instagram.com/huiguang")
         appendLine("https://twitch.tv/huiguang")

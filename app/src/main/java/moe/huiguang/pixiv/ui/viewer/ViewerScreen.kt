@@ -116,7 +116,6 @@ import coil3.size.Precision
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
-import com.itos.coui.dialog.LoadingDialog
 import com.itos.coui.effect.SpotlightPreset
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.menu.CouiMenuDefaults
@@ -134,7 +133,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.design.icons.LucideThin
+import moe.huiguang.pixiv.data.media.DownloadManager
+import moe.huiguang.pixiv.data.media.DownloadPageTarget
+import moe.huiguang.pixiv.data.media.DownloadWorkRequest
 import moe.huiguang.pixiv.data.media.ImageDownloader
+import moe.huiguang.pixiv.data.media.OfflineIllustRecord
+import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.IllustDetail
 import moe.huiguang.pixiv.data.model.IllustPage
 import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.net.PixivApi
@@ -175,6 +180,7 @@ fun ViewerScreen(
     api: PixivApi,
     cache: ArtworkCache,
     downloads: ImageDownloader,
+    downloadManager: DownloadManager? = null,
     settings: SettingsStore? = null,
     onBack: () -> Unit,
 ) {
@@ -185,15 +191,49 @@ fun ViewerScreen(
     var loading by remember(workId) { mutableStateOf(cached == null) }
     var error by remember(workId) { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    val offlineRevision = downloadManager?.offlineRevision?.collectAsState()?.value ?: 0
+    var offlineRecord by remember(workId) { mutableStateOf<OfflineIllustRecord?>(null) }
+    var offlineChecked by remember(workId) { mutableStateOf(downloadManager == null) }
+
+    LaunchedEffect(workId, offlineRevision) {
+        val offline = downloadManager?.loadOfflineIllust(workId)
+        offlineRecord = offline
+        if (offline != null) {
+            val restoredPages = offline.resolvedPages()
+            if (detail == null) detail = offline.detail
+            if (pages.isEmpty()) {
+                pages = restoredPages
+                cache.put(workId, ArtworkCache.Entry(detail ?: offline.detail, restoredPages))
+            }
+            error = null
+            loading = false
+        }
+        offlineChecked = true
+    }
 
     LaunchedEffect(workId, reloadKey) {
         if (pages.isNotEmpty() && reloadKey == 0) return@LaunchedEffect
-        loading = true
-        error = null
+        val offline = downloadManager?.loadOfflineIllust(workId)
+        if (offline != null) {
+            offlineRecord = offline
+            val restoredPages = offline.resolvedPages()
+            if (detail == null) detail = offline.detail
+            if (pages.isEmpty()) pages = restoredPages
+            cache.put(workId, ArtworkCache.Entry(detail ?: offline.detail, pages))
+            error = null
+            loading = false
+            offlineChecked = true
+            if (reloadKey == 0) return@LaunchedEffect
+        }
+        offlineChecked = true
+        if (pages.isEmpty()) {
+            loading = true
+            error = null
+        }
         runCatching { api.illustPages(workId) }
             .onSuccess { loaded ->
                 if (loaded.isEmpty()) {
-                    error = resources.getString(R.string.error_illust_not_found)
+                    if (pages.isEmpty()) error = resources.getString(R.string.error_illust_not_found)
                 } else {
                     pages = loaded
                     val loadedDetail = detail ?: runCatching { api.illust(workId) }.getOrNull()
@@ -201,10 +241,22 @@ fun ViewerScreen(
                         detail = loadedDetail
                         cache.put(workId, ArtworkCache.Entry(loadedDetail, loaded))
                     }
+                    error = null
                 }
             }
-            .onFailure {
-                error = it.message ?: resources.getString(R.string.error_load_failed)
+            .onFailure { err ->
+                val fallbackOffline = offline ?: downloadManager?.loadOfflineIllust(workId)
+                if (fallbackOffline != null) {
+                    val offlineDetail = detail ?: fallbackOffline.detail
+                    val offlinePages = fallbackOffline.resolvedPages()
+                    offlineRecord = fallbackOffline
+                    detail = offlineDetail
+                    pages = offlinePages
+                    cache.put(workId, ArtworkCache.Entry(offlineDetail, offlinePages))
+                    error = null
+                } else if (pages.isEmpty()) {
+                    error = err.message ?: resources.getString(R.string.error_load_failed)
+                }
             }
         loading = false
     }
@@ -240,6 +292,10 @@ fun ViewerScreen(
         onRetry = { reloadKey++ },
         workId = workId,
         downloads = downloads,
+        downloadManager = downloadManager,
+        offlineRecord = offlineRecord,
+        offlineChecked = offlineChecked,
+        detail = detail,
         settings = settings,
         shareText = shareText,
         onBack = onBack,
@@ -257,6 +313,10 @@ fun ImageViewerContent(
     loading: Boolean,
     workId: String,
     downloads: ImageDownloader,
+    downloadManager: DownloadManager? = null,
+    offlineRecord: OfflineIllustRecord? = null,
+    offlineChecked: Boolean = true,
+    detail: IllustDetail? = null,
     settings: SettingsStore? = null,
     error: String? = null,
     onRetry: (() -> Unit)? = null,
@@ -345,19 +405,28 @@ fun ImageViewerContent(
 
     var zoomed by remember { mutableStateOf(false) }
     var showChrome by rememberSaveable { mutableStateOf(true) }
-    var downloadingProgress by remember { mutableStateOf<String?>(null) }
     var menuExpanded by remember { mutableStateOf(false) }
+    val localPageUris = offlineRecord?.localPageUris.orEmpty()
+    val effectivePages = remember(pages, localPageUris) {
+        if (localPageUris.isEmpty()) pages
+        else pages.mapIndexed { idx, p ->
+            val local = localPageUris[idx]
+            if (local != null) p.copy(originalUrl = local, regularUrl = local, smallUrl = local) else p
+        }
+    }
+    val currentPageDownloaded = currentPage in localPageUris
+    val allPagesDownloaded = effectivePages.isNotEmpty() && effectivePages.indices.all { it in localPageUris }
 
     val decodedSizes = remember(workId) { mutableStateMapOf<Int, IntSize>() }
 
     LaunchedEffect(currentPage, vertical) { zoomed = false }
 
-    // Preload adjacent pages (both direction neighbors) so flipping/scrolling feels instant.
-    LaunchedEffect(currentPage, pages) {
-        if (pages.isEmpty()) return@LaunchedEffect
+    // Preload adjacent pages (both direction neighbors) from resolved local/remote sources once offline check completes.
+    LaunchedEffect(currentPage, effectivePages, offlineChecked) {
+        if (!offlineChecked || effectivePages.isEmpty()) return@LaunchedEffect
         val loader = SingletonImageLoader.get(context)
         listOf(currentPage - 1, currentPage + 1, currentPage + 2).forEach { idx ->
-            pages.getOrNull(idx)?.originalUrl?.let { url ->
+            effectivePages.getOrNull(idx)?.originalUrl?.takeIf { it.isNotBlank() }?.let { url ->
                 loader.enqueue(ImageRequest.Builder(context).data(url).build())
             }
         }
@@ -417,38 +486,99 @@ fun ImageViewerContent(
     fun saveCurrent() {
         val page = pages.getOrNull(currentPage) ?: return
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        scope.launch {
-            val name = ImageDownloader.fileNameFor(page.originalUrl, workId, currentPage)
-            val result = runCatching { downloads.download(context, page.originalUrl, name) }
+        if (downloadManager != null) {
+            val typeLabel = resources.getString(
+                when (detail?.illustType ?: 0) {
+                    1 -> R.string.filter_manga
+                    2 -> R.string.work_type_ugoira
+                    else -> R.string.filter_illust
+                },
+            )
+            val req = DownloadWorkRequest(
+                workId = workId,
+                kind = HistoryEntry.KIND_ILLUST,
+                illustType = detail?.illustType ?: 0,
+                title = detail?.title ?: workId,
+                userName = detail?.userName ?: "",
+                userId = detail?.userId ?: "",
+                thumbUrl = detail?.thumbUrl ?: page.smallUrl.ifBlank { page.regularUrl },
+                xRestrict = detail?.xRestrict ?: 0,
+                aiType = detail?.aiType ?: 0,
+                typeLabel = typeLabel,
+                items = listOf(DownloadPageTarget.RemoteImage(currentPage, page.originalUrl)),
+                offlineIllust = detail,
+                offlinePages = pages,
+            )
+            downloadManager.enqueue(req)
             Toast.makeText(
                 context,
-                resources.getString(
-                    if (result.isSuccess) R.string.viewer_saved else R.string.viewer_save_failed,
-                    result.getOrNull() ?: "",
-                ),
+                resources.getString(R.string.download_task_enqueued),
                 Toast.LENGTH_SHORT,
             ).show()
+        } else {
+            scope.launch {
+                val name = ImageDownloader.fileNameFor(page.originalUrl, workId, currentPage)
+                val result = runCatching { downloads.download(context, page.originalUrl, name) }
+                Toast.makeText(
+                    context,
+                    resources.getString(
+                        if (result.isSuccess) R.string.viewer_saved else R.string.viewer_save_failed,
+                        result.getOrNull() ?: "",
+                    ),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
     }
 
     fun saveAll() {
-        if (pages.isEmpty() || downloadingProgress != null) return
+        if (pages.isEmpty()) return
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        downloadingProgress = resources.getString(R.string.detail_downloading, 0, pages.size)
-        scope.launch {
-            var ok = 0
-            pages.forEachIndexed { index, page ->
-                downloadingProgress = resources.getString(R.string.detail_downloading, index + 1, pages.size)
-                val name = ImageDownloader.fileNameFor(page.originalUrl, workId, index)
-                runCatching { downloads.download(context, page.originalUrl, name) }
-                    .onSuccess { ok++ }
-            }
-            downloadingProgress = null
+        if (downloadManager != null) {
+            val typeLabel = resources.getString(
+                when (detail?.illustType ?: 0) {
+                    1 -> R.string.filter_manga
+                    2 -> R.string.work_type_ugoira
+                    else -> R.string.filter_illust
+                },
+            )
+            val req = DownloadWorkRequest(
+                workId = workId,
+                kind = HistoryEntry.KIND_ILLUST,
+                illustType = detail?.illustType ?: 0,
+                title = detail?.title ?: workId,
+                userName = detail?.userName ?: "",
+                userId = detail?.userId ?: "",
+                thumbUrl = detail?.thumbUrl ?: pages.first().smallUrl.ifBlank { pages.first().regularUrl },
+                xRestrict = detail?.xRestrict ?: 0,
+                aiType = detail?.aiType ?: 0,
+                typeLabel = typeLabel,
+                items = pages.mapIndexed { index, page ->
+                    DownloadPageTarget.RemoteImage(index, page.originalUrl)
+                },
+                offlineIllust = detail,
+                offlinePages = pages,
+            )
+            downloadManager.enqueue(req)
             Toast.makeText(
                 context,
-                resources.getString(R.string.detail_download_done, ok, pages.size),
-                Toast.LENGTH_LONG,
+                resources.getString(R.string.download_task_enqueued),
+                Toast.LENGTH_SHORT,
             ).show()
+        } else {
+            scope.launch {
+                var ok = 0
+                pages.forEachIndexed { index, page ->
+                    val name = ImageDownloader.fileNameFor(page.originalUrl, workId, index)
+                    runCatching { downloads.download(context, page.originalUrl, name) }
+                        .onSuccess { ok++ }
+                }
+                Toast.makeText(
+                    context,
+                    resources.getString(R.string.detail_download_done, ok, pages.size),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
         }
     }
 
@@ -492,20 +622,25 @@ fun ImageViewerContent(
                     .background(canvasBg),
             )
 
-            if (pages.isEmpty() && !loading && error != null && onRetry != null) {
+            if (!offlineChecked || (effectivePages.isEmpty() && loading)) {
+                ViewerLoadingSpinner(
+                    dark = dark,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            } else if (effectivePages.isEmpty() && error != null && onRetry != null) {
                 RetryErrorState(
                     error = error,
                     onRetry = onRetry,
                     backdrop = staticBackdrop,
                 )
-            } else if (pages.isEmpty()) {
+            } else if (effectivePages.isEmpty()) {
                 ViewerLoadingSpinner(
                     dark = dark,
                     modifier = Modifier.align(Alignment.Center),
                 )
-            } else if (pages.size == 1) {
+            } else if (effectivePages.size == 1) {
                 ZoomableImage(
-                    page = pages[0],
+                    page = effectivePages[0],
                     isCurrentPage = true,
                     dark = dark,
                     onZoomChanged = { zoomed = it },
@@ -527,9 +662,9 @@ fun ImageViewerContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     userScrollEnabled = !zoomed,
                 ) {
-                    items(count = pages.size, key = { pages[it].originalUrl }) { index ->
+                    items(count = effectivePages.size, key = { "${it}:${effectivePages[it].originalUrl}" }) { index ->
                         SeamlessPage(
-                            page = pages[index],
+                            page = effectivePages[index],
                             isCurrentPage = index == currentPage,
                             dark = dark,
                             decodedSize = decodedSizes[index],
@@ -546,7 +681,7 @@ fun ImageViewerContent(
                     userScrollEnabled = !zoomed,
                 ) { index ->
                     ZoomableImage(
-                        page = pages[index],
+                        page = effectivePages[index],
                         isCurrentPage = index == pagerState.currentPage,
                         dark = dark,
                         onZoomChanged = { zoomed = it },
@@ -615,14 +750,16 @@ fun ImageViewerContent(
                         onClick = { saveCurrent() },
                         content = {
                             Image(
-                                imageVector = LucideThin.Download,
-                                contentDescription = stringResource(R.string.viewer_save),
-                                colorFilter = ColorFilter.tint(inkColor),
+                                imageVector = if (currentPageDownloaded) LucideThin.Check else LucideThin.Download,
+                                contentDescription = stringResource(
+                                    if (currentPageDownloaded) R.string.detail_action_downloaded else R.string.viewer_save,
+                                ),
+                                colorFilter = ColorFilter.tint(if (currentPageDownloaded) accent else inkColor),
                                 modifier = Modifier.size(22.dp),
                             )
                         },
                     )
-                    if (pages.size > 1) {
+                    if (effectivePages.size > 1) {
                         Spacer(Modifier.width(8.dp))
                         CircleTopBarButton(
                             icon = if (vertical) CouiIcons.Outlined.LayoutSpliced else CouiIcons.Filled.FlipPhone,
@@ -637,7 +774,7 @@ fun ImageViewerContent(
                             staticSurface = true,
                         )
                     }
-                    if (pages.size > 1 || artworkUrl != null) {
+                    if (effectivePages.size > 1 || artworkUrl != null) {
                         Spacer(Modifier.width(8.dp))
                         Box {
                             CircleTopBarButton(
@@ -650,17 +787,31 @@ fun ImageViewerContent(
                                 staticSurface = true,
                             )
                             val menuItems = buildList {
+                                val currentSaveLabel = when {
+                                    currentPageDownloaded && effectivePages.size <= 1 ->
+                                        stringResource(R.string.detail_action_downloaded)
+                                    currentPageDownloaded ->
+                                        stringResource(R.string.viewer_page_downloaded)
+                                    else ->
+                                        stringResource(R.string.viewer_save_current)
+                                }
                                 add(
                                     CouiMenuItem(
                                         value = 0,
-                                        text = stringResource(R.string.viewer_save_current),
+                                        text = currentSaveLabel,
+                                        selected = currentPageDownloaded,
                                     ),
                                 )
-                                if (pages.size > 1) {
+                                if (effectivePages.size > 1) {
                                     add(
                                         CouiMenuItem(
                                             value = 1,
-                                            text = stringResource(R.string.detail_download_all, pages.size),
+                                            text = stringResource(
+                                                if (allPagesDownloaded) R.string.detail_downloaded_all
+                                                else R.string.detail_download_all,
+                                                effectivePages.size,
+                                            ),
+                                            selected = allPagesDownloaded,
                                         ),
                                     )
                                     add(
@@ -679,7 +830,7 @@ fun ImageViewerContent(
                                         CouiMenuItem(
                                             value = 3,
                                             text = stringResource(R.string.detail_open_browser),
-                                            dividerBefore = pages.size > 1 || isNotEmpty(),
+                                            dividerBefore = effectivePages.size > 1 || isNotEmpty(),
                                         ),
                                     )
                                     add(
@@ -699,6 +850,7 @@ fun ImageViewerContent(
                             Menu(
                                 expanded = menuExpanded,
                                 onDismissRequest = { menuExpanded = false },
+                                showSelectionCheckmark = true,
                                 modifier = Modifier.widthIn(min = 176.dp),
                                 offset = DpOffset(0.dp, 8.dp),
                                 style = CouiMenuDefaults.style(dark = dark),
@@ -769,9 +921,9 @@ fun ImageViewerContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    items(pages.size, key = { pages[it].originalUrl }) { index ->
+                    items(effectivePages.size, key = { "${it}:${effectivePages[it].originalUrl}" }) { index ->
                         val selected = index == currentPage
-                        val page = pages[index]
+                        val page = effectivePages[index]
                         Box(
                             Modifier
                                 .width(34.dp)
@@ -805,11 +957,6 @@ fun ImageViewerContent(
             }
         }
     }
-
-    LoadingDialog(
-        visible = downloadingProgress != null,
-        message = downloadingProgress ?: stringResource(R.string.search_loading),
-    )
 }
 
 @Composable

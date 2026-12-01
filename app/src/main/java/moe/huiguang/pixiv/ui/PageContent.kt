@@ -21,6 +21,10 @@ import moe.huiguang.pixiv.ui.dev.DeveloperOptionsScreen
 import moe.huiguang.pixiv.ui.common.PlaceholderScreen
 import moe.huiguang.pixiv.ui.common.comingSoon
 import moe.huiguang.pixiv.ui.detail.DetailScreen
+import moe.huiguang.pixiv.ui.download.DownloadFolderRuleScreen
+import moe.huiguang.pixiv.ui.download.DownloadHistoryScreen
+import moe.huiguang.pixiv.ui.download.DownloadNameFormatScreen
+import moe.huiguang.pixiv.ui.download.DownloadSettingsScreen
 import moe.huiguang.pixiv.ui.history.HistoryScreen
 import moe.huiguang.pixiv.ui.login.LoginScreen
 import moe.huiguang.pixiv.ui.novel.NovelDetailScreen
@@ -66,6 +70,7 @@ fun PageContent(
                     api = container.api,
                     cache = container.novelCache,
                     downloads = container.downloads,
+                    downloadManager = container.downloadManager,
                     engagement = container.engagement,
                     onBack = onBack,
                     onStartReading = { onOpen(Route.Reader(route.id)) },
@@ -84,6 +89,7 @@ fun PageContent(
                     api = container.api,
                     cache = container.artworkCache,
                     downloads = container.downloads,
+                    downloadManager = container.downloadManager,
                     engagement = container.engagement,
                     settings = container.settings,
                     onBack = onBack,
@@ -104,6 +110,7 @@ fun PageContent(
                 api = container.api,
                 cache = container.artworkCache,
                 downloads = container.downloads,
+                downloadManager = container.downloadManager,
                 settings = container.settings,
                 onBack = onBack,
             )
@@ -115,6 +122,7 @@ fun PageContent(
                 settings = container.settings,
                 reading = container.reading,
                 downloads = container.downloads,
+                downloadManager = container.downloadManager,
                 onBack = onBack,
                 onOpenEpisode = { id -> onOpen(Route.Reader(id)) },
                 onOpenSeries = { seriesId, startId ->
@@ -182,12 +190,14 @@ fun PageContent(
 
             Route.Settings -> SettingsScreen(
                 settings = container.settings,
+                downloadManager = container.downloadManager,
                 onBack = onBack,
                 onOpenAbout = { onOpen(Route.About) },
                 onClearCaches = { container.clearCaches() },
                 onOpenContentFilter = { onOpen(Route.ContentFilter) },
                 onOpenQualitySettings = { onOpen(Route.QualitySettings) },
                 onOpenShareFormat = { onOpen(Route.ShareFormat) },
+                onOpenDownloadSettings = { onOpen(Route.DownloadSettings) },
                 onLoggedOut = { container.logout() },
             )
 
@@ -202,6 +212,31 @@ fun PageContent(
             )
 
             Route.ShareFormat -> ShareFormatScreen(
+                settings = container.settings,
+                onBack = onBack,
+            )
+
+            Route.DownloadSettings -> DownloadSettingsScreen(
+                settings = container.settings,
+                downloadManager = container.downloadManager,
+                onBack = onBack,
+                onOpenHistory = { onOpen(Route.DownloadHistory) },
+                onOpenNameFormat = { onOpen(Route.DownloadNameFormat) },
+                onOpenFolderRule = { onOpen(Route.DownloadFolderRule) },
+            )
+
+            Route.DownloadHistory -> DownloadHistoryScreen(
+                settings = container.settings,
+                onBack = onBack,
+                onOpenWork = { kind, id -> onOpen(Route.Detail(kind, id)) },
+            )
+
+            Route.DownloadNameFormat -> DownloadNameFormatScreen(
+                settings = container.settings,
+                onBack = onBack,
+            )
+
+            Route.DownloadFolderRule -> DownloadFolderRuleScreen(
                 settings = container.settings,
                 onBack = onBack,
             )

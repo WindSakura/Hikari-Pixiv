@@ -94,8 +94,9 @@ import moe.huiguang.pixiv.ui.common.openExternalUrl
 import okhttp3.Request
 import org.json.JSONObject
 
-private const val HUIGUANG_REPO_URL = "https://github.com/silorny/Huiguang-Pixiv"
+private const val HIKARI_REPO_URL = "https://github.com/silorny/Hikari-Pixiv"
 private const val TELEGRAM_GROUP_URL = "https://t.me/+PYSc-rhPaWs4Mjhl"
+private const val DISCORD_INVITE_URL = "https://discord.gg/KM2HwUMbNP"
 private const val AUTHOR_GITHUB_HANDLE = "silorny"
 private const val AUTHOR_GITHUB_URL = "https://github.com/silorny"
 private const val AUTHOR_GITHUB_API = "https://api.github.com/users/silorny"
@@ -152,6 +153,7 @@ fun AboutScreen(
     var updateCheckKey by remember { mutableIntStateOf(0) }
     var showRepoDialog by remember { mutableStateOf(false) }
     var showTelegramDialog by remember { mutableStateOf(false) }
+    var showDiscordDialog by remember { mutableStateOf(false) }
     var versionTapCount by remember { mutableIntStateOf(0) }
     var lastVersionTapAt by remember { mutableStateOf(0L) }
     var activeToast by remember { mutableStateOf<Toast?>(null) }
@@ -340,6 +342,17 @@ fun AboutScreen(
                             color = colors.title,
                         )
                     }
+                    Divider()
+                    Item(
+                        onClick = { showDiscordDialog = true },
+                        trailing = { NextChevron() },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.about_discord_group),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
+                        )
+                    }
                 }
                 }
             }
@@ -363,56 +376,87 @@ fun AboutScreen(
         onSkipVersion = { tag -> settings?.setSkippedUpdateTag(tag) },
     )
 
-    Dialog(
+    CommunityLinkDialog(
         visible = showRepoDialog,
-        onDismissRequest = { showRepoDialog = false },
+        onDismiss = { showRepoDialog = false },
         title = stringResource(R.string.about_github_repo),
         message = stringResource(R.string.about_github_dialog_msg),
+        openText = stringResource(R.string.about_github_open_repo),
+        copyText = stringResource(R.string.about_github_copy),
+        copiedToast = stringResource(R.string.about_github_copied),
+        clipLabel = "Hikari-Pixiv",
+        url = HIKARI_REPO_URL,
         material = dialogMaterial,
-        backdrop = windowBackdrop,
-        confirmAction = CouiDialogAction(
-            text = stringResource(R.string.about_github_open_repo),
-            onClick = {
-                showRepoDialog = false
-                openExternalUrl(context, HUIGUANG_REPO_URL)
-            },
-            style = CouiDialogActionStyle.Primary,
-            colors = CouiDialogDefaults.primaryActionColors(CouiTheme.colorScheme.accent),
-        ),
-        dismissAction = CouiDialogAction(
-            text = stringResource(R.string.about_github_copy),
-            onClick = {
-                showRepoDialog = false
-                val cm = context.getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("Huiguang-Pixiv", HUIGUANG_REPO_URL))
-                Toast.makeText(context, resources.getString(R.string.about_github_copied), Toast.LENGTH_SHORT).show()
-            },
-        ),
+        windowBackdrop = windowBackdrop,
     )
 
-    Dialog(
+    CommunityLinkDialog(
         visible = showTelegramDialog,
-        onDismissRequest = { showTelegramDialog = false },
+        onDismiss = { showTelegramDialog = false },
         title = stringResource(R.string.about_telegram_group),
         message = stringResource(R.string.about_telegram_dialog_msg),
+        openText = stringResource(R.string.about_telegram_open),
+        copyText = stringResource(R.string.about_github_copy),
+        copiedToast = stringResource(R.string.about_telegram_copied),
+        clipLabel = "Hikari-Telegram",
+        url = TELEGRAM_GROUP_URL,
         material = dialogMaterial,
+        windowBackdrop = windowBackdrop,
+    )
+
+    CommunityLinkDialog(
+        visible = showDiscordDialog,
+        onDismiss = { showDiscordDialog = false },
+        title = stringResource(R.string.about_discord_group),
+        message = stringResource(R.string.about_discord_dialog_msg),
+        openText = stringResource(R.string.about_discord_open),
+        copyText = stringResource(R.string.about_github_copy),
+        copiedToast = stringResource(R.string.about_discord_copied),
+        clipLabel = "Hikari-Discord",
+        url = DISCORD_INVITE_URL,
+        material = dialogMaterial,
+        windowBackdrop = windowBackdrop,
+    )
+}
+
+@Composable
+private fun CommunityLinkDialog(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    title: String,
+    message: String,
+    openText: String,
+    copyText: String,
+    copiedToast: String,
+    clipLabel: String,
+    url: String,
+    material: com.itos.coui.dialog.CouiDialogMaterial?,
+    windowBackdrop: com.itos.coui.backdrop.CouiBackdrop?,
+) {
+    val context = LocalContext.current
+    Dialog(
+        visible = visible,
+        onDismissRequest = onDismiss,
+        title = title,
+        message = message,
+        material = material,
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
-            text = stringResource(R.string.about_telegram_open),
+            text = openText,
             onClick = {
-                showTelegramDialog = false
-                openExternalUrl(context, TELEGRAM_GROUP_URL)
+                onDismiss()
+                openExternalUrl(context, url)
             },
             style = CouiDialogActionStyle.Primary,
             colors = CouiDialogDefaults.primaryActionColors(CouiTheme.colorScheme.accent),
         ),
         dismissAction = CouiDialogAction(
-            text = stringResource(R.string.about_github_copy),
+            text = copyText,
             onClick = {
-                showTelegramDialog = false
+                onDismiss()
                 val cm = context.getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("Huiguang-Telegram", TELEGRAM_GROUP_URL))
-                Toast.makeText(context, resources.getString(R.string.about_telegram_copied), Toast.LENGTH_SHORT).show()
+                cm?.setPrimaryClip(ClipData.newPlainText(clipLabel, url))
+                Toast.makeText(context, copiedToast, Toast.LENGTH_SHORT).show()
             },
         ),
     )
@@ -496,7 +540,7 @@ private fun AboutAuthorCard(
                 val req = Request.Builder()
                     .url(AUTHOR_GITHUB_API)
                     .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "Huiguang")
+                    .header("User-Agent", "Hikari")
                     .build()
                 AppUpdateService.publicHttp.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext null
@@ -585,6 +629,15 @@ private data class OpenSourceComponent(
 
 private val OpenSourceComponents = listOf(
     OpenSourceComponent(
+        name = "Hikari",
+        licenseShort = "MPL-2.0",
+        licenseAsset = "mpl-2.0",
+        homepageHost = "github.com",
+        homepageUrl = HIKARI_REPO_URL,
+        copyright = "Hikari Contributors",
+        notesRes = R.string.license_hikari_notes,
+    ),
+    OpenSourceComponent(
         name = "COUI-Kit (coui & coui-icons)",
         licenseShort = "MPL-2.0",
         licenseAsset = "mpl-2.0",
@@ -644,7 +697,7 @@ private val OpenSourceComponents = listOf(
         copyright = "JetBrains s.r.o. and The Android Open Source Project",
     ),
     OpenSourceComponent(
-        name = "AndroidX & Jetpack Compose (Core / Window / ExifInterface)",
+        name = "AndroidX & Jetpack Compose (Core / Activity / AppCompat / Collection / DynamicAnimation / Emoji2 / ExifInterface / Graphics Shapes / ProfileInstaller / Startup / Tracing / Window)",
         licenseShort = "Apache-2.0",
         licenseAsset = "apache-2.0",
         homepageHost = "developer.android.com",

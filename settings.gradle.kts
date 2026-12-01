@@ -24,6 +24,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Huiguang"
+rootProject.name = "Hikari"
 include(":app")
 include(":data")

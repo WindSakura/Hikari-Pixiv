@@ -69,12 +69,13 @@ class ShareFormatAndStorageTest {
 
     @Test
     fun `ImageDownloader formats SAF tree URIs into readable paths`() {
-        assertEquals("/storage/emulated/0/Download/", ImageDownloader.formatTreeUriPath(""))
+        assertEquals("/storage/emulated/0/Download/Hikari/", ImageDownloader.formatTreeUriPath(""))
         assertEquals(
-            "/storage/emulated/0/Download/",
+            "/storage/emulated/0/Download/Hikari/",
             ImageDownloader.formatTreeUriPath("content://com.android.externalstorage.documents/tree/primary%3ADownload"),
         )
         assertTrue(ImageDownloader.isDefaultDownloadUri("content://com.android.externalstorage.documents/tree/primary%3ADownload"))
+        assertTrue(ImageDownloader.isDefaultDownloadUri("content://com.android.externalstorage.documents/tree/primary%3ADownload%2FHikari"))
         assertFalse(ImageDownloader.isDefaultDownloadUri("content://com.android.externalstorage.documents/tree/primary%3APictures%2FPixiv"))
         assertEquals(
             "/storage/emulated/0/Pictures/Pixiv/",

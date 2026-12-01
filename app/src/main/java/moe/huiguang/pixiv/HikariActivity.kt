@@ -19,7 +19,7 @@ import androidx.core.view.WindowCompat
 import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import java.util.Locale
 import moe.huiguang.pixiv.data.store.ThemeMode
-import moe.huiguang.pixiv.design.HuiguangTheme
+import moe.huiguang.pixiv.design.HikariTheme
 
 /**
  * Shared host for every Activity in the app: edge-to-edge window plus the COUI
@@ -30,7 +30,7 @@ import moe.huiguang.pixiv.design.HuiguangTheme
  * contains no window-animation override and no back interception, which is what
  * lets the ROM own the task transitions and the predictive back animation.
  */
-abstract class HuiguangActivity : ComponentActivity() {
+abstract class HikariActivity : ComponentActivity() {
 
     private var configRevision by mutableIntStateOf(0)
 
@@ -61,7 +61,7 @@ abstract class HuiguangActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            HuiguangTheme(
+            HikariTheme(
                 darkTheme = dark,
                 contourGlow = state.contourGlow,
             ) {

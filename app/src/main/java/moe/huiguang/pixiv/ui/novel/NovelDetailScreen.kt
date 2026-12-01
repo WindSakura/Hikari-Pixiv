@@ -64,7 +64,6 @@ import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.dialog.CouiDialogDefaults
-import com.itos.coui.dialog.LoadingDialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.layout.CouiPageDefaults
@@ -82,8 +81,12 @@ import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.topappbar.TopAppBarSurface
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.data.media.DownloadManager
+import moe.huiguang.pixiv.data.media.DownloadPageTarget
+import moe.huiguang.pixiv.data.media.DownloadWorkRequest
 import moe.huiguang.pixiv.data.media.ImageDownloader
 import moe.huiguang.pixiv.data.model.CaptionTarget
+import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.NovelBlocks
 import moe.huiguang.pixiv.data.model.NovelDetail
 import moe.huiguang.pixiv.data.model.ShareFormatter
@@ -124,6 +127,7 @@ fun NovelDetailScreen(
     api: PixivApi,
     cache: NovelCache,
     downloads: ImageDownloader,
+    downloadManager: DownloadManager? = null,
     engagement: EngagementRepository,
     onBack: () -> Unit,
     onStartReading: () -> Unit,
@@ -214,14 +218,35 @@ fun NovelDetailScreen(
 
     LaunchedEffect(novelId, reloadKey) {
         if (novel != null && reloadKey == 0) return@LaunchedEffect
-        loading = true
-        error = null
+        val offline = downloadManager?.loadOfflineNovel(novelId)
+        if (offline != null && novel == null) {
+            cache.put(novelId, offline.detail)
+            novel = offline.detail
+            error = null
+            loading = false
+        }
+        if (novel == null) {
+            loading = true
+            error = null
+        }
         runCatching { api.novel(novelId) ?: error(resources.getString(R.string.error_novel_not_found)) }
             .onSuccess {
                 cache.put(novelId, it)
                 novel = it
+                error = null
             }
-            .onFailure { error = it.message ?: resources.getString(R.string.error_load_failed) }
+            .onFailure { err ->
+                val fallbackOffline = offline ?: downloadManager?.loadOfflineNovel(novelId)
+                if (fallbackOffline != null) {
+                    if (novel == null) {
+                        cache.put(novelId, fallbackOffline.detail)
+                        novel = fallbackOffline.detail
+                    }
+                    error = null
+                } else if (novel == null) {
+                    error = err.message ?: resources.getString(R.string.error_load_failed)
+                }
+            }
         loading = false
     }
 
@@ -310,27 +335,50 @@ fun NovelDetailScreen(
 
     fun exportTxt() {
         val work = current ?: return
-        exporting = true
-        scope.launch {
-            val body = NovelBlocks.toPlainText(
-                NovelBlocks.build(work.content, work.embeddedImages),
+        val body = NovelBlocks.toPlainText(
+            NovelBlocks.build(work.content, work.embeddedImages),
+        )
+        val header = buildString {
+            append(work.title).append('\n')
+            append(resources.getString(R.string.novel_export_author_line, work.userName)).append('\n')
+            append("https://www.pixiv.net/novel/show.php?id=").append(work.id).append("\n\n")
+        }
+        if (downloadManager != null) {
+            val req = DownloadWorkRequest(
+                workId = work.id,
+                kind = HistoryEntry.KIND_NOVEL,
+                illustType = 0,
+                title = work.title,
+                userName = work.userName,
+                userId = work.userId,
+                thumbUrl = work.coverUrl,
+                xRestrict = work.xRestrict,
+                aiType = work.aiType,
+                typeLabel = resources.getString(R.string.filter_novel),
+                items = listOf(DownloadPageTarget.TextFile(0, header + body)),
+                offlineNovel = work,
             )
-            val header = buildString {
-                append(work.title).append('\n')
-                append(resources.getString(R.string.novel_export_author_line, work.userName)).append('\n')
-                append("https://www.pixiv.net/novel/show.php?id=").append(work.id).append("\n\n")
-            }
-            val name = ImageDownloader.safeName("pixiv_novel_${work.id}_${work.title}.txt", "pixiv_novel_${work.id}.txt")
-            val result = runCatching { downloads.saveText(context, name, header + body) }
-            exporting = false
+            downloadManager.enqueue(req)
             Toast.makeText(
                 context,
-                resources.getString(
-                    if (result.isSuccess) R.string.viewer_saved else R.string.viewer_save_failed,
-                    result.getOrNull() ?: "",
-                ),
-                Toast.LENGTH_LONG,
+                resources.getString(R.string.download_task_enqueued),
+                Toast.LENGTH_SHORT,
             ).show()
+        } else {
+            exporting = true
+            scope.launch {
+                val name = ImageDownloader.safeName("pixiv_novel_${work.id}_${work.title}.txt", "pixiv_novel_${work.id}.txt")
+                val res = runCatching { downloads.saveText(context, name, header + body) }
+                exporting = false
+                Toast.makeText(
+                    context,
+                    resources.getString(
+                        if (res.isSuccess) R.string.viewer_saved else R.string.viewer_save_failed,
+                        res.getOrNull() ?: "",
+                    ),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
         }
     }
 
@@ -504,11 +552,6 @@ fun NovelDetailScreen(
             )
         }
     }
-
-    LoadingDialog(
-        visible = exporting,
-        message = stringResource(R.string.novel_exporting),
-    )
 
     pendingExternalUrl?.let { url ->
         ExternalLinkConfirmDialog(

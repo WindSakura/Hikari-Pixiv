@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.DpOffset
@@ -71,6 +72,7 @@ import moe.huiguang.pixiv.design.components.WorkRowBody
 import moe.huiguang.pixiv.design.components.dismissSwipeOnOutsideTap
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
+import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
 import moe.huiguang.pixiv.ui.common.workMeta
 
 /**
@@ -148,14 +150,16 @@ fun HistoryScreen(
         }
     }
 
+    val density = LocalDensity.current
     fun scrollHistoryToTop(targetPage: Int = filter) {
         autoScrollingToTop = true
         scrollTopActive = false
         scope.launch {
             try {
-                val list = listStates[targetPage]
-                if (list.firstVisibleItemIndex > 12) list.scrollToItem(12)
-                list.animateScrollToItem(0)
+                smoothScrollListToTop(
+                    listState = listStates[targetPage],
+                    densityPx = density.density,
+                )
             } finally {
                 autoScrollingToTop = false
             }
@@ -337,6 +341,7 @@ fun HistoryScreen(
                     Menu(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
+                        showSelectionCheckmark = true,
                         headerText = stringResource(R.string.search_menu_category_header),
                         headerTextAlign = TextAlign.Start,
                         modifier = Modifier.widthIn(min = 168.dp),

@@ -74,9 +74,9 @@ fun SeriesScreen(
             val content = runCatching { api.novelSeriesContent(seriesId) }.getOrNull()
             if (!content?.episodes.isNullOrEmpty()) {
                 episodes = content.episodes
-            } else {
+            } else if (startId.isNotBlank()) {
                 // If the batch endpoint refuses (limit/region), fall back to the
-                // prev/next walk so the list still opens.
+                // prev/next walk so the list still opens when a starting work ID is known.
                 episodes = runCatching {
                     api.seriesEpisodes(
                         seriesId = seriesId,

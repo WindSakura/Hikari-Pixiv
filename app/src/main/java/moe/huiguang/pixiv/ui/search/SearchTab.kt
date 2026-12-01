@@ -93,6 +93,7 @@ import moe.huiguang.pixiv.design.components.SwipeRevealState
 import moe.huiguang.pixiv.design.components.WorkRowBody
 import moe.huiguang.pixiv.design.components.dismissSwipeOnOutsideTap
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
 import moe.huiguang.pixiv.ui.common.workMeta
 import moe.huiguang.pixiv.ui.history.matchesHistoryFilter
 
@@ -288,6 +289,7 @@ fun SearchTopBar(
                             Menu(
                                 expanded = menuExpanded,
                                 onDismissRequest = { menuExpanded = false },
+                                showSelectionCheckmark = true,
                                 headerText = stringResource(R.string.search_menu_category_header),
                                 headerTextAlign = TextAlign.Start,
                                 modifier = Modifier.widthIn(min = 168.dp),
@@ -390,6 +392,7 @@ fun SearchTab(
     tabState: SearchTabState = rememberSearchTabState(),
     staticBackdrop: CouiBackdrop,
     scrollToTopTick: Int = 0,
+    onScrollToTopFinished: () -> Unit = {},
     onOpenHistory: (HistoryEntry) -> Unit,
 ) {
     val dark = CouiTheme.isDark
@@ -397,6 +400,7 @@ fun SearchTab(
     val windowBackdrop = rememberCouiWindowBackdrop()
     val effectDark = isDarkBackdrop(colors.background)
     val state by settings.state.collectAsState()
+    val density = LocalDensity.current
     val filter = tabState.filter
     val swipeController = remember { SwipeRevealState() }
     val scrollState = tabState.scrollState
@@ -407,7 +411,13 @@ fun SearchTab(
         if (scrollState.isScrollInProgress) swipeController.close()
     }
     LaunchedEffect(scrollToTopTick) {
-        if (scrollToTopTick > 0) scrollState.animateScrollToItem(0)
+        if (scrollToTopTick > 0) {
+            try {
+                smoothScrollListToTop(scrollState, density.density)
+            } finally {
+                onScrollToTopFinished()
+            }
+        }
     }
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()

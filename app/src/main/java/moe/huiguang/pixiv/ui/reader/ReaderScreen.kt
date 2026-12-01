@@ -157,7 +157,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.data.media.DownloadManager
+import moe.huiguang.pixiv.data.media.DownloadPageTarget
+import moe.huiguang.pixiv.data.media.DownloadWorkRequest
 import moe.huiguang.pixiv.data.media.ImageDownloader
+import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.CaptionTarget
 import moe.huiguang.pixiv.data.model.IllustPage
 import moe.huiguang.pixiv.data.model.NovelBlock
@@ -262,6 +266,7 @@ fun ReaderScreen(
     settings: SettingsStore,
     reading: ReadingStore,
     downloads: ImageDownloader,
+    downloadManager: DownloadManager? = null,
     onBack: () -> Unit,
     onOpenEpisode: (String) -> Unit = {},
     onOpenSeries: (String, String) -> Unit = { _, _ -> },
@@ -281,7 +286,7 @@ fun ReaderScreen(
     val accent = CouiTheme.colorScheme.accent
 
     // Keep screen on and ensure status bar icons match the active paper canvas
-    // (SideEffect overrides HuiguangActivity's theme-level status bar pass).
+    // (SideEffect overrides HikariActivity's theme-level status bar pass).
     SideEffect {
         val window = context.findActivity()?.window ?: return@SideEffect
         WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !palette.dark
@@ -303,13 +308,30 @@ fun ReaderScreen(
 
     LaunchedEffect(novelId, reloadKey) {
         if (novel != null && reloadKey == 0) return@LaunchedEffect
+        val offline = downloadManager?.loadOfflineNovel(novelId)
+        if (offline != null && novel == null) {
+            cache.put(novelId, offline.detail)
+            novel = offline.detail
+            error = null
+        }
         error = null
         runCatching { api.novel(novelId) ?: error(resources.getString(R.string.error_novel_not_found)) }
             .onSuccess {
                 cache.put(novelId, it)
                 novel = it
             }
-            .onFailure { error = it.message ?: resources.getString(R.string.error_load_failed) }
+            .onFailure { err ->
+                val fallback = offline ?: downloadManager?.loadOfflineNovel(novelId)
+                if (fallback != null) {
+                    if (novel == null) {
+                        cache.put(novelId, fallback.detail)
+                        novel = fallback.detail
+                    }
+                    error = null
+                } else if (novel == null) {
+                    error = err.message ?: resources.getString(R.string.error_load_failed)
+                }
+            }
     }
 
     val work = novel
@@ -1094,28 +1116,51 @@ fun ReaderScreen(
                 onOpenSeries = { series?.let { onOpenSeries(it.seriesId, work.id) } },
                 onExport = {
                     if (exporting) return@ReaderTopBar
-                    exporting = true
-                    scope.launch {
-                        val body = NovelBlocks.toPlainText(blocks)
-                        val header = buildString {
-                            append(work.title).append('\n')
-                            append(resources.getString(R.string.novel_export_author_line, work.userName)).append('\n')
-                            append(PixivApi.NOVEL_PAGE_URL).append(work.id).append("\n\n")
-                        }
-                        val name = ImageDownloader.safeName(
-                            "pixiv_novel_${work.id}_${work.title}.txt",
-                            "pixiv_novel_${work.id}.txt",
+                    val body = NovelBlocks.toPlainText(blocks)
+                    val header = buildString {
+                        append(work.title).append('\n')
+                        append(resources.getString(R.string.novel_export_author_line, work.userName)).append('\n')
+                        append(PixivApi.NOVEL_PAGE_URL).append(work.id).append("\n\n")
+                    }
+                    if (downloadManager != null) {
+                        val req = DownloadWorkRequest(
+                            workId = work.id,
+                            kind = HistoryEntry.KIND_NOVEL,
+                            illustType = 0,
+                            title = work.title,
+                            userName = work.userName,
+                            userId = work.userId,
+                            thumbUrl = work.coverUrl,
+                            xRestrict = work.xRestrict,
+                            aiType = work.aiType,
+                            typeLabel = resources.getString(R.string.filter_novel),
+                            items = listOf(DownloadPageTarget.TextFile(0, header + body)),
+                            offlineNovel = work,
                         )
-                        val result = runCatching { downloads.saveText(context, name, header + body) }
-                        exporting = false
+                        downloadManager.enqueue(req)
                         Toast.makeText(
                             context,
-                            resources.getString(
-                                if (result.isSuccess) R.string.viewer_saved else R.string.viewer_save_failed,
-                                result.getOrNull() ?: "",
-                            ),
+                            resources.getString(R.string.download_task_enqueued),
                             Toast.LENGTH_SHORT,
                         ).show()
+                    } else {
+                        exporting = true
+                        scope.launch {
+                            val name = ImageDownloader.safeName(
+                                "pixiv_novel_${work.id}_${work.title}.txt",
+                                "pixiv_novel_${work.id}.txt",
+                            )
+                            val result = runCatching { downloads.saveText(context, name, header + body) }
+                            exporting = false
+                            Toast.makeText(
+                                context,
+                                resources.getString(
+                                    if (result.isSuccess) R.string.viewer_saved else R.string.viewer_save_failed,
+                                    result.getOrNull() ?: "",
+                                ),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                     }
                 },
             )

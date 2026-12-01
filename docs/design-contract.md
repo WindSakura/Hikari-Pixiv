@@ -1,7 +1,7 @@
 # 绘光 · COUI 设计契约（P0）
 
 > 状态：P0 交付物，待验收。后续所有 UI 代码以本文件为准；改动先改这里，再改代码。
-> 参考实现：`refs/coui-kit`（只读克隆，`git clone --depth 1`，对应 0.0.1-alpha23）。
+> 参考实现：`refs/coui-kit`（只读克隆，`git clone --depth 1`，对应 0.0.1-alpha24）。
 
 ---
 
@@ -9,8 +9,8 @@
 
 | 项 | 值 | 依据 |
 | --- | --- | --- |
-| COUI | `com.github.itoseo.coui-kit:coui:0.0.1-alpha23` | JitPack release |
-| COUI 图标 | `com.github.itoseo.coui-kit:coui-icons:0.0.1-alpha23` | 同版本发布 |
+| COUI | `com.github.itoseo.coui-kit:coui:0.0.1-alpha24` | JitPack release |
+| COUI 图标 | `com.github.itoseo.coui-kit:coui-icons:0.0.1-alpha24` | 同版本发布 |
 | 不用 | `coui-material3` | 纯 COUI，不引 Material 3 |
 | AGP / Gradle | 9.4.1 / 9.8.0 | 库要求 AGP ≥ 9.1.0 |
 | Kotlin / Compose 编译器 | 2.4.20 / 2.4.20 | 与库基线一致 |

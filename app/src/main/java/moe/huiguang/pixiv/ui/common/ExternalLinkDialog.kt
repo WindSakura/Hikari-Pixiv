@@ -1,10 +1,14 @@
 package moe.huiguang.pixiv.ui.common
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -131,8 +135,72 @@ internal fun openExternalUrl(context: Context, url: String) {
         return
     }
     runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, parsed))
+        val viewIntent = Intent(Intent.ACTION_VIEW, parsed).addCategory(Intent.CATEGORY_BROWSABLE)
+        val pm = context.packageManager
+        val externalTargets = queryExternalViewTargets(pm, viewIntent, context.packageName)
+        val defaultBrowserPkg = resolveDefaultBrowserPackage(pm, scheme, context.packageName)
+        val targetIntent = when {
+            defaultBrowserPkg != null && externalTargets.any { it.activityInfo.packageName == defaultBrowserPkg } -> {
+                Intent(viewIntent).setPackage(defaultBrowserPkg)
+            }
+            externalTargets.size == 1 -> {
+                val info = externalTargets.first().activityInfo
+                Intent(viewIntent).setComponent(ComponentName(info.packageName, info.name))
+            }
+            externalTargets.isNotEmpty() -> {
+                Intent.createChooser(viewIntent, null).apply {
+                    putExtra(
+                        Intent.EXTRA_EXCLUDE_COMPONENTS,
+                        arrayOf(ComponentName(context.packageName, EXTERNAL_LINK_ACTIVITY)),
+                    )
+                }
+            }
+            defaultBrowserPkg != null -> {
+                Intent(viewIntent).setPackage(defaultBrowserPkg)
+            }
+            else -> {
+                Intent.createChooser(viewIntent, null).apply {
+                    putExtra(
+                        Intent.EXTRA_EXCLUDE_COMPONENTS,
+                        arrayOf(ComponentName(context.packageName, EXTERNAL_LINK_ACTIVITY)),
+                    )
+                }
+            }
+        }
+        if (context !is Activity) targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(targetIntent)
     }.onFailure {
         Toast.makeText(context, context.getString(R.string.action_failed), Toast.LENGTH_SHORT).show()
     }
+}
+
+private const val EXTERNAL_LINK_ACTIVITY = "moe.huiguang.pixiv.nav.ExternalAppLinkAlias"
+
+private fun queryExternalViewTargets(
+    pm: PackageManager,
+    intent: Intent,
+    ownPackage: String,
+) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+} else {
+    @Suppress("DEPRECATION")
+    pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+}.filter { it.activityInfo?.packageName != null && it.activityInfo.packageName != ownPackage }
+
+private fun resolveDefaultBrowserPackage(
+    pm: PackageManager,
+    scheme: String,
+    ownPackage: String,
+): String? {
+    val probe = Intent(Intent.ACTION_VIEW, Uri.parse("$scheme://example.com"))
+        .addCategory(Intent.CATEGORY_BROWSABLE)
+    val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        pm.resolveActivity(probe, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)
+    } ?: return null
+    val pkg = resolved.activityInfo?.packageName ?: return null
+    if (pkg == ownPackage || pkg == "android" || pkg.startsWith("com.android.internal.")) return null
+    return pkg
 }

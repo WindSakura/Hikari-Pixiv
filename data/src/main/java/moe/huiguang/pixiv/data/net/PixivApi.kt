@@ -130,6 +130,15 @@ class PixivApi(
         return allowLoopbackTestHost && baseHost != null && host == baseHost
     }
 
+    private fun isAllowedOutboundHost(request: Request): Boolean {
+        if (isAllowedPixivHost(request)) return true
+        val host = request.url.host.lowercase()
+        if (host == "pixiv.me" || host.endsWith(".pixiv.me")) {
+            return request.isHttps
+        }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1"
+    }
+
     private fun isCookieAllowed(request: Request): Boolean {
         val host = request.url.host.lowercase()
         if (isPixivCookieHost(host)) {
@@ -160,6 +169,9 @@ class PixivApi(
             val isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1"
             if (!request.isHttps && !isLoopback) {
                 throw IOException("Blocked cleartext HTTP request")
+            }
+            if (!isAllowedOutboundHost(request)) {
+                throw IOException("Blocked non-official host: $host")
             }
             val builder = request.newBuilder()
             if (!isAllowedPixivHost(request)) {
@@ -886,7 +898,7 @@ class PixivApi(
 
     private fun logApi(msg: String) {
         if (!debugLogging) return
-        runCatching { android.util.Log.d("HuiguangApi", msg) }
+        runCatching { android.util.Log.d("HikariApi", msg) }
     }
 
     private suspend fun csrfToken(forceRefresh: Boolean = false): String? {
@@ -2215,6 +2227,57 @@ class PixivApi(
                 if (value.isNotEmpty()) add(value)
             }
         }
+    }
+
+    private val noRedirectClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
+    /**
+     * Resolves a `https://pixiv.me/...` short link by inspecting redirect hops
+     * without attaching Pixiv cookies or leaking headers, returning the first
+     * non-short-link destination URL if any.
+     */
+    suspend fun resolvePixivShortUrl(shortUrl: String): String? {
+        var current = shortUrl.toHttpUrlOrNull() ?: return null
+        val initialHost = current.host.lowercase()
+        val isPixivMe = initialHost == "pixiv.me" || initialHost == "www.pixiv.me"
+        val isTestHost = allowLoopbackTestHost && baseHost != null && initialHost == baseHost
+        if (!isPixivMe && !isTestHost) return null
+        if (!current.isHttps && !isTestHost) return null
+
+        repeat(5) {
+            val headReq = Request.Builder().url(current).head().build()
+            var response = noRedirectClient.newCall(headReq).await()
+            var code = response.code
+            var location = response.header("Location")
+            response.close()
+
+            if (code == 405 || (code in 300..399 && location.isNullOrBlank())) {
+                val getReq = Request.Builder().url(current).get().build()
+                response = noRedirectClient.newCall(getReq).await()
+                code = response.code
+                location = response.header("Location")
+                response.close()
+            }
+
+            if (code !in 300..399 || location.isNullOrBlank()) {
+                return null
+            }
+            val next = current.resolve(location) ?: return null
+            if (!next.isHttps && !allowLoopbackTestHost) return null
+            current = next
+            val nextHost = current.host.lowercase()
+            val stillShortLink = nextHost == "pixiv.me" || nextHost == "www.pixiv.me" ||
+                (allowLoopbackTestHost && nextHost == baseHost)
+            if (!stillShortLink) {
+                return current.toString()
+            }
+        }
+        return null
     }
 
     // -------------------------------------------------------------- transport

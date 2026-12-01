@@ -17,6 +17,10 @@ sealed interface Route {
     data object ContentFilter : Route
     data object QualitySettings : Route
     data object ShareFormat : Route
+    data object DownloadSettings : Route
+    data object DownloadHistory : Route
+    data object DownloadNameFormat : Route
+    data object DownloadFolderRule : Route
     data object History : Route
     data object Bookmarks : Route
     data object About : Route
@@ -63,6 +67,10 @@ object RouteCodec {
         Route.ContentFilter -> "contentfilter"
         Route.QualitySettings -> "qualitysettings"
         Route.ShareFormat -> "shareformat"
+        Route.DownloadSettings -> "downloadsettings"
+        Route.DownloadHistory -> "downloadhistory"
+        Route.DownloadNameFormat -> "downloadnameformat"
+        Route.DownloadFolderRule -> "downloadfolderrule"
         Route.History -> "history"
         Route.Bookmarks -> "bookmarks"
         Route.About -> "about"
@@ -92,6 +100,10 @@ object RouteCodec {
             "contentfilter" -> Route.ContentFilter
             "qualitysettings" -> Route.QualitySettings
             "shareformat" -> Route.ShareFormat
+            "downloadsettings" -> Route.DownloadSettings
+            "downloadhistory" -> Route.DownloadHistory
+            "downloadnameformat" -> Route.DownloadNameFormat
+            "downloadfolderrule" -> Route.DownloadFolderRule
             "history" -> Route.History
             "bookmarks" -> Route.Bookmarks
             "about" -> Route.About
@@ -136,7 +148,8 @@ object RouteCodec {
                 val kind = decodeComponent(parts[1])
                 val seriesId = decodeComponent(parts[2])
                 val startId = decodeComponent(parts[3])
-                if (isValidWorkKind(kind) && isNumericId(seriesId) && isNumericId(startId)) {
+                val validStart = isNumericId(startId) || (kind == "novel" && startId.isEmpty())
+                if (isValidWorkKind(kind) && isNumericId(seriesId) && validStart) {
                     Route.Series(kind, seriesId, startId)
                 } else {
                     null

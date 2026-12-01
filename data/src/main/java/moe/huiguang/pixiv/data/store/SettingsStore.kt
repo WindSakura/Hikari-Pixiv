@@ -3,6 +3,8 @@ package moe.huiguang.pixiv.data.store
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import moe.huiguang.pixiv.data.media.DownloadFolderRule
+import moe.huiguang.pixiv.data.media.DownloadHistoryRecord
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.net.Session
 import moe.huiguang.pixiv.data.net.SessionHolder
@@ -16,6 +18,7 @@ enum class AppLanguage(val tag: String) {
     SIMPLIFIED_CHINESE("zh-CN"),
     TRADITIONAL_CHINESE_HK("zh-HK"),
     ENGLISH("en"),
+    JAPANESE("ja"),
     ;
 
     companion object {
@@ -146,6 +149,13 @@ data class SettingsState(
     val history: List<HistoryEntry> = emptyList(),
     val favoriteTags: List<String> = emptyList(),
     val downloadTreeUri: String = "",
+    val downloadNameFormat: String = "",
+    val downloadAutoFolder: Boolean = true,
+    val downloadFolderRule: DownloadFolderRule = DownloadFolderRule.BY_ARTIST_WORK,
+    val downloadConcurrency: Int = 3,
+    val downloadHistory: List<DownloadHistoryRecord> = emptyList(),
+    val processTextEnabled: Boolean = true,
+    val externalAppLinksEnabled: Boolean = true,
     val workShareFormat: String = "",
     val authorShareFormat: String = "",
     val skippedUpdateTag: String = "",
@@ -271,6 +281,43 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(downloadTreeUri = cleaned)
     }
 
+    fun setProcessTextEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_PROCESS_TEXT_ENABLED, enabled)
+        _state.value = _state.value.copy(processTextEnabled = enabled)
+    }
+
+    fun setExternalAppLinksEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_EXTERNAL_APP_LINKS_ENABLED, enabled)
+        _state.value = _state.value.copy(externalAppLinksEnabled = enabled)
+    }
+
+    fun setDownloadNameFormat(template: String) {
+        if (template.isEmpty()) store.remove(KEY_DOWNLOAD_NAME_FORMAT)
+        else store.putString(KEY_DOWNLOAD_NAME_FORMAT, template)
+        _state.value = _state.value.copy(downloadNameFormat = template)
+    }
+
+    fun resetDownloadNameFormat() {
+        store.remove(KEY_DOWNLOAD_NAME_FORMAT)
+        _state.value = _state.value.copy(downloadNameFormat = "")
+    }
+
+    fun setDownloadAutoFolder(enabled: Boolean) {
+        store.putBoolean(KEY_DOWNLOAD_AUTO_FOLDER, enabled)
+        _state.value = _state.value.copy(downloadAutoFolder = enabled)
+    }
+
+    fun setDownloadFolderRule(rule: DownloadFolderRule) {
+        store.putString(KEY_DOWNLOAD_FOLDER_RULE, rule.key)
+        _state.value = _state.value.copy(downloadFolderRule = rule)
+    }
+
+    fun setDownloadConcurrency(count: Int) {
+        val clamped = count.coerceIn(MIN_DOWNLOAD_CONCURRENCY, MAX_DOWNLOAD_CONCURRENCY)
+        store.putString(KEY_DOWNLOAD_CONCURRENCY, clamped.toString())
+        _state.value = _state.value.copy(downloadConcurrency = clamped)
+    }
+
     fun setWorkShareFormat(template: String) {
         if (template.isEmpty()) store.remove(KEY_WORK_SHARE_FORMAT)
         else store.putString(KEY_WORK_SHARE_FORMAT, template)
@@ -372,6 +419,26 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(history = emptyList())
     }
 
+    fun recordDownloadHistory(entry: DownloadHistoryRecord) {
+        val next = (listOf(entry) + _state.value.downloadHistory.filterNot { it.id == entry.id })
+            .take(MAX_DOWNLOAD_HISTORY)
+        store.putString(KEY_DOWNLOAD_HISTORY, encodeDownloadHistory(next))
+        _state.value = _state.value.copy(downloadHistory = next)
+    }
+
+    fun removeDownloadHistory(id: String) {
+        val next = _state.value.downloadHistory.filterNot { it.id == id }
+        if (next.size == _state.value.downloadHistory.size) return
+        if (next.isEmpty()) store.remove(KEY_DOWNLOAD_HISTORY)
+        else store.putString(KEY_DOWNLOAD_HISTORY, encodeDownloadHistory(next))
+        _state.value = _state.value.copy(downloadHistory = next)
+    }
+
+    fun clearDownloadHistory() {
+        store.remove(KEY_DOWNLOAD_HISTORY)
+        _state.value = _state.value.copy(downloadHistory = emptyList())
+    }
+
     /** Toggles bookmarking [tag] locally; returns `true` when [tag] is now favorited. */
     fun toggleFavoriteTag(tag: String): Boolean {
         val normalized = tag.trim()
@@ -423,6 +490,14 @@ class SettingsStore(private val store: KeyValueStore) {
             history = loadHistory(),
             favoriteTags = loadStringList(KEY_FAVORITE_TAGS),
             downloadTreeUri = store.getString(KEY_DOWNLOAD_TREE_URI).orEmpty(),
+            downloadNameFormat = store.getString(KEY_DOWNLOAD_NAME_FORMAT).orEmpty(),
+            downloadAutoFolder = store.getBoolean(KEY_DOWNLOAD_AUTO_FOLDER, true),
+            downloadFolderRule = DownloadFolderRule.fromKey(store.getString(KEY_DOWNLOAD_FOLDER_RULE)),
+            downloadConcurrency = store.getString(KEY_DOWNLOAD_CONCURRENCY)?.toIntOrNull()
+                ?.coerceIn(MIN_DOWNLOAD_CONCURRENCY, MAX_DOWNLOAD_CONCURRENCY) ?: DEFAULT_DOWNLOAD_CONCURRENCY,
+            downloadHistory = loadDownloadHistory(),
+            processTextEnabled = store.getBoolean(KEY_PROCESS_TEXT_ENABLED, true),
+            externalAppLinksEnabled = store.getBoolean(KEY_EXTERNAL_APP_LINKS_ENABLED, true),
             workShareFormat = store.getString(KEY_WORK_SHARE_FORMAT).orEmpty(),
             authorShareFormat = store.getString(KEY_AUTHOR_SHARE_FORMAT).orEmpty(),
             skippedUpdateTag = store.getString(KEY_SKIPPED_UPDATE_TAG).orEmpty(),
@@ -504,6 +579,82 @@ class SettingsStore(private val store: KeyValueStore) {
         }
     }
 
+    private fun loadDownloadHistory(): List<DownloadHistoryRecord> {
+        val raw = store.getString(KEY_DOWNLOAD_HISTORY) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val o = array.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    val workId = o.optString("workId")
+                    if (id.isEmpty() || workId.isEmpty()) continue
+                    add(
+                        DownloadHistoryRecord(
+                            id = id,
+                            workId = workId,
+                            kind = o.optString("kind", HistoryEntry.KIND_ILLUST),
+                            illustType = o.optInt("type", 0),
+                            title = o.optString("title"),
+                            userName = o.optString("user"),
+                            userId = o.optString("uid"),
+                            thumbUrl = o.optString("thumb"),
+                            xRestrict = o.optInt("xr", 0),
+                            aiType = o.optInt("ai", 0),
+                            completedCount = o.optInt("done", 0),
+                            totalCount = o.optInt("total", 0),
+                            status = o.optString("status", DownloadHistoryRecord.STATUS_COMPLETED),
+                            savedUris = stringListFromJson(o.optJSONArray("uris")),
+                            lastPath = o.optString("path"),
+                            error = o.optString("error"),
+                            createdAt = o.optLong("at"),
+                        ),
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun encodeDownloadHistory(entries: List<DownloadHistoryRecord>): String {
+        val array = JSONArray()
+        entries.forEach { e ->
+            array.put(
+                JSONObject().apply {
+                    put("id", e.id)
+                    put("workId", e.workId)
+                    put("kind", e.kind)
+                    put("type", e.illustType)
+                    put("title", e.title)
+                    put("user", e.userName)
+                    if (e.userId.isNotEmpty()) put("uid", e.userId)
+                    if (e.thumbUrl.isNotEmpty()) put("thumb", e.thumbUrl)
+                    if (e.xRestrict != 0) put("xr", e.xRestrict)
+                    if (e.aiType != 0) put("ai", e.aiType)
+                    put("done", e.completedCount)
+                    put("total", e.totalCount)
+                    put("status", e.status)
+                    if (e.savedUris.isNotEmpty()) put("uris", JSONArray().apply { e.savedUris.forEach(::put) })
+                    if (e.lastPath.isNotEmpty()) put("path", e.lastPath)
+                    if (e.error.isNotEmpty()) put("error", e.error)
+                    put("at", e.createdAt)
+                },
+            )
+        }
+        return array.toString()
+    }
+
+    private fun stringListFromJson(array: JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val value = array.optString(i)
+                if (value.isNotEmpty()) add(value)
+            }
+        }
+    }
+
     private fun encodeStringList(items: List<String>): String =
         JSONArray().apply { items.forEach { put(it) } }.toString()
 
@@ -526,6 +677,13 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_HISTORY = "history"
         private const val KEY_FAVORITE_TAGS = "favorite_tags"
         private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
+        private const val KEY_DOWNLOAD_NAME_FORMAT = "download_name_format"
+        private const val KEY_DOWNLOAD_AUTO_FOLDER = "download_auto_folder"
+        private const val KEY_DOWNLOAD_FOLDER_RULE = "download_folder_rule"
+        private const val KEY_DOWNLOAD_CONCURRENCY = "download_concurrency"
+        private const val KEY_DOWNLOAD_HISTORY = "download_history"
+        private const val KEY_PROCESS_TEXT_ENABLED = "process_text_enabled"
+        private const val KEY_EXTERNAL_APP_LINKS_ENABLED = "external_app_links_enabled"
         private const val KEY_WORK_SHARE_FORMAT = "work_share_format"
         private const val KEY_AUTHOR_SHARE_FORMAT = "author_share_format"
         private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
@@ -538,13 +696,18 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_VIEWER_VERTICAL = "viewer_vertical"
         private const val KEY_DEVELOPER_MODE = "developer_mode"
         private const val MAX_HISTORY = 60
+        private const val MAX_DOWNLOAD_HISTORY = 200
+        const val MIN_DOWNLOAD_CONCURRENCY = 1
+        const val MAX_DOWNLOAD_CONCURRENCY = 5
+        const val DEFAULT_DOWNLOAD_CONCURRENCY = 3
         private const val MIN_FONT = 13
         private const val MAX_FONT = 23
         private const val MIN_LINE_SPACING = 1.5f
         private const val MAX_LINE_SPACING = 2.4f
 
-        /** Traditional Chinese users should not have to switch manually. */
+        /** Match Traditional Chinese and Japanese system locales automatically. */
         fun systemDefaultLanguage(locale: Locale = Locale.getDefault()): AppLanguage {
+            if (locale.language == "ja") return AppLanguage.JAPANESE
             val isTraditional = locale.language == "zh" &&
                 (locale.country == "HK" || locale.country == "TW" || locale.country == "MO")
             return if (isTraditional) AppLanguage.TRADITIONAL_CHINESE_HK else AppLanguage.SIMPLIFIED_CHINESE

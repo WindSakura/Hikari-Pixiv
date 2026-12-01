@@ -259,8 +259,12 @@ class StoreTest {
             SettingsStore.systemDefaultLanguage(Locale.forLanguageTag("zh-CN")),
         )
         assertEquals(
-            AppLanguage.SIMPLIFIED_CHINESE,
+            AppLanguage.JAPANESE,
             SettingsStore.systemDefaultLanguage(Locale.forLanguageTag("ja-JP")),
+        )
+        assertEquals(
+            moe.huiguang.pixiv.data.media.DownloadFolderRule.BY_ARTIST_WORK,
+            SettingsStore(InMemoryKeyValueStore()).current.downloadFolderRule,
         )
     }
 

@@ -38,7 +38,7 @@ data class AppReleaseInfo(
         }
 
     /**
-     * Picks the changelog matching [languageTag] (`zh-CN`, `zh-HK`, `en`, etc.),
+     * Picks the changelog matching [languageTag] (`zh-CN`, `zh-HK`, `en`, `ja`, etc.),
      * falling back cleanly across Chinese variants and then [releaseNotes].
      */
     fun releaseNotesFor(languageTag: String): String {
@@ -242,11 +242,11 @@ class AppUpdateService private constructor(
 
     companion object {
         const val GITHUB_RELEASES_API =
-            "https://api.github.com/repos/silorny/Huiguang-Pixiv/releases?per_page=10"
+            "https://api.github.com/repos/silorny/Hikari-Pixiv/releases?per_page=10"
         const val GITHUB_WEB_BASE =
-            "https://github.com/silorny/Huiguang-Pixiv"
+            "https://github.com/silorny/Hikari-Pixiv"
         const val GITHUB_RELEASES_HTML =
-            "https://github.com/silorny/Huiguang-Pixiv/releases"
+            "https://github.com/silorny/Hikari-Pixiv/releases"
 
         private val APK_HREF_RE = Regex(
             """href=["']([^"']+/releases/download/[^"']+\.apk)["']""",
@@ -271,10 +271,10 @@ class AppUpdateService private constructor(
         val publicHttp: OkHttpClient by lazy { buildGitHubClient(allowLoopbackForTest = false) }
 
         fun isAllowedReleaseHtmlUrl(url: String): Boolean =
-            url.startsWith("https://github.com/silorny/Huiguang-Pixiv/")
+            url.startsWith("https://github.com/silorny/Hikari-Pixiv/")
 
         fun isAllowedApkDownloadUrl(url: String): Boolean =
-            url.startsWith("https://github.com/silorny/Huiguang-Pixiv/releases/download/")
+            url.startsWith("https://github.com/silorny/Hikari-Pixiv/releases/download/")
 
         fun clearDownloadedUpdates(cacheDir: File) {
             runCatching { File(cacheDir, "updates").deleteRecursively() }
@@ -300,7 +300,7 @@ class AppUpdateService private constructor(
                         .removeHeader("Referer")
                         .removeHeader("Cookie")
                         .removeHeader("Accept-Language")
-                        .header("User-Agent", "Huiguang")
+                        .header("User-Agent", "Hikari")
                         .build()
                     chain.proceed(cleaned)
                 }
@@ -390,6 +390,7 @@ class AppUpdateService private constructor(
             val normalized = languageTag.trim().replace('_', '-').lowercase(Locale.US)
             return when {
                 normalized.startsWith("en") -> "en"
+                normalized.startsWith("ja") -> "ja"
                 normalized == "zh-hant" ||
                     normalized.startsWith("zh-hant-") ||
                     normalized.startsWith("zh-hk") ||
@@ -489,6 +490,13 @@ class AppUpdateService private constructor(
                 "release notes (english)",
                 "what's new (english)",
                 -> "en"
+
+                "ja", "ja-jp",
+                "日本語", "japanese",
+                "更新履歴（日本語）", "更新履歴 (日本語)",
+                "リリースノート（日本語）", "リリースノート (日本語)",
+                "更新情報（日本語）", "更新情報 (日本語)",
+                -> "ja"
 
                 else -> null
             }

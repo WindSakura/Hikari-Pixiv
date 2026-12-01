@@ -35,6 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -61,6 +62,8 @@ import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.navigation.CouiNavigationBarAction
+import com.itos.coui.navigation.CouiNavigationBarDefaults
 import com.itos.coui.navigation.CouiNavigationItem
 import com.itos.coui.navigation.NavigationBar
 import moe.huiguang.pixiv.AppContainer
@@ -68,6 +71,9 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.search.SearchIntent
 import moe.huiguang.pixiv.data.search.SearchIntentParser
+import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.icons.LucideThin
+import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.nav.PageActivity
 import moe.huiguang.pixiv.nav.Route
@@ -129,6 +135,53 @@ fun AppRoot(container: AppContainer) {
     val latestPage by rememberUpdatedState(page)
     var lastTapAt by remember { mutableLongStateOf(0L) }
     var lastTapTab by remember { mutableIntStateOf(-1) }
+    val homeColumns = rememberAdaptiveGridColumns().coerceAtLeast(1)
+    var homeScrollTopActive by remember { mutableStateOf(false) }
+    var homeAutoScrollingToTop by remember { mutableStateOf(false) }
+    val activeHomeFirstItem by remember(homeTabState) {
+        derivedStateOf { homeTabState.gridStates[homeTabState.section].firstVisibleItemIndex }
+    }
+    val homeShowThreshold = 4 * homeColumns + 1
+    val homeHideThreshold = 2 * homeColumns
+    LaunchedEffect(homeTabState.section, activeHomeFirstItem, homeShowThreshold, homeHideThreshold, homeAutoScrollingToTop) {
+        if (homeAutoScrollingToTop) {
+            homeScrollTopActive = false
+            if (activeHomeFirstItem <= 1) {
+                homeAutoScrollingToTop = false
+            }
+        } else if (!homeScrollTopActive && activeHomeFirstItem >= homeShowThreshold) {
+            homeScrollTopActive = true
+        } else if (homeScrollTopActive && activeHomeFirstItem <= homeHideThreshold) {
+            homeScrollTopActive = false
+        }
+    }
+    fun triggerHomeScrollToTop() {
+        homeAutoScrollingToTop = true
+        homeScrollTopActive = false
+        scrollToTopTicks[0] = scrollToTopTicks[0] + 1
+    }
+    var searchScrollTopActive by remember { mutableStateOf(false) }
+    var searchAutoScrollingToTop by remember { mutableStateOf(false) }
+    val activeSearchFirstItem by remember(searchTabState) {
+        derivedStateOf { searchTabState.scrollState.firstVisibleItemIndex }
+    }
+    LaunchedEffect(activeSearchFirstItem, searchAutoScrollingToTop) {
+        if (searchAutoScrollingToTop) {
+            searchScrollTopActive = false
+            if (activeSearchFirstItem <= 1) {
+                searchAutoScrollingToTop = false
+            }
+        } else if (!searchScrollTopActive && activeSearchFirstItem >= 5) {
+            searchScrollTopActive = true
+        } else if (searchScrollTopActive && activeSearchFirstItem <= 2) {
+            searchScrollTopActive = false
+        }
+    }
+    fun triggerSearchScrollToTop() {
+        searchAutoScrollingToTop = true
+        searchScrollTopActive = false
+        scrollToTopTicks[1] = scrollToTopTicks[1] + 1
+    }
     val open: (Route) -> Unit = { route -> PageActivity.open(context, route) }
 
     LaunchedEffect(page) {
@@ -206,6 +259,13 @@ fun AppRoot(container: AppContainer) {
                                 lastTapAt = 0L
                                 lastTapTab = -1
                                 scrollToTopTicks[current] = scrollToTopTicks[current] + 1
+                                if (current == 0) {
+                                    homeAutoScrollingToTop = true
+                                    homeScrollTopActive = false
+                                } else if (current == 1) {
+                                    searchAutoScrollingToTop = true
+                                    searchScrollTopActive = false
+                                }
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             } else {
                                 lastTapAt = now
@@ -242,6 +302,7 @@ fun AppRoot(container: AppContainer) {
                         staticBackdrop = staticBackdrop,
                         refreshBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[0],
+                        onScrollToTopFinished = { homeAutoScrollingToTop = false },
                         onOpenWork = { item -> open(Route.Detail(kindOf(item), item.id)) },
                         onOpenPixivision = { articleId -> open(Route.Pixivision(articleId)) },
                         onLogin = { open(Route.Login) },
@@ -253,6 +314,7 @@ fun AppRoot(container: AppContainer) {
                         tabState = searchTabState,
                         staticBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[1],
+                        onScrollToTopFinished = { searchAutoScrollingToTop = false },
                         onOpenHistory = { entry -> open(entry.toRoute()) },
                     )
 
@@ -300,6 +362,29 @@ fun AppRoot(container: AppContainer) {
         }
 
         val isLandscapeSplit = rememberIsLandscapeSplit()
+        val effectDark = isDarkBackdrop(colors.background)
+        val scrollTopVisible = when (page) {
+            0 -> homeScrollTopActive && !homeAutoScrollingToTop
+            1 -> !searchTabState.searching && searchScrollTopActive && !searchAutoScrollingToTop
+            else -> false
+        }
+        val scrollTopAction = if (settingsState.bottomBarScrollToTop) {
+            CouiNavigationBarAction(
+                icon = LucideThin.ArrowUpToLine,
+                contentDescription = stringResource(R.string.action_scroll_to_top),
+                visible = scrollTopVisible,
+                style = CouiNavigationBarDefaults.coloredActionStyle(dark = effectDark),
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    when (page) {
+                        0 -> triggerHomeScrollToTop()
+                        1 -> triggerSearchScrollToTop()
+                    }
+                },
+            )
+        } else {
+            null
+        }
         val navBarNode: @Composable BoxScope.() -> Unit = {
             val density = LocalDensity.current
             val bottomMargin = if (WindowInsets.tappableElement.getBottom(density) > 0) 0.dp else 8.dp
@@ -314,6 +399,8 @@ fun AppRoot(container: AppContainer) {
                     backdrop = bodyBackdrop,
                     items = items,
                     selectedIndex = page,
+                    leftAction = if (settingsState.leftHanded) scrollTopAction else null,
+                    rightAction = if (!settingsState.leftHanded) scrollTopAction else null,
                     onSelection = { page = it },
                 )
                 // Layout-only bounds tracker aligned over the center capsule (no pointerInput)

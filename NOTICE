@@ -1,11 +1,11 @@
-绘光（Huiguang）第三方组件与声明（NOTICE）
-============================================
+绘光（Hikari）第三方组件与声明（NOTICE）
+===========================================
 
 一、项目声明与开源协议
 ----------------------
 
-1. 「绘光 · Huiguang」自有源代码依据 Mozilla Public License 2.0（MPL-2.0，详见根目录 LICENSE）开源；
-   依据 MPL-2.0 第 3.2(a) 条，本项目对应版本源代码可通过官方 GitHub 仓库（https://github.com/silorny/Huiguang-Pixiv）获取。
+1. 「绘光 · Hikari」自有源代码依据 Mozilla Public License 2.0（MPL-2.0，详见根目录 LICENSE）开源；
+   依据 MPL-2.0 第 3.2(a) 条，本项目对应版本源代码可通过官方 GitHub 仓库（https://github.com/silorny/Hikari-Pixiv）获取。
    其内部依赖或包含的第三方组件与资源各自保留原有版权与许可协议（不因本项目选用 MPL-2.0
    而改变第三方组件的原有许可约束）。
 2. 本项目是非官方第三方 Pixiv 客户端，仅供个人学习、技术研究与日常浏览使用，
@@ -19,7 +19,7 @@
 二、上游设计库与随附资源许可声明
 --------------------------------
 
-本应用用户界面基于开源项目 COUI-Kit（coui 与 coui-icons 0.0.1-alpha23）构建：
+本应用用户界面基于开源项目 COUI-Kit（coui 与 coui-icons 0.0.1-alpha24）构建：
 - 项目主页：https://github.com/ItosEO/COUI-Kit
 - 自有源代码许可：Mozilla Public License 2.0（MPL-2.0）
   依据 MPL-2.0 第 3.2(a) 条，COUI-Kit 对应版本源代码可通过上述 GitHub 仓库获取。
@@ -65,7 +65,7 @@
    - 许可协议：Apache-2.0
    - 版权归属：The Android Open Source Project
    - 主页：https://developer.android.com/jetpack/compose
-   - 说明：含 Core、Activity、Lifecycle、SavedState、Window、ExifInterface、DynamicAnimation、ProfileInstaller 等支持库
+   - 说明：含 Core、Activity、AppCompat、Collection、DynamicAnimation、Emoji2、ExifInterface、Graphics Shapes、ProfileInstaller、Startup、Tracing、Window 等支持库
 
 7. AndroidX Navigation 3 & NavigationEvent
    - 许可协议：Apache-2.0

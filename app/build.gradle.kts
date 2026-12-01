@@ -47,8 +47,8 @@ android {
         applicationId = "moe.huiguang.pixiv"
         minSdk = 34
         targetSdk = 37
-        versionCode = 22
-        versionName = "0.1.8"
+        versionCode = 23
+        versionName = "0.1.9"
     }
 
     val releaseSigning = if (signingValues.isNotEmpty()) {

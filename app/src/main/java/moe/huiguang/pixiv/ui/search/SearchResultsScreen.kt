@@ -134,6 +134,8 @@ import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
 import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
+import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
+import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
 
 private val TagCardOuterRadius = 24.dp
 private val TagCardPadding = 12.dp
@@ -368,18 +370,42 @@ fun SearchResultsScreen(
         }
     }
 
+    val density = LocalDensity.current
+    val defaultTagHeaderHeightPx = with(density) { 260.dp.toPx() }
+    val knownTagHeaderHeights = remember(cacheKey) { FloatArray(3) { defaultTagHeaderHeightPx } }
+    if (!isKeywordMode) {
+        LaunchedEffect(gridStates, activeFilter) {
+            val idx = activeFilter.coerceIn(0, 2)
+            snapshotFlow {
+                gridStates[idx].layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.key == "tag-header" }
+                    ?.size?.height ?: 0
+            }.collect { h ->
+                if (h > 0) knownTagHeaderHeights[idx] = h.toFloat()
+            }
+        }
+    }
+
     fun scrollTagPageToTop(targetPage: Int = activeFilter) {
         tagAutoScrollingToTop = true
         tagScrollTopActive = false
         scope.launch {
             try {
                 if (targetPage == 3) {
-                    if (userListState.firstVisibleItemIndex > 12) userListState.scrollToItem(12)
-                    userListState.animateScrollToItem(0)
+                    smoothScrollListToTop(
+                        listState = userListState,
+                        densityPx = density.density,
+                    )
                 } else {
-                    val grid = gridStates[targetPage.coerceIn(0, 2)]
-                    if (grid.firstVisibleItemIndex > 10) grid.scrollToItem(10)
-                    grid.animateScrollToItem(0)
+                    val idx = targetPage.coerceIn(0, 2)
+                    smoothScrollStaggeredGridToTop(
+                        gridState = gridStates[idx],
+                        densityPx = density.density,
+                        columns = adaptiveColumns,
+                        firstGridItemIndex = 1,
+                        headerItemKey = "tag-header",
+                        knownHeaderHeightPx = knownTagHeaderHeights[idx],
+                    )
                 }
             } finally {
                 tagAutoScrollingToTop = false
@@ -735,6 +761,7 @@ fun SearchResultsScreen(
                         Menu(
                             expanded = optionsMenuOpen,
                             onDismissRequest = { optionsMenuOpen = false },
+                            showSelectionCheckmark = true,
                             headerText = stringResource(R.string.search_menu_category_header),
                             headerTextAlign = TextAlign.Start,
                             modifier = Modifier.widthIn(min = 172.dp),
@@ -849,6 +876,7 @@ private fun KeywordSearchOverlayHeader(
                     Menu(
                         expanded = menuExpanded,
                         onDismissRequest = { onMenuOpenChange(false) },
+                        showSelectionCheckmark = true,
                         headerText = stringResource(R.string.search_menu_category_header),
                         headerTextAlign = TextAlign.Start,
                         modifier = Modifier.widthIn(min = 172.dp),

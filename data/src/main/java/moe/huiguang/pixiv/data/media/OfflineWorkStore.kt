@@ -1,0 +1,351 @@
+package moe.huiguang.pixiv.data.media
+
+import android.content.Context
+import android.net.Uri
+import moe.huiguang.pixiv.data.model.IllustDetail
+import moe.huiguang.pixiv.data.model.IllustPage
+import moe.huiguang.pixiv.data.model.NovelDetail
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Locally saved artwork metadata paired with verified `content://` page URIs for offline viewing. */
+data class OfflineIllustRecord(
+    val detail: IllustDetail,
+    val pages: List<IllustPage>,
+    val localPageUris: Map<Int, String>,
+    val updatedAt: Long,
+) {
+    /**
+     * Resolves an ordered page list whose downloaded indices prefer local `content://`
+     * URIs over remote URLs, filling sparse entries when metadata is partial.
+     */
+    fun resolvedPages(): List<IllustPage> {
+        val base = pages.ifEmpty {
+            listOf(
+                IllustPage(
+                    regularUrl = detail.previewUrl,
+                    originalUrl = detail.originalUrl,
+                    width = detail.width,
+                    height = detail.height,
+                    smallUrl = detail.smallUrl,
+                ),
+            )
+        }
+        val maxIdx = maxOf(base.lastIndex, localPageUris.keys.maxOrNull() ?: -1)
+        if (maxIdx < 0) return emptyList()
+        return (0..maxIdx).map { idx ->
+            val existing = base.getOrNull(idx)
+            val local = localPageUris[idx]
+            when {
+                existing != null && local != null -> existing.copy(
+                    regularUrl = local,
+                    originalUrl = local,
+                    smallUrl = local,
+                )
+                existing != null -> existing
+                local != null -> IllustPage(regularUrl = local, originalUrl = local, width = 0, height = 0, smallUrl = local)
+                else -> IllustPage(regularUrl = "", originalUrl = "", width = 0, height = 0, smallUrl = "")
+            }
+        }
+    }
+}
+
+/** Locally saved novel metadata paired with exported file URI for offline viewing. */
+data class OfflineNovelRecord(
+    val detail: NovelDetail,
+    val localFileUri: String,
+    val updatedAt: Long,
+)
+
+/**
+ * Lightweight on-device metadata store under `filesDir/offline_works/` so downloaded
+ * artworks and novels can be inspected offline and verified against actual files on disk.
+ */
+class OfflineWorkStore(
+    private val context: Context,
+) {
+    private val rootDir: File by lazy {
+        File(context.applicationContext.filesDir, "offline_works").apply { mkdirs() }
+    }
+
+    fun saveIllustMetadata(detail: IllustDetail, pages: List<IllustPage>) {
+        if (detail.id.isBlank()) return
+        val existing = readIllustRaw(detail.id)
+        val mergedUris = existing?.localPageUris.orEmpty()
+        writeIllustRaw(
+            OfflineIllustRecord(
+                detail = detail,
+                pages = pages.ifEmpty { existing?.pages.orEmpty() },
+                localPageUris = mergedUris,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    fun recordIllustPageUris(
+        workId: String,
+        fallbackDetail: IllustDetail?,
+        fallbackPages: List<IllustPage>,
+        newPageUris: Map<Int, String>,
+    ) {
+        if (workId.isBlank() || newPageUris.isEmpty()) return
+        val existing = readIllustRaw(workId)
+        val detail = existing?.detail ?: fallbackDetail ?: return
+        val pages = existing?.pages?.takeIf { it.isNotEmpty() } ?: fallbackPages
+        val merged = existing?.localPageUris.orEmpty().toMutableMap().apply {
+            putAll(newPageUris)
+        }
+        writeIllustRaw(
+            OfflineIllustRecord(
+                detail = detail,
+                pages = pages,
+                localPageUris = merged,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    fun loadVerifiedIllust(workId: String): OfflineIllustRecord? {
+        val raw = readIllustRaw(workId) ?: return null
+        val verified = raw.localPageUris.filterValues { isContentUriReadable(context, it) }
+        return if (verified.isEmpty()) null else raw.copy(localPageUris = verified)
+    }
+
+    fun saveNovelMetadata(detail: NovelDetail, localFileUri: String = "") {
+        if (detail.id.isBlank()) return
+        val existing = readNovelRaw(detail.id)
+        val resolvedUri = localFileUri.ifBlank { existing?.localFileUri.orEmpty() }
+        writeNovelRaw(
+            OfflineNovelRecord(
+                detail = detail,
+                localFileUri = resolvedUri,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    fun loadVerifiedNovel(workId: String): OfflineNovelRecord? {
+        val raw = readNovelRaw(workId) ?: return null
+        val valid = raw.localFileUri.isNotBlank() && isContentUriReadable(context, raw.localFileUri)
+        return if (valid) raw else null
+    }
+
+    private fun illustFile(workId: String): File = File(rootDir, "illust_${sanitizeFileId(workId)}.json")
+
+    private fun novelFile(workId: String): File = File(rootDir, "novel_${sanitizeFileId(workId)}.json")
+
+    private fun sanitizeFileId(id: String): String = id.replace(Regex("[^A-Za-z0-9_-]"), "_")
+
+    private fun readIllustRaw(workId: String): OfflineIllustRecord? {
+        val file = illustFile(workId)
+        if (!file.exists()) return null
+        return runCatching {
+            val json = JSONObject(file.readText())
+            val d = json.getJSONObject("detail")
+            val tagsArray = d.optJSONArray("tags")
+            val tags = buildList {
+                if (tagsArray != null) {
+                    for (i in 0 until tagsArray.length()) {
+                        add(tagsArray.optString(i))
+                    }
+                }
+            }
+            val detail = IllustDetail(
+                id = d.getString("id"),
+                title = d.optString("title"),
+                userId = d.optString("userId"),
+                userName = d.optString("userName"),
+                thumbUrl = d.optString("thumbUrl"),
+                previewUrl = d.optString("previewUrl"),
+                originalUrl = d.optString("originalUrl"),
+                pageCount = d.optInt("pageCount", 1),
+                illustType = d.optInt("illustType", 0),
+                xRestrict = d.optInt("xRestrict", 0),
+                width = d.optInt("width", 0),
+                height = d.optInt("height", 0),
+                tags = tags,
+                bookmarkCount = d.optInt("bookmarkCount", 0),
+                likeCount = d.optInt("likeCount", 0),
+                viewCount = d.optInt("viewCount", 0),
+                createDate = d.optString("createDate"),
+                description = d.optString("description"),
+                userAvatarUrl = d.optString("userAvatarUrl"),
+                smallUrl = d.optString("smallUrl"),
+                aiType = d.optInt("aiType", 0),
+            )
+            val pagesArray = json.optJSONArray("pages")
+            val pages = buildList {
+                if (pagesArray != null) {
+                    for (i in 0 until pagesArray.length()) {
+                        val p = pagesArray.optJSONObject(i) ?: continue
+                        add(
+                            IllustPage(
+                                regularUrl = p.optString("regularUrl"),
+                                originalUrl = p.optString("originalUrl"),
+                                width = p.optInt("width", 0),
+                                height = p.optInt("height", 0),
+                                smallUrl = p.optString("smallUrl"),
+                            ),
+                        )
+                    }
+                }
+            }
+            val urisObj = json.optJSONObject("localPageUris")
+            val uris = buildMap {
+                if (urisObj != null) {
+                    val keys = urisObj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val idx = key.toIntOrNull() ?: continue
+                        val value = urisObj.optString(key)
+                        if (value.isNotBlank()) put(idx, value)
+                    }
+                }
+            }
+            OfflineIllustRecord(
+                detail = detail,
+                pages = pages,
+                localPageUris = uris,
+                updatedAt = json.optLong("updatedAt"),
+            )
+        }.getOrNull()
+    }
+
+    private fun writeIllustRaw(record: OfflineIllustRecord) {
+        val d = record.detail
+        val detailJson = JSONObject().apply {
+            put("id", d.id)
+            put("title", d.title)
+            put("userId", d.userId)
+            put("userName", d.userName)
+            put("thumbUrl", d.thumbUrl)
+            put("previewUrl", d.previewUrl)
+            put("originalUrl", d.originalUrl)
+            put("pageCount", d.pageCount)
+            put("illustType", d.illustType)
+            put("xRestrict", d.xRestrict)
+            put("width", d.width)
+            put("height", d.height)
+            put("tags", JSONArray().apply { d.tags.forEach(::put) })
+            put("bookmarkCount", d.bookmarkCount)
+            put("likeCount", d.likeCount)
+            put("viewCount", d.viewCount)
+            put("createDate", d.createDate)
+            put("description", d.description)
+            put("userAvatarUrl", d.userAvatarUrl)
+            put("smallUrl", d.smallUrl)
+            put("aiType", d.aiType)
+        }
+        val pagesJson = JSONArray().apply {
+            record.pages.forEach { p ->
+                put(
+                    JSONObject().apply {
+                        put("regularUrl", p.regularUrl)
+                        put("originalUrl", p.originalUrl)
+                        put("width", p.width)
+                        put("height", p.height)
+                        put("smallUrl", p.smallUrl)
+                    },
+                )
+            }
+        }
+        val urisJson = JSONObject().apply {
+            record.localPageUris.forEach { (idx, uri) -> put(idx.toString(), uri) }
+        }
+        val root = JSONObject().apply {
+            put("detail", detailJson)
+            put("pages", pagesJson)
+            put("localPageUris", urisJson)
+            put("updatedAt", record.updatedAt)
+        }
+        runCatching { illustFile(d.id).writeText(root.toString()) }
+    }
+
+    private fun readNovelRaw(workId: String): OfflineNovelRecord? {
+        val file = novelFile(workId)
+        if (!file.exists()) return null
+        return runCatching {
+            val json = JSONObject(file.readText())
+            val d = json.getJSONObject("detail")
+            val tagsArray = d.optJSONArray("tags")
+            val tags = buildList {
+                if (tagsArray != null) {
+                    for (i in 0 until tagsArray.length()) add(tagsArray.optString(i))
+                }
+            }
+            val detail = NovelDetail(
+                id = d.getString("id"),
+                title = d.optString("title"),
+                userId = d.optString("userId"),
+                userName = d.optString("userName"),
+                coverUrl = d.optString("coverUrl"),
+                description = d.optString("description"),
+                content = d.optString("content"),
+                embeddedImages = emptyMap(),
+                tags = tags,
+                xRestrict = d.optInt("xRestrict", 0),
+                isLoginOnly = d.optBoolean("isLoginOnly", false),
+                characterCount = d.optInt("characterCount", 0),
+                readingTime = d.optInt("readingTime", 0),
+                bookmarkCount = d.optInt("bookmarkCount", 0),
+                likeCount = d.optInt("likeCount", 0),
+                viewCount = d.optInt("viewCount", 0),
+                createDate = d.optString("createDate"),
+                aiType = d.optInt("aiType", 0),
+            )
+            OfflineNovelRecord(
+                detail = detail,
+                localFileUri = json.optString("localFileUri"),
+                updatedAt = json.optLong("updatedAt"),
+            )
+        }.getOrNull()
+    }
+
+    private fun writeNovelRaw(record: OfflineNovelRecord) {
+        val d = record.detail
+        val detailJson = JSONObject().apply {
+            put("id", d.id)
+            put("title", d.title)
+            put("userId", d.userId)
+            put("userName", d.userName)
+            put("coverUrl", d.coverUrl)
+            put("description", d.description)
+            put("content", d.content)
+            put("tags", JSONArray().apply { d.tags.forEach(::put) })
+            put("xRestrict", d.xRestrict)
+            put("isLoginOnly", d.isLoginOnly)
+            put("characterCount", d.characterCount)
+            put("readingTime", d.readingTime)
+            put("bookmarkCount", d.bookmarkCount)
+            put("likeCount", d.likeCount)
+            put("viewCount", d.viewCount)
+            put("createDate", d.createDate)
+            put("aiType", d.aiType)
+        }
+        val root = JSONObject().apply {
+            put("detail", detailJson)
+            put("localFileUri", record.localFileUri)
+            put("updatedAt", record.updatedAt)
+        }
+        runCatching { novelFile(d.id).writeText(root.toString()) }
+    }
+
+    companion object {
+        fun isContentUriReadable(context: Context, uriString: String): Boolean {
+            if (uriString.isBlank()) return false
+            val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return false
+            val resolver = context.contentResolver
+            val afdReadable = runCatching {
+                resolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    afd.length != 0L
+                }
+            }.getOrNull()
+            if (afdReadable == true) return true
+            if (afdReadable == false) return false
+            return runCatching {
+                resolver.openInputStream(uri)?.use { true } ?: false
+            }.getOrDefault(false)
+        }
+    }
+}
