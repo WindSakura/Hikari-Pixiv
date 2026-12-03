@@ -37,9 +37,11 @@ fun CircleTopBarButton(
     toolbarMaterial: Boolean = false,
     staticSurface: Boolean = false,
     enabled: Boolean = true,
+    iconTint: Color? = null,
+    iconSize: Dp = 22.dp,
 ) {
-    val iconTint = (if (dark) Color.White else CouiPresets.Light.onSurface)
-        .copy(alpha = if (enabled) 1f else 0.35f)
+    val resolvedTint = (iconTint ?: if (dark) Color.White else CouiPresets.Light.onSurface)
+        .copy(alpha = if (enabled) (iconTint?.alpha ?: 1f) else 0.35f)
     GlowSurface(
         backdrop = backdrop,
         dark = dark,
@@ -58,8 +60,8 @@ fun CircleTopBarButton(
         Image(
             imageVector = icon,
             contentDescription = contentDescription,
-            colorFilter = ColorFilter.tint(iconTint),
-            modifier = Modifier.size(22.dp),
+            colorFilter = ColorFilter.tint(resolvedTint),
+            modifier = Modifier.size(iconSize),
         )
     }
 }

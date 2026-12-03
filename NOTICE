@@ -13,8 +13,8 @@
 3. 「Pixiv」、「Pixivision」及相关标识与商标归 Pixiv Inc. 所有；「ColorOS」相关名称与商标
    归 OPPO 广东移动通信有限公司所有。
 4. 应用内展示的插画、漫画、小说正文、封面及配图版权均归对应原作者或权利人所有；
-   应用启动图标（含 ic_launcher_foreground_art.png）与项目专属美术素材仅用于本客户端识别展示，
-   保留原作者与项目维护者相应权利，不适用代码区的 MPL-2.0 再分发授权。
+   应用启动图标（含 ic_launcher_foreground_art.png）及项目专属美术素材版权归项目作者（silorny）所有，
+   仅用于本客户端识别展示，保留全部权利，不适用代码区的 MPL-2.0 再分发授权。
 
 二、上游设计库与随附资源许可声明
 --------------------------------
@@ -65,7 +65,7 @@
    - 许可协议：Apache-2.0
    - 版权归属：The Android Open Source Project
    - 主页：https://developer.android.com/jetpack/compose
-   - 说明：含 Core、Activity、AppCompat、Collection、DynamicAnimation、Emoji2、ExifInterface、Graphics Shapes、ProfileInstaller、Startup、Tracing、Window 等支持库
+   - 说明：含 Annotation、Activity、AppCompat、Arch Core、Autofill、Collection、Concurrent Futures、Core、DynamicAnimation、Emoji2、ExifInterface、Graphics Path & Shapes、Interpolator、Lifecycle、ProfileInstaller、SavedState、Startup、Tracing、VectorDrawable、VersionedParcelable、Window 等支持库
 
 7. AndroidX Navigation 3 & NavigationEvent
    - 许可协议：Apache-2.0

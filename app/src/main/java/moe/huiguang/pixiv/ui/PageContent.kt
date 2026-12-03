@@ -123,6 +123,8 @@ fun PageContent(
                 reading = container.reading,
                 downloads = container.downloads,
                 downloadManager = container.downloadManager,
+                engagement = container.engagement,
+                favorites = container.favorites,
                 onBack = onBack,
                 onOpenEpisode = { id -> onOpen(Route.Reader(id)) },
                 onOpenSeries = { seriesId, startId ->

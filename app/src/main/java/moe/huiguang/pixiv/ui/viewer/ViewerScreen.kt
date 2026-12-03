@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
@@ -155,7 +156,9 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private const val MAX_ZOOM_SCALE = 4.5f
-private const val DOUBLE_TAP_ZOOM_SCALE = 2.5f
+private const val DOUBLE_TAP_ZOOM_STAGE1 = 2.0f
+private const val DOUBLE_TAP_ZOOM_STAGE2 = 3.5f
+private const val DOUBLE_TAP_STAGE2_THRESHOLD = 2.9f
 private const val ZOOM_ACTIVE_EPSILON = 1.01f
 private const val MICRO_ZOOM_RESET_THRESHOLD = 1.05f
 
@@ -383,14 +386,24 @@ fun ImageViewerContent(
             .collect { verticalIndex = it.coerceIn(0, (pages.size - 1).coerceAtLeast(0)) }
     }
 
-    val currentPage = if (pages.size > 1 && vertical) {
-        verticalIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-    } else {
-        pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+    var focusedSinglePage by rememberSaveable(workId) { mutableStateOf<Int?>(null) }
+    val localPageUris = offlineRecord?.localPageUris.orEmpty()
+    val effectivePages = remember(pages, localPageUris) {
+        if (localPageUris.isEmpty()) pages
+        else pages.mapIndexed { idx, p ->
+            val local = localPageUris[idx]
+            if (local != null) p.copy(originalUrl = local, regularUrl = local, smallUrl = local) else p
+        }
+    }
+    val activeSinglePage = focusedSinglePage?.takeIf { it in effectivePages.indices }
+    val currentPage = when {
+        activeSinglePage != null -> activeSinglePage
+        pages.size > 1 && vertical -> verticalIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+        else -> pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     }
 
-    LaunchedEffect(currentPage, pages.size) {
-        if (pages.size > 1 && currentPage in pages.indices) {
+    LaunchedEffect(currentPage, pages.size, activeSinglePage) {
+        if (activeSinglePage == null && pages.size > 1 && currentPage in pages.indices) {
             val thumbInfo = thumbRowState.layoutInfo
             val fullyVisible = thumbInfo.visibleItemsInfo.any { item ->
                 item.index == currentPage &&
@@ -406,20 +419,17 @@ fun ImageViewerContent(
     var zoomed by remember { mutableStateOf(false) }
     var showChrome by rememberSaveable { mutableStateOf(true) }
     var menuExpanded by remember { mutableStateOf(false) }
-    val localPageUris = offlineRecord?.localPageUris.orEmpty()
-    val effectivePages = remember(pages, localPageUris) {
-        if (localPageUris.isEmpty()) pages
-        else pages.mapIndexed { idx, p ->
-            val local = localPageUris[idx]
-            if (local != null) p.copy(originalUrl = local, regularUrl = local, smallUrl = local) else p
-        }
-    }
     val currentPageDownloaded = currentPage in localPageUris
     val allPagesDownloaded = effectivePages.isNotEmpty() && effectivePages.indices.all { it in localPageUris }
 
     val decodedSizes = remember(workId) { mutableStateMapOf<Int, IntSize>() }
 
-    LaunchedEffect(currentPage, vertical) { zoomed = false }
+    BackHandler(enabled = activeSinglePage != null) {
+        zoomed = false
+        focusedSinglePage = null
+    }
+
+    LaunchedEffect(currentPage, vertical, activeSinglePage) { zoomed = false }
 
     // Preload adjacent pages (both direction neighbors) from resolved local/remote sources once offline check completes.
     LaunchedEffect(currentPage, effectivePages, offlineChecked) {
@@ -596,9 +606,14 @@ fun ImageViewerContent(
     val activeDimSize = decodedSizes[currentPage] ?: activePageInfo?.let {
         if (it.width > 0 && it.height > 0) IntSize(it.width, it.height) else null
     }
-    val pillLabel = remember(pages.size, currentPage, activeDimSize) {
+    val pillLabel = remember(pages.size, currentPage, activeDimSize, activeSinglePage) {
         when {
             pages.isEmpty() -> ""
+            activeSinglePage != null -> if (activeDimSize != null && activeDimSize.width > 0 && activeDimSize.height > 0) {
+                "${activeDimSize.width} × ${activeDimSize.height}"
+            } else {
+                "${activeSinglePage + 1} / ${pages.size}"
+            }
             pages.size > 1 -> "${currentPage + 1} / ${pages.size}"
             activeDimSize != null && activeDimSize.width > 0 && activeDimSize.height > 0 ->
                 "${activeDimSize.width} × ${activeDimSize.height}"
@@ -613,8 +628,7 @@ fun ImageViewerContent(
                 .couiBackdrop(backdrop)
                 .background(canvasBg),
         ) {
-            // Flat sibling source for CircleTopBarButton and page badge so glass tone
-            // matches the canvas rather than sampling the underlying artwork colors.
+            // Flat sibling source for retry UI and empty-state chrome.
             Box(
                 Modifier
                     .matchParentSize()
@@ -624,6 +638,7 @@ fun ImageViewerContent(
 
             if (!offlineChecked || (effectivePages.isEmpty() && loading)) {
                 ViewerLoadingSpinner(
+                    backdrop = staticBackdrop,
                     dark = dark,
                     modifier = Modifier.align(Alignment.Center),
                 )
@@ -635,8 +650,19 @@ fun ImageViewerContent(
                 )
             } else if (effectivePages.isEmpty()) {
                 ViewerLoadingSpinner(
+                    backdrop = staticBackdrop,
                     dark = dark,
                     modifier = Modifier.align(Alignment.Center),
+                )
+            } else if (activeSinglePage != null) {
+                ZoomableImage(
+                    page = effectivePages[activeSinglePage],
+                    isCurrentPage = true,
+                    dark = dark,
+                    onZoomChanged = { zoomed = it },
+                    onToggleChrome = { showChrome = !showChrome },
+                    onIntrinsicSize = { size -> decodedSizes[activeSinglePage] = size },
+                    modifier = Modifier.fillMaxSize(),
                 )
             } else if (effectivePages.size == 1) {
                 ZoomableImage(
@@ -660,16 +686,16 @@ fun ImageViewerContent(
                         bottom = navBottom + 96.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    userScrollEnabled = !zoomed,
                 ) {
                     items(count = effectivePages.size, key = { "${it}:${effectivePages[it].originalUrl}" }) { index ->
                         SeamlessPage(
                             page = effectivePages[index],
-                            isCurrentPage = index == currentPage,
                             dark = dark,
                             decodedSize = decodedSizes[index],
-                            onZoomChanged = { zoomed = it },
-                            onToggleChrome = { showChrome = !showChrome },
+                            onOpenSinglePage = {
+                                zoomed = false
+                                focusedSinglePage = index
+                            },
                             onIntrinsicSize = { size -> decodedSizes[index] = size },
                         )
                     }
@@ -716,25 +742,34 @@ fun ImageViewerContent(
                     CircleTopBarButton(
                         icon = CouiIcons.Filled.Back,
                         contentDescription = stringResource(R.string.action_back),
-                        onClick = onBack,
-                        backdrop = staticBackdrop,
+                        onClick = {
+                            if (activeSinglePage != null) {
+                                zoomed = false
+                                focusedSinglePage = null
+                            } else {
+                                onBack()
+                            }
+                        },
+                        backdrop = backdrop,
                         dark = dark,
                         blurRadius = 20f,
-                        staticSurface = true,
+                        whiteMaterial = !dark,
+                        toolbarMaterial = dark,
                     )
                     if (pillLabel.isNotEmpty()) {
                         Spacer(Modifier.width(8.dp))
                         GlowSurface(
-                            backdrop = staticBackdrop,
+                            backdrop = backdrop,
                             dark = dark,
                             modifier = Modifier.height(30.dp),
                             shape = CouiCapsuleShape,
                             cornerWeight = 1f,
                             preset = SpotlightPreset.OpaqueSmall2,
-                            whiteMaterial = true,
+                            blurRadius = 20f,
+                            whiteMaterial = !dark,
+                            toolbarMaterial = dark,
                             interactive = false,
                             foregroundComposition = true,
-                            staticSurface = true,
                         ) {
                             BasicText(
                                 text = pillLabel,
@@ -744,22 +779,20 @@ fun ImageViewerContent(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    ChromeButton(
-                        backdrop = staticBackdrop,
-                        dark = dark,
+                    CircleTopBarButton(
+                        icon = if (currentPageDownloaded) LucideThin.Check else LucideThin.Download,
+                        contentDescription = stringResource(
+                            if (currentPageDownloaded) R.string.detail_action_downloaded else R.string.viewer_save,
+                        ),
                         onClick = { saveCurrent() },
-                        content = {
-                            Image(
-                                imageVector = if (currentPageDownloaded) LucideThin.Check else LucideThin.Download,
-                                contentDescription = stringResource(
-                                    if (currentPageDownloaded) R.string.detail_action_downloaded else R.string.viewer_save,
-                                ),
-                                colorFilter = ColorFilter.tint(if (currentPageDownloaded) accent else inkColor),
-                                modifier = Modifier.size(22.dp),
-                            )
-                        },
+                        backdrop = backdrop,
+                        dark = dark,
+                        blurRadius = 20f,
+                        whiteMaterial = !dark,
+                        toolbarMaterial = dark,
+                        iconTint = if (currentPageDownloaded) accent else inkColor,
                     )
-                    if (effectivePages.size > 1) {
+                    if (effectivePages.size > 1 && activeSinglePage == null) {
                         Spacer(Modifier.width(8.dp))
                         CircleTopBarButton(
                             icon = if (vertical) CouiIcons.Outlined.LayoutSpliced else CouiIcons.Filled.FlipPhone,
@@ -768,10 +801,11 @@ fun ImageViewerContent(
                                 else R.string.viewer_mode_vertical,
                             ),
                             onClick = { switchMode() },
-                            backdrop = staticBackdrop,
+                            backdrop = backdrop,
                             dark = dark,
                             blurRadius = 20f,
-                            staticSurface = true,
+                            whiteMaterial = !dark,
+                            toolbarMaterial = dark,
                         )
                     }
                     if (effectivePages.size > 1 || artworkUrl != null) {
@@ -781,14 +815,15 @@ fun ImageViewerContent(
                                 icon = CouiIcons.Filled.More,
                                 contentDescription = stringResource(R.string.action_more),
                                 onClick = { menuExpanded = true },
-                                backdrop = staticBackdrop,
+                                backdrop = backdrop,
                                 dark = dark,
                                 blurRadius = 20f,
-                                staticSurface = true,
+                                whiteMaterial = !dark,
+                                toolbarMaterial = dark,
                             )
                             val menuItems = buildList {
                                 val currentSaveLabel = when {
-                                    currentPageDownloaded && effectivePages.size <= 1 ->
+                                    currentPageDownloaded && (effectivePages.size <= 1 || activeSinglePage != null) ->
                                         stringResource(R.string.detail_action_downloaded)
                                     currentPageDownloaded ->
                                         stringResource(R.string.viewer_page_downloaded)
@@ -802,7 +837,7 @@ fun ImageViewerContent(
                                         selected = currentPageDownloaded,
                                     ),
                                 )
-                                if (effectivePages.size > 1) {
+                                if (effectivePages.size > 1 && activeSinglePage == null) {
                                     add(
                                         CouiMenuItem(
                                             value = 1,
@@ -830,7 +865,7 @@ fun ImageViewerContent(
                                         CouiMenuItem(
                                             value = 3,
                                             text = stringResource(R.string.detail_open_browser),
-                                            dividerBefore = effectivePages.size > 1 || isNotEmpty(),
+                                            dividerBefore = (effectivePages.size > 1 && activeSinglePage == null) || isNotEmpty(),
                                         ),
                                     )
                                     add(
@@ -891,7 +926,7 @@ fun ImageViewerContent(
 
         // Multi-page thumbnail quick-jump strip above the bottom navigation bar.
         AnimatedVisibility(
-            visible = showChrome && pages.size > 1,
+            visible = showChrome && pages.size > 1 && activeSinglePage == null,
             enter = fadeIn() + slideInVertically { it },
             exit = fadeOut() + slideOutVertically { it },
             modifier = Modifier
@@ -907,7 +942,9 @@ fun ImageViewerContent(
                 shape = ThumbnailStripShape,
                 cornerWeight = 3f,
                 preset = SpotlightPreset.OpaqueMedium1,
-                whiteMaterial = true,
+                blurRadius = 25f,
+                whiteMaterial = !dark,
+                toolbarMaterial = dark,
                 interactive = false,
                 foregroundComposition = true,
             ) {
@@ -960,37 +997,11 @@ fun ImageViewerContent(
 }
 
 @Composable
-private fun ChromeButton(
-    backdrop: CouiBackdrop,
-    dark: Boolean,
-    onClick: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    GlowSurface(
-        backdrop = backdrop,
-        dark = dark,
-        modifier = Modifier.size(40.dp),
-        shape = CouiTopAppBarButtonDefaults.circleShape,
-        cornerWeight = 2f,
-        preset = SpotlightPreset.OpaqueSmall2,
-        blurRadius = 20f,
-        whiteMaterial = true,
-        onClick = onClick,
-        foregroundComposition = true,
-        staticSurface = true,
-    ) {
-        content()
-    }
-}
-
-@Composable
 private fun SeamlessPage(
     page: IllustPage,
-    isCurrentPage: Boolean,
     dark: Boolean,
     decodedSize: IntSize?,
-    onZoomChanged: (Boolean) -> Unit,
-    onToggleChrome: () -> Unit,
+    onOpenSinglePage: () -> Unit,
     onIntrinsicSize: (IntSize) -> Unit,
 ) {
     val effectiveSize = decodedSize ?: IntSize(page.width, page.height)
@@ -1000,16 +1011,17 @@ private fun SeamlessPage(
         // Fallback before an unknown-size embedded illustration finishes decoding.
         0.75f
     }
-    ZoomableImage(
-        page = page,
-        isCurrentPage = isCurrentPage,
-        dark = dark,
-        onZoomChanged = onZoomChanged,
-        onToggleChrome = onToggleChrome,
+    ViewerImage(
+        previewUrl = page.regularUrl,
+        originalUrl = page.originalUrl,
+        darkPlaceholder = dark,
         onIntrinsicSize = onIntrinsicSize,
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(ratio),
+            .aspectRatio(ratio)
+            .pointerInput(page.originalUrl) {
+                detectTapGestures(onTap = { onOpenSinglePage() })
+            },
     )
 }
 
@@ -1068,13 +1080,16 @@ private fun ZoomableImage(
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     var zooming = false
+                    var panning = false
+                    var totalPan = Offset.Zero
+                    val touchSlop = viewConfiguration.touchSlop
                     try {
                         do {
                             val event = awaitPointerEvent()
                             if (event.changes.count { it.pressed } >= 2) {
                                 zooming = true
                             }
-                            if (zooming || targetScale > ZOOM_ACTIVE_EPSILON) {
+                            if (zooming) {
                                 gestureActive = true
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
@@ -1091,6 +1106,23 @@ private fun ZoomableImage(
                                     Offset.Zero
                                 }
                                 event.changes.forEach { it.consume() }
+                            } else if (targetScale > ZOOM_ACTIVE_EPSILON) {
+                                // Leave sub-slop single-finger taps unconsumed so detectTapGestures receives 2nd/3rd double-taps & chrome taps.
+                                val panChange = event.calculatePan()
+                                totalPan += panChange
+                                if (!panning && totalPan.getDistance() > touchSlop) {
+                                    panning = true
+                                }
+                                if (panning) {
+                                    gestureActive = true
+                                    targetOffset = clampZoomOffset(
+                                        offset = targetOffset + panChange,
+                                        scale = targetScale,
+                                        container = bounds,
+                                        image = intrinsicImageSize,
+                                    )
+                                    event.changes.forEach { it.consume() }
+                                }
                             }
                         } while (event.changes.any { it.pressed })
                     } finally {
@@ -1107,17 +1139,20 @@ private fun ZoomableImage(
                     onTap = { latestToggleChrome() },
                     onDoubleTap = { tapPos ->
                         gestureActive = false
-                        if (targetScale > MICRO_ZOOM_RESET_THRESHOLD) {
+                        val nextScale = nextDoubleTapZoomScale(targetScale)
+                        if (nextScale <= MICRO_ZOOM_RESET_THRESHOLD) {
                             targetScale = 1f
                             targetOffset = Offset.Zero
                         } else {
-                            targetScale = DOUBLE_TAP_ZOOM_SCALE
                             targetOffset = doubleTapTargetOffset(
                                 tap = tapPos,
-                                targetScale = DOUBLE_TAP_ZOOM_SCALE,
+                                targetScale = nextScale,
                                 container = bounds,
                                 image = intrinsicImageSize,
+                                currentScale = targetScale,
+                                currentOffset = targetOffset,
                             )
+                            targetScale = nextScale
                         }
                     },
                 )
@@ -1134,7 +1169,8 @@ private fun ZoomableImage(
                 }
                 onIntrinsicSize(size)
             },
-            modifier = Modifier
+            modifier = Modifier.fillMaxSize(),
+            imageModifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer(
                     scaleX = scale,
@@ -1153,10 +1189,13 @@ private fun ViewerImage(
     darkPlaceholder: Boolean,
     onIntrinsicSize: (IntSize) -> Unit,
     modifier: Modifier = Modifier,
+    imageModifier: Modifier = Modifier.fillMaxSize(),
 ) {
     val context = LocalContext.current
     var attempt by remember(originalUrl) { mutableIntStateOf(0) }
+    val canvasColor = if (darkPlaceholder) Color.Black else Color.White
     val placeholderColor = if (darkPlaceholder) Color(0xFF121212) else Color(0xFFF0F1F2)
+    val imageBackdrop = rememberCouiBackdrop()
 
     val originalRequest = remember(context, originalUrl, attempt) {
         ImageRequest.Builder(context)
@@ -1186,34 +1225,48 @@ private fun ViewerImage(
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
-        if (!isSuccess && !isError && previewUrl.isNotBlank() && previewUrl != originalUrl) {
-            val previewRequest = remember(context, previewUrl) {
-                ImageRequest.Builder(context)
-                    .data(previewUrl)
-                    .precision(Precision.INEXACT)
-                    .build()
+        // Keep loading spinner & retry overlay outside imageModifier so zooming or panning
+        // the artwork never scales or shifts the centered loading indicator.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .couiBackdrop(imageBackdrop)
+                .background(canvasColor)
+                .then(imageModifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!isSuccess && !isError && previewUrl.isNotBlank() && previewUrl != originalUrl) {
+                val previewRequest = remember(context, previewUrl) {
+                    ImageRequest.Builder(context)
+                        .data(previewUrl)
+                        .precision(Precision.INEXACT)
+                        .build()
+                }
+                val previewPainter = rememberAsyncImagePainter(
+                    model = previewRequest,
+                    contentScale = ContentScale.Fit,
+                )
+                Image(
+                    painter = previewPainter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
-            val previewPainter = rememberAsyncImagePainter(
-                model = previewRequest,
-                contentScale = ContentScale.Fit,
-            )
+
             Image(
-                painter = previewPainter,
+                painter = originalPainter,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
         }
 
-        Image(
-            painter = originalPainter,
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize(),
-        )
-
         if (isLoading) {
-            ViewerLoadingSpinner(dark = darkPlaceholder)
+            ViewerLoadingSpinner(
+                backdrop = imageBackdrop,
+                dark = darkPlaceholder,
+            )
         }
 
         if (isError) {
@@ -1237,6 +1290,7 @@ private fun ViewerImage(
 
 @Composable
 private fun ViewerLoadingSpinner(
+    backdrop: CouiBackdrop,
     dark: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -1248,21 +1302,25 @@ private fun ViewerLoadingSpinner(
         animationSpec = infiniteRepeatable(tween(durationMillis = 1332, easing = LinearEasing)),
         label = "spinnerPhase",
     )
-    val surfaceBg = if (dark) Color(0xB81E1E1E) else Color(0xD9FFFFFF)
-    val borderColor = if (dark) Color(0x33FFFFFF) else Color(0x18000000)
     val strokeColor = if (dark) Color.White.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.85f)
 
-    Box(
+    GlowSurface(
+        backdrop = backdrop,
+        dark = dark,
         modifier = modifier
             .size(44.dp)
-            .clip(CircleShape)
-            .background(surfaceBg, CircleShape)
-            .border(0.5.dp, borderColor, CircleShape)
             .semantics {
                 contentDescription = description
                 progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
             },
-        contentAlignment = Alignment.Center,
+        shape = CouiTopAppBarButtonDefaults.circleShape,
+        cornerWeight = 2f,
+        preset = SpotlightPreset.OpaqueSmall2,
+        blurRadius = 20f,
+        whiteMaterial = !dark,
+        toolbarMaterial = dark,
+        interactive = false,
+        foregroundComposition = true,
     ) {
         Canvas(Modifier.size(26.dp)) {
             val (startAngle, sweepAngle) = viewerSpinnerArc(phase)
@@ -1370,17 +1428,27 @@ internal fun clampZoomOffset(
     )
 }
 
+internal fun nextDoubleTapZoomScale(currentScale: Float): Float = when {
+    currentScale < MICRO_ZOOM_RESET_THRESHOLD -> DOUBLE_TAP_ZOOM_STAGE1
+    currentScale < DOUBLE_TAP_STAGE2_THRESHOLD -> DOUBLE_TAP_ZOOM_STAGE2
+    else -> 1f
+}
+
 internal fun doubleTapTargetOffset(
     tap: Offset,
     targetScale: Float,
     container: IntSize,
     image: IntSize,
+    currentScale: Float = 1f,
+    currentOffset: Offset = Offset.Zero,
 ): Offset {
     if (container.width <= 0 || container.height <= 0 || targetScale <= ZOOM_ACTIVE_EPSILON) {
         return Offset.Zero
     }
+    val safeCurScale = currentScale.coerceAtLeast(1f)
     val center = Offset(container.width / 2f, container.height / 2f)
-    val raw = (center - tap) * (targetScale - 1f)
+    val unscaledPoint = (tap - center - currentOffset) / safeCurScale
+    val raw = (tap - center) - unscaledPoint * targetScale
     return clampZoomOffset(raw, targetScale, container, image)
 }
 

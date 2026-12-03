@@ -64,6 +64,9 @@ class HomeViewModel(
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
+    private val _pendingRefreshFeed = MutableStateFlow<HomeFeed?>(null)
+    val pendingRefreshFeed: StateFlow<HomeFeed?> = _pendingRefreshFeed.asStateFlow()
+
     /**
      * Initial artwork count per feed snapshot so interleaved `全部` streams keep a fixed
      * prefix and subsequent `loadMore` batches strictly append at the tail (preventing
@@ -79,6 +82,21 @@ class HomeViewModel(
     )
     val followingHeadCutoff: StateFlow<Int> = _followingHeadCutoff.asStateFlow()
 
+    /** Per-batch `(artworkCount, novelCount)` boundaries so appended `loadMore` novels stay in their own tail chunk. */
+    private val _recommendedBatches = MutableStateFlow(
+        (_state.value as? HomeUiState.Content)?.feed?.let {
+            listOf(it.recommended.size to it.novelRecommended.size)
+        } ?: emptyList(),
+    )
+    val recommendedBatches: StateFlow<List<Pair<Int, Int>>> = _recommendedBatches.asStateFlow()
+
+    private val _followingBatches = MutableStateFlow(
+        (_state.value as? HomeUiState.Content)?.feed?.let {
+            listOf(it.following.size to it.novelFollowing.size)
+        } ?: emptyList(),
+    )
+    val followingBatches: StateFlow<List<Pair<Int, Int>>> = _followingBatches.asStateFlow()
+
     private val pageByBucket = HashMap<Pair<Int, Int>, Int>()
     private val dryBatches = HashMap<Pair<Int, Int>, Int>()
     private var discoveryFallbackCursor = 0
@@ -87,9 +105,27 @@ class HomeViewModel(
     private var owner: String? = initialOwner
     private var inFlight = false
     private var loadJob: Job? = null
+    private var pixivisionJob: Job? = null
+    private var pixivisionFetched = false
     private val bucketJobs = HashMap<Pair<Int, Int>, Job>()
+    /** Tracks whether the user has scrolled down the Recommend waterfall, so background refresh waits safely. */
+    private var recommendScrolledAway = false
     /** A cached feed paints instantly, then refreshes once per process. */
     private var refreshPending = _state.value is HomeUiState.Content
+
+    fun setRecommendScrolledAway(away: Boolean) {
+        recommendScrolledAway = away
+        if (!away && _pendingRefreshFeed.value != null) {
+            applyPendingRefresh()
+        }
+    }
+
+    fun applyPendingRefresh() {
+        val pending = _pendingRefreshFeed.value ?: return
+        _pendingRefreshFeed.value = null
+        resetPaginationState()
+        applyFeed(pending)
+    }
 
     /** Loads once per account; a no-op while content for the same key exists. */
     fun ensureLoaded(sessionId: String?) {
@@ -109,7 +145,43 @@ class HomeViewModel(
     fun refresh(sessionId: String?) {
         owner = sessionId
         refreshPending = false
+        pixivisionFetched = false
+        pixivisionJob?.cancel()
+        pixivisionJob = null
+        _pendingRefreshFeed.value = null
         loadJob?.cancel()
+        resetPaginationState()
+        load(manual = true)
+    }
+
+    /** Lazily fetches Pixivision features only when the Ranking tab is opened. */
+    fun ensurePixivisionLoaded() {
+        if (pixivisionFetched || pixivisionJob?.isActive == true) return
+        val current = (_state.value as? HomeUiState.Content)?.feed ?: return
+        if (current.pixivision.isNotEmpty()) {
+            pixivisionFetched = true
+            return
+        }
+        pixivisionJob = viewModelScope.launch {
+            val features = runCatching { api.pixivisionList().distinctBy { it.id } }.getOrDefault(emptyList())
+            if (features.isNotEmpty()) {
+                pixivisionFetched = true
+                val latest = (_state.value as? HomeUiState.Content)?.feed ?: current
+                val updated = latest.copy(pixivision = features)
+                withContext(Dispatchers.IO) {
+                    cache.save(owner, updated)
+                }
+                _state.value = HomeUiState.Content(updated)
+                _pendingRefreshFeed.value?.let { pending ->
+                    if (pending.pixivision.isEmpty()) {
+                        _pendingRefreshFeed.value = pending.copy(pixivision = features)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun resetPaginationState() {
         bucketJobs.values.forEach { it.cancel() }
         bucketJobs.clear()
         pageByBucket.clear()
@@ -120,7 +192,14 @@ class HomeViewModel(
         _rankingErrors.value = emptyMap()
         _loadMoreErrors.value = emptySet()
         _endReached.value = emptySet()
-        load(manual = true)
+    }
+
+    private fun applyFeed(feed: HomeFeed) {
+        _recommendedHeadCutoff.value = feed.recommended.size
+        _followingHeadCutoff.value = feed.following.size
+        _recommendedBatches.value = listOf(feed.recommended.size to feed.novelRecommended.size)
+        _followingBatches.value = listOf(feed.following.size to feed.novelFollowing.size)
+        _state.value = HomeUiState.Content(feed)
     }
 
     /** Loads page 1 on demand for non-default ranking tabs (`1..5`). */
@@ -241,11 +320,13 @@ class HomeViewModel(
                         dryBatches[bucket] = 0
                         pageByBucket[bucket] = nextPage
                         val updated = if (section == 2) {
+                            _followingBatches.value = _followingBatches.value + (freshArtworks.size to freshNovels.size)
                             latest.copy(
                                 following = latest.following + freshArtworks,
                                 novelFollowing = latest.novelFollowing + freshNovels,
                             )
                         } else {
+                            _recommendedBatches.value = _recommendedBatches.value + (freshArtworks.size to freshNovels.size)
                             latest.copy(
                                 recommended = latest.recommended + freshArtworks,
                                 novelRecommended = latest.novelRecommended + freshNovels,
@@ -322,9 +403,13 @@ class HomeViewModel(
                 withContext(Dispatchers.IO) {
                     cache.save(owner, feed)
                 }
-                _recommendedHeadCutoff.value = feed.recommended.size
-                _followingHeadCutoff.value = feed.following.size
-                _state.value = HomeUiState.Content(feed)
+                if (!manual && _state.value is HomeUiState.Content && recommendScrolledAway) {
+                    _pendingRefreshFeed.value = feed
+                } else {
+                    _pendingRefreshFeed.value = null
+                    resetPaginationState()
+                    applyFeed(feed)
+                }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 if (_state.value !is HomeUiState.Content) {

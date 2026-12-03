@@ -49,6 +49,7 @@ data class NovelSeries(
     val coverUrl: String,
     val total: Int,
     val isConcluded: Boolean,
+    val isWatched: Boolean = false,
 )
 
 /** One search result, normalised across artworks and novels. */

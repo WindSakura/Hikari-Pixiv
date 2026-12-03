@@ -2,6 +2,9 @@ package moe.huiguang.pixiv.data
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import moe.huiguang.pixiv.data.model.RankingMode
 import moe.huiguang.pixiv.data.model.SearchCategory
@@ -22,6 +25,10 @@ import org.junit.Before
 import org.junit.Test
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -102,6 +109,9 @@ class PixivApiHttpTest {
         path == "/ajax/illust/503" ->
             if (hits["/ajax/illust/503"]!!.get() == 1) 503 to "busy" else 200 to ILLUST_JSON
         path == "/ajax/novel/888" -> 200 to NOVEL_JSON
+        path == "/ajax/novel/series/700" -> 200 to NOVEL_SERIES_META_JSON
+        path == "/ajax/novel/series/700/watch_list/add" -> 200 to """{"error":false,"body":[]}"""
+        path == "/ajax/novel/series/700/watch_list/delete" -> 200 to """{"error":false,"body":[]}"""
         path == "/ajax/user/self" -> 200 to SELF_JSON
         path.startsWith("/ajax/search/artworks/") -> 200 to SEARCH_ART_JSON
         path.startsWith("/ajax/search/novels/") -> 200 to SEARCH_NOVEL_JSON
@@ -545,6 +555,111 @@ class PixivApiHttpTest {
         assertFalse(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("https://evil.example/track.png"))
     }
 
+    @Test
+    fun `searchPage fetches artworks and novels concurrently`() = runBlocking {
+        val barrier = CyclicBarrier(2)
+        val pool = Executors.newCachedThreadPool()
+        val parallelServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = pool
+            createContext("/") { ex ->
+                val path = ex.requestURI.path
+                val (code, body) = when {
+                    path.startsWith("/ajax/search/artworks/") -> {
+                        barrier.await(5, TimeUnit.SECONDS)
+                        200 to SEARCH_ART_JSON
+                    }
+                    path.startsWith("/ajax/search/novels/") -> {
+                        barrier.await(5, TimeUnit.SECONDS)
+                        200 to SEARCH_NOVEL_JSON
+                    }
+                    path.startsWith("/ajax/search/tags/") -> 200 to SEARCH_TAG_INFO_JSON
+                    else -> 404 to "{}"
+                }
+                val bytes = body.toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(code, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        try {
+            val client = PixivApi(baseUrl = "http://127.0.0.1:${parallelServer.address.port}")
+            val result = client.searchPage("風景", SearchMode.TAG)
+            assertEquals(2, result.items.size)
+            assertNotNull(result.tagMetadata)
+        } finally {
+            parallelServer.stop(0)
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `novelSeriesContent parses episodes and cancelling novel aborts in-flight call`() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pool = Executors.newCachedThreadPool()
+        val testServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = pool
+            createContext("/") { ex ->
+                val path = ex.requestURI.path
+                when (path) {
+                    "/ajax/novel/series_content/700" -> {
+                        val bytes = NOVEL_SERIES_CONTENT_JSON.toByteArray(Charsets.UTF_8)
+                        ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                        ex.sendResponseHeaders(200, bytes.size.toLong())
+                        ex.responseBody.use { it.write(bytes) }
+                    }
+                    "/ajax/novel/999" -> {
+                        entered.countDown()
+                        release.await(5, TimeUnit.SECONDS)
+                        val bytes = NOVEL_JSON.toByteArray(Charsets.UTF_8)
+                        ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                        ex.sendResponseHeaders(200, bytes.size.toLong())
+                        ex.responseBody.use { it.write(bytes) }
+                    }
+                    else -> {
+                        ex.sendResponseHeaders(404, 0)
+                        ex.close()
+                    }
+                }
+            }
+            start()
+        }
+        try {
+            val client = PixivApi(baseUrl = "http://127.0.0.1:${testServer.address.port}")
+            val series = client.novelSeriesContent("700")
+            assertNotNull(series)
+            assertEquals(listOf("888", "889"), series!!.episodes.map { it.id })
+            assertEquals(setOf("888", "889", "890"), series.allIds)
+
+            val job = launch(Dispatchers.Default) {
+                client.novel("999")
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            job.cancelAndJoin()
+            assertTrue(job.isCancelled)
+        } finally {
+            release.countDown()
+            testServer.stop(0)
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `novelSeries parses isWatched and watchNovelSeries updates cached state`() = runBlocking {
+        val client = api("PHPSESSID=12345_real")
+        val meta = client.novelSeries("700")
+        assertNotNull(meta)
+        assertFalse(meta!!.isWatched)
+
+        assertTrue(client.watchNovelSeries("700", watch = true))
+        assertTrue(client.novelSeries("700")!!.isWatched)
+        assertEquals("0123456789abcdef0123456789abcdef", lastCsrf["/ajax/novel/series/700/watch_list/add"])
+
+        assertTrue(client.watchNovelSeries("700", watch = false))
+        assertFalse(client.novelSeries("700")!!.isWatched)
+    }
+
     private companion object {
         const val ILLUST_JSON = """
         {"error":false,"body":{
@@ -703,6 +818,27 @@ class PixivApiHttpTest {
             {"id":"602","title":"Rel2","illustType":1,"xRestrict":0,"url":"https://i.pximg.net/602.jpg","userId":"21","userName":"U21","width":600,"height":800,"pageCount":3,"tags":["b"]},
             {"id":"603","title":"Rel3","illustType":0,"xRestrict":0,"url":"https://i.pximg.net/603.jpg","userId":"22","userName":"U22","width":800,"height":600,"pageCount":1,"tags":["c"]}
           ]
+        }}
+        """
+
+        const val NOVEL_SERIES_META_JSON = """
+        {"error":false,"body":{
+          "id":"700","title":"連作","userId":"42","userName":"作者",
+          "caption":"説明","publishedContentCount":3,"isConcluded":false,"isWatched":false
+        }}
+        """
+
+        const val NOVEL_SERIES_CONTENT_JSON = """
+        {"error":false,"body":{
+          "page":{"seriesContents":[
+            {"id":"888","series":{"contentOrder":1}},
+            {"id":"889","series":{"contentOrder":2}},
+            {"id":"890","series":{"contentOrder":3}}
+          ]},
+          "thumbnails":{"novel":[
+            {"id":"889","title":"第二話","url":"https://i.pximg.net/889.jpg","userName":"作者","seriesContentOrder":2},
+            {"id":"888","title":"第一話","url":"https://i.pximg.net/888.jpg","userName":"作者","seriesContentOrder":1}
+          ]}
         }}
         """
     }

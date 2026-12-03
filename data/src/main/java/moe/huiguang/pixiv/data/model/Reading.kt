@@ -70,3 +70,23 @@ data class ReadingMark(
             ((blockIndex + inBlockFraction.coerceIn(0f, 0.999f)) / (totalBlocks - 1)).coerceIn(0f, 1f)
         }
 }
+
+/** A user-pinned bookmark inside a novel, anchored at the visible center paragraph. */
+data class ReaderBookmark(
+    val id: String,
+    val novelId: String,
+    val novelTitle: String,
+    val blockIndex: Int,
+    val inBlockFraction: Float = 0f,
+    val totalBlocks: Int,
+    val chapterTitle: String = "",
+    val excerpt: String = "",
+    val createdAt: Long,
+) {
+    val fraction: Float
+        get() = if (totalBlocks <= 1) {
+            0f
+        } else {
+            ((blockIndex + inBlockFraction.coerceIn(0f, 0.999f)) / (totalBlocks - 1)).coerceIn(0f, 1f)
+        }
+}

@@ -96,7 +96,10 @@ import org.json.JSONObject
 
 private const val HIKARI_REPO_URL = "https://github.com/silorny/Hikari-Pixiv"
 private const val TELEGRAM_GROUP_URL = "https://t.me/+PYSc-rhPaWs4Mjhl"
+private const val TELEGRAM_CHANNEL_URL = "https://t.me/Hikari_Pixiv"
 private const val DISCORD_INVITE_URL = "https://discord.gg/KM2HwUMbNP"
+private const val DEV_MODE_REQUIRED_TAPS = 7
+private const val DEV_MODE_HINT_THRESHOLD_TAPS = 3
 private const val AUTHOR_GITHUB_HANDLE = "silorny"
 private const val AUTHOR_GITHUB_URL = "https://github.com/silorny"
 private const val AUTHOR_GITHUB_API = "https://api.github.com/users/silorny"
@@ -153,6 +156,7 @@ fun AboutScreen(
     var updateCheckKey by remember { mutableIntStateOf(0) }
     var showRepoDialog by remember { mutableStateOf(false) }
     var showTelegramDialog by remember { mutableStateOf(false) }
+    var showTelegramChannelDialog by remember { mutableStateOf(false) }
     var showDiscordDialog by remember { mutableStateOf(false) }
     var versionTapCount by remember { mutableIntStateOf(0) }
     var lastVersionTapAt by remember { mutableStateOf(0L) }
@@ -192,6 +196,18 @@ fun AboutScreen(
                 Group(title = stringResource(R.string.about_group_version)) {
                     Item(
                         onClick = {
+                            activeToast?.cancel()
+                            if (devModeUnlocked) {
+                                Toast.makeText(
+                                    context,
+                                    resources.getString(R.string.dev_mode_already_entered),
+                                    Toast.LENGTH_SHORT,
+                                ).also {
+                                    activeToast = it
+                                    it.show()
+                                }
+                                return@Item
+                            }
                             val now = System.currentTimeMillis()
                             versionTapCount = if (now - lastVersionTapAt <= 1800L) {
                                 versionTapCount + 1
@@ -199,8 +215,7 @@ fun AboutScreen(
                                 1
                             }
                             lastVersionTapAt = now
-                            activeToast?.cancel()
-                            if (versionTapCount >= 5) {
+                            if (versionTapCount >= DEV_MODE_REQUIRED_TAPS) {
                                 versionTapCount = 0
                                 settings?.setDeveloperModeEnabled(true)
                                 Toast.makeText(
@@ -212,8 +227,8 @@ fun AboutScreen(
                                     it.show()
                                 }
                                 onOpenDeveloperOptions()
-                            } else {
-                                val remaining = 5 - versionTapCount
+                            } else if (versionTapCount >= DEV_MODE_HINT_THRESHOLD_TAPS) {
+                                val remaining = DEV_MODE_REQUIRED_TAPS - versionTapCount
                                 Toast.makeText(
                                     context,
                                     resources.getString(R.string.dev_tap_remaining, remaining),
@@ -344,6 +359,17 @@ fun AboutScreen(
                     }
                     Divider()
                     Item(
+                        onClick = { showTelegramChannelDialog = true },
+                        trailing = { NextChevron() },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.about_telegram_channel),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
+                        )
+                    }
+                    Divider()
+                    Item(
                         onClick = { showDiscordDialog = true },
                         trailing = { NextChevron() },
                     ) {
@@ -400,6 +426,20 @@ fun AboutScreen(
         copiedToast = stringResource(R.string.about_telegram_copied),
         clipLabel = "Hikari-Telegram",
         url = TELEGRAM_GROUP_URL,
+        material = dialogMaterial,
+        windowBackdrop = windowBackdrop,
+    )
+
+    CommunityLinkDialog(
+        visible = showTelegramChannelDialog,
+        onDismiss = { showTelegramChannelDialog = false },
+        title = stringResource(R.string.about_telegram_channel),
+        message = stringResource(R.string.about_telegram_channel_dialog_msg),
+        openText = stringResource(R.string.about_telegram_channel_open),
+        copyText = stringResource(R.string.about_github_copy),
+        copiedToast = stringResource(R.string.about_telegram_channel_copied),
+        clipLabel = "Hikari-Telegram-Channel",
+        url = TELEGRAM_CHANNEL_URL,
         material = dialogMaterial,
         windowBackdrop = windowBackdrop,
     )
@@ -697,7 +737,7 @@ private val OpenSourceComponents = listOf(
         copyright = "JetBrains s.r.o. and The Android Open Source Project",
     ),
     OpenSourceComponent(
-        name = "AndroidX & Jetpack Compose (Core / Activity / AppCompat / Collection / DynamicAnimation / Emoji2 / ExifInterface / Graphics Shapes / ProfileInstaller / Startup / Tracing / Window)",
+        name = "AndroidX & Jetpack Compose (Annotation / Activity / AppCompat / Arch Core / Autofill / Collection / Concurrent Futures / Core / DynamicAnimation / Emoji2 / ExifInterface / Graphics Path & Shapes / Interpolator / Lifecycle / ProfileInstaller / SavedState / Startup / Tracing / VectorDrawable / VersionedParcelable / Window)",
         licenseShort = "Apache-2.0",
         licenseAsset = "apache-2.0",
         homepageHost = "developer.android.com",

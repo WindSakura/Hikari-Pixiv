@@ -154,6 +154,7 @@ fun SearchTopBar(
     tabState: SearchTabState,
     hasHistory: Boolean,
     backdrop: CouiBackdrop,
+    staticBackdrop: CouiBackdrop = backdrop,
     statusTop: Dp,
     onSubmit: (String, SearchMode) -> Unit,
 ) {
@@ -282,9 +283,10 @@ fun SearchTopBar(
                                 icon = CouiIcons.Filled.More,
                                 contentDescription = stringResource(R.string.search_filter_menu),
                                 onClick = { menuExpanded = true },
-                                backdrop = backdrop,
+                                backdrop = staticBackdrop,
                                 dark = effectDark,
                                 blurRadius = 20f,
+                                staticSurface = true,
                             )
                             Menu(
                                 expanded = menuExpanded,
@@ -410,8 +412,10 @@ fun SearchTab(
     LaunchedEffect(scrollState.isScrollInProgress) {
         if (scrollState.isScrollInProgress) swipeController.close()
     }
+    var handledScrollToTopTick by rememberSaveable { mutableIntStateOf(scrollToTopTick) }
     LaunchedEffect(scrollToTopTick) {
-        if (scrollToTopTick > 0) {
+        if (scrollToTopTick > handledScrollToTopTick) {
+            handledScrollToTopTick = scrollToTopTick
             try {
                 smoothScrollListToTop(scrollState, density.density)
             } finally {

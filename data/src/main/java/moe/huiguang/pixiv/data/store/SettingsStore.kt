@@ -55,6 +55,32 @@ enum class PaperTheme(val key: String) {
     }
 }
 
+/** Pure local script conversion mode for novel reader text. */
+enum class ChineseScriptMode(val key: String) {
+    ORIGINAL("original"),
+    SIMPLIFIED("simplified"),
+    TRADITIONAL("traditional"),
+    ;
+
+    companion object {
+        fun fromKey(value: String?): ChineseScriptMode =
+            entries.firstOrNull { it.key == value } ?: ORIGINAL
+    }
+}
+
+/** Typography font family choice for the novel reader. */
+enum class ReaderFontFamily(val key: String) {
+    SYSTEM("system"),
+    SERIF("serif"),
+    SANS_SERIF("sans_serif"),
+    ;
+
+    companion object {
+        fun fromKey(value: String?): ReaderFontFamily =
+            entries.firstOrNull { it.key == value } ?: SYSTEM
+    }
+}
+
 /** Per-category filtering policy configured under Settings -> Content -> Content Filter. */
 enum class ContentFilterPolicy(val key: String) {
     FILTER("filter"),
@@ -129,6 +155,13 @@ data class ReaderStyle(
     val paperTheme: PaperTheme = PaperTheme.SYSTEM,
     val lineSpacing: Float = 1.9f,
     val paged: Boolean = false,
+    val scriptMode: ChineseScriptMode = ChineseScriptMode.ORIGINAL,
+    val fontFamily: ReaderFontFamily = ReaderFontFamily.SYSTEM,
+    val paragraphSpacing: Int = 14,
+    val horizontalMargin: Int = 24,
+    val verticalMargin: Int = 16,
+    val volumeKeyPaging: Boolean = false,
+    val showRuby: Boolean = true,
 )
 
 /** Everything the UI needs to observe in one snapshot. */
@@ -353,8 +386,17 @@ class SettingsStore(private val store: KeyValueStore) {
         store.remove(KEY_READER_INDENT)
         store.remove(KEY_READER_PAPER)
         store.remove(KEY_READER_LINE_SPACING)
+        store.remove(KEY_READER_FONT_FAMILY)
+        store.remove(KEY_READER_PARAGRAPH_SPACING)
+        store.remove(KEY_READER_HORIZONTAL_MARGIN)
+        store.remove(KEY_READER_VERTICAL_MARGIN)
+        store.remove(KEY_READER_VOLUME_KEY_PAGING)
         _state.value = _state.value.copy(
-            reader = ReaderStyle(paged = _state.value.reader.paged),
+            reader = ReaderStyle(
+                paged = _state.value.reader.paged,
+                scriptMode = _state.value.reader.scriptMode,
+                showRuby = _state.value.reader.showRuby,
+            ),
         )
     }
 
@@ -388,6 +430,44 @@ class SettingsStore(private val store: KeyValueStore) {
     fun setReaderPaged(paged: Boolean) {
         store.putBoolean(KEY_READER_PAGED, paged)
         _state.value = _state.value.copy(reader = _state.value.reader.copy(paged = paged))
+    }
+
+    fun setReaderScriptMode(mode: ChineseScriptMode) {
+        store.putString(KEY_READER_SCRIPT_MODE, mode.key)
+        _state.value = _state.value.copy(reader = _state.value.reader.copy(scriptMode = mode))
+    }
+
+    fun setReaderFontFamily(family: ReaderFontFamily) {
+        store.putString(KEY_READER_FONT_FAMILY, family.key)
+        _state.value = _state.value.copy(reader = _state.value.reader.copy(fontFamily = family))
+    }
+
+    fun setReaderParagraphSpacing(dp: Int) {
+        val clamped = dp.coerceIn(MIN_PARAGRAPH_SPACING, MAX_PARAGRAPH_SPACING)
+        store.putString(KEY_READER_PARAGRAPH_SPACING, clamped.toString())
+        _state.value = _state.value.copy(reader = _state.value.reader.copy(paragraphSpacing = clamped))
+    }
+
+    fun setReaderHorizontalMargin(dp: Int) {
+        val clamped = dp.coerceIn(MIN_HORIZONTAL_MARGIN, MAX_HORIZONTAL_MARGIN)
+        store.putString(KEY_READER_HORIZONTAL_MARGIN, clamped.toString())
+        _state.value = _state.value.copy(reader = _state.value.reader.copy(horizontalMargin = clamped))
+    }
+
+    fun setReaderVerticalMargin(dp: Int) {
+        val clamped = dp.coerceIn(MIN_VERTICAL_MARGIN, MAX_VERTICAL_MARGIN)
+        store.putString(KEY_READER_VERTICAL_MARGIN, clamped.toString())
+        _state.value = _state.value.copy(reader = _state.value.reader.copy(verticalMargin = clamped))
+    }
+
+    fun setReaderVolumeKeyPaging(enabled: Boolean) {
+        store.putBoolean(KEY_READER_VOLUME_KEY_PAGING, enabled)
+        _state.value = _state.value.copy(reader = _state.value.reader.copy(volumeKeyPaging = enabled))
+    }
+
+    fun setReaderShowRuby(show: Boolean) {
+        store.putBoolean(KEY_READER_SHOW_RUBY, show)
+        _state.value = _state.value.copy(reader = _state.value.reader.copy(showRuby = show))
     }
 
     fun setViewerVertical(vertical: Boolean) {
@@ -511,6 +591,16 @@ class SettingsStore(private val store: KeyValueStore) {
                 lineSpacing = store.getString(KEY_READER_LINE_SPACING)?.toFloatOrNull()
                     ?.coerceIn(MIN_LINE_SPACING, MAX_LINE_SPACING) ?: 1.9f,
                 paged = store.getBoolean(KEY_READER_PAGED, false),
+                scriptMode = ChineseScriptMode.fromKey(store.getString(KEY_READER_SCRIPT_MODE)),
+                fontFamily = ReaderFontFamily.fromKey(store.getString(KEY_READER_FONT_FAMILY)),
+                paragraphSpacing = store.getString(KEY_READER_PARAGRAPH_SPACING)?.toIntOrNull()
+                    ?.coerceIn(MIN_PARAGRAPH_SPACING, MAX_PARAGRAPH_SPACING) ?: 14,
+                horizontalMargin = store.getString(KEY_READER_HORIZONTAL_MARGIN)?.toIntOrNull()
+                    ?.coerceIn(MIN_HORIZONTAL_MARGIN, MAX_HORIZONTAL_MARGIN) ?: 24,
+                verticalMargin = store.getString(KEY_READER_VERTICAL_MARGIN)?.toIntOrNull()
+                    ?.coerceIn(MIN_VERTICAL_MARGIN, MAX_VERTICAL_MARGIN) ?: 16,
+                volumeKeyPaging = store.getBoolean(KEY_READER_VOLUME_KEY_PAGING, false),
+                showRuby = store.getBoolean(KEY_READER_SHOW_RUBY, true),
             ),
         )
     }
@@ -693,6 +783,13 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_READER_PAPER = "reader_paper_theme"
         private const val KEY_READER_LINE_SPACING = "reader_line_spacing"
         private const val KEY_READER_PAGED = "reader_paged"
+        private const val KEY_READER_SCRIPT_MODE = "reader_script_mode"
+        private const val KEY_READER_FONT_FAMILY = "reader_font_family"
+        private const val KEY_READER_PARAGRAPH_SPACING = "reader_paragraph_spacing"
+        private const val KEY_READER_HORIZONTAL_MARGIN = "reader_horizontal_margin"
+        private const val KEY_READER_VERTICAL_MARGIN = "reader_vertical_margin"
+        private const val KEY_READER_VOLUME_KEY_PAGING = "reader_volume_key_paging"
+        private const val KEY_READER_SHOW_RUBY = "reader_show_ruby"
         private const val KEY_VIEWER_VERTICAL = "viewer_vertical"
         private const val KEY_DEVELOPER_MODE = "developer_mode"
         private const val MAX_HISTORY = 60
@@ -704,6 +801,12 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val MAX_FONT = 23
         private const val MIN_LINE_SPACING = 1.5f
         private const val MAX_LINE_SPACING = 2.4f
+        private const val MIN_PARAGRAPH_SPACING = 6
+        private const val MAX_PARAGRAPH_SPACING = 28
+        private const val MIN_HORIZONTAL_MARGIN = 10
+        private const val MAX_HORIZONTAL_MARGIN = 40
+        private const val MIN_VERTICAL_MARGIN = 4
+        private const val MAX_VERTICAL_MARGIN = 40
 
         /** Match Traditional Chinese and Japanese system locales automatically. */
         fun systemDefaultLanguage(locale: Locale = Locale.getDefault()): AppLanguage {

@@ -350,6 +350,7 @@ fun AppRoot(container: AppContainer) {
                 tabState = searchTabState,
                 hasHistory = settingsState.history.isNotEmpty(),
                 backdrop = bodyBackdrop,
+                staticBackdrop = staticBackdrop,
                 statusTop = statusTop,
                 onSubmit = { query, mode -> searchRoute(query, mode)?.let(open) },
             )

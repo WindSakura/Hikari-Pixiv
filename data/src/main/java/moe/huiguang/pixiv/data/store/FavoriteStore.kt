@@ -31,12 +31,26 @@ class FavoriteStore(private val store: KeyValueStore) {
     private val _items = MutableStateFlow(load())
     val items: StateFlow<List<FavoriteEntry>> = _items.asStateFlow()
 
-    private val _followedAuthors = MutableStateFlow(loadFollowed())
+    private val _followedAuthors = MutableStateFlow(loadStringSet(KEY_FOLLOWED))
     val followedAuthors: StateFlow<Set<String>> = _followedAuthors.asStateFlow()
+
+    private val _followedSeries = MutableStateFlow(loadStringSet(KEY_FOLLOWED_SERIES))
+    val followedSeries: StateFlow<Set<String>> = _followedSeries.asStateFlow()
 
     fun isFavorite(id: String): Boolean = _items.value.any { it.id == id }
 
     fun isFollowed(authorId: String): Boolean = authorId in _followedAuthors.value
+
+    fun isSeriesFollowed(seriesId: String): Boolean = seriesId in _followedSeries.value
+
+    fun setSeriesFollowed(seriesId: String, followed: Boolean) {
+        if (seriesId.isEmpty()) return
+        val exists = seriesId in _followedSeries.value
+        if (followed == exists) return
+        val next = if (followed) _followedSeries.value + seriesId else _followedSeries.value - seriesId
+        saveStringSet(KEY_FOLLOWED_SERIES, next)
+        _followedSeries.value = next
+    }
 
     /** @return `true` when the author ended up followed. */
     fun toggleFollow(authorId: String): Boolean {
@@ -87,8 +101,10 @@ class FavoriteStore(private val store: KeyValueStore) {
     fun clear() {
         store.remove(KEY)
         store.remove(KEY_FOLLOWED)
+        store.remove(KEY_FOLLOWED_SERIES)
         _items.value = emptyList()
         _followedAuthors.value = emptySet()
+        _followedSeries.value = emptySet()
     }
 
     private fun persist(items: List<FavoriteEntry>) {
@@ -139,8 +155,14 @@ class FavoriteStore(private val store: KeyValueStore) {
         }
     }
 
-    private fun loadFollowed(): Set<String> {
-        val raw = store.getString(KEY_FOLLOWED) ?: return emptySet()
+    private fun saveStringSet(key: String, values: Set<String>) {
+        val array = JSONArray()
+        values.forEach { array.put(it) }
+        store.putString(key, array.toString())
+    }
+
+    private fun loadStringSet(key: String): Set<String> {
+        val raw = store.getString(key) ?: return emptySet()
         return try {
             val array = JSONArray(raw)
             buildSet {
@@ -156,6 +178,7 @@ class FavoriteStore(private val store: KeyValueStore) {
     companion object {
         const val KEY = "favorites"
         const val KEY_FOLLOWED = "followed_authors"
+        const val KEY_FOLLOWED_SERIES = "followed_series"
         const val MAX_ENTRIES = 200
     }
 }

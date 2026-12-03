@@ -54,6 +54,7 @@ fun RetryableImage(
     constrainToBounds: Boolean = true,
     allowRgb565: Boolean = false,
     maxDecodeSizePx: Int = 0,
+    onIntrinsicAspectRatio: ((Float) -> Unit)? = null,
 ) {
     if (url == LOCAL_APP_ICON_URI) {
         Box(
@@ -107,7 +108,15 @@ fun RetryableImage(
         model = request,
         placeholder = placeholderPainter,
         contentScale = contentScale,
-        onSuccess = { if (isError) isError = false },
+        onSuccess = { success ->
+            if (isError) isError = false
+            val intrinsic = success.painter.intrinsicSize
+            if (intrinsic.width > 0f && intrinsic.height > 0f &&
+                intrinsic.width.isFinite() && intrinsic.height.isFinite()
+            ) {
+                onIntrinsicAspectRatio?.invoke(intrinsic.width / intrinsic.height)
+            }
+        },
         onError = { if (!isError) isError = true },
     )
     Box(

@@ -968,7 +968,7 @@ private fun AuthorWorksPage(
                 val info = gridState.layoutInfo
                 val total = info.totalItemsCount
                 val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-                total > 1 && lastVisible >= total - 8
+                total > 1 && lastVisible >= total - 12
             }
         }
             .distinctUntilChanged()

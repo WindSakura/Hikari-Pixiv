@@ -1,3 +1,22 @@
+/*
+ * Contains modified vector path definitions derived from Lucide Icons and Feather Icons.
+ *
+ * ISC License (Lucide Icons)
+ * Copyright (c) 2026 Lucide Icons and Contributors
+ * Permission to use, copy, modify, and/or distribute this software for any purpose with or
+ * without fee is hereby granted, provided that the above copyright notice and this permission
+ * notice appear in all copies.
+ *
+ * MIT License (Feather Icons)
+ * Copyright (c) 2013-present Cole Bemis
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+ * and associated documentation files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use, copy, modify, merge, publish,
+ * distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following conditions:
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ */
 package moe.huiguang.pixiv.design.icons
 
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -8,6 +27,8 @@ import com.composables.icons.lucide.ArrowUpToLine
 import com.composables.icons.lucide.Bookmark
 import com.composables.icons.lucide.BookmarkCheck
 import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.Download
 import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.Eye
@@ -17,10 +38,13 @@ import com.composables.icons.lucide.Folder
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Maximize2
 import com.composables.icons.lucide.Minus
+import com.composables.icons.lucide.Moon
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.RotateCcw
+import com.composables.icons.lucide.Search
+import com.composables.icons.lucide.Sun
 import com.composables.icons.lucide.X
 
 /**
@@ -39,6 +63,8 @@ object LucideThin {
     val Bookmark: ImageVector = Lucide.Bookmark.withStrokeWidth(STROKE_WIDTH)
     val BookmarkCheck: ImageVector = Lucide.BookmarkCheck.withStrokeWidth(STROKE_WIDTH)
     val Check: ImageVector = Lucide.Check.withStrokeWidth(STROKE_WIDTH)
+    val ChevronDown: ImageVector = Lucide.ChevronDown.withStrokeWidth(STROKE_WIDTH)
+    val ChevronUp: ImageVector = Lucide.ChevronUp.withStrokeWidth(STROKE_WIDTH)
     val Download: ImageVector = Lucide.Download.withStrokeWidth(STROKE_WIDTH)
     val ExternalLink: ImageVector = Lucide.ExternalLink.withStrokeWidth(STROKE_WIDTH)
     val Eye: ImageVector = Lucide.Eye.withStrokeWidth(STROKE_WIDTH)
@@ -47,10 +73,13 @@ object LucideThin {
     val Folder: ImageVector = Lucide.Folder.withStrokeWidth(STROKE_WIDTH)
     val Maximize2: ImageVector = Lucide.Maximize2.withStrokeWidth(STROKE_WIDTH)
     val Minus: ImageVector = Lucide.Minus.withStrokeWidth(STROKE_WIDTH)
+    val Moon: ImageVector = Lucide.Moon.withStrokeWidth(STROKE_WIDTH)
     val Pause: ImageVector = Lucide.Pause.withStrokeWidth(STROKE_WIDTH)
     val Play: ImageVector = Lucide.Play.withStrokeWidth(STROKE_WIDTH)
     val Plus: ImageVector = Lucide.Plus.withStrokeWidth(STROKE_WIDTH)
     val RotateCcw: ImageVector = Lucide.RotateCcw.withStrokeWidth(STROKE_WIDTH)
+    val Search: ImageVector = Lucide.Search.withStrokeWidth(STROKE_WIDTH)
+    val Sun: ImageVector = Lucide.Sun.withStrokeWidth(STROKE_WIDTH)
     val X: ImageVector = Lucide.X.withStrokeWidth(STROKE_WIDTH)
 }
 

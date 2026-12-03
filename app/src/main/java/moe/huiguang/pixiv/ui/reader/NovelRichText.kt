@@ -53,16 +53,27 @@ internal fun buildRenderedParagraph(
     measurer: TextMeasurer,
     onJumpPage: (Int) -> Unit,
     onJumpUri: (String) -> Unit,
+    showRuby: Boolean = true,
+    highlightQuery: String = "",
+    highlightColor: Color = accent.copy(alpha = 0.28f),
 ): RenderedParagraph {
     val spans = paragraph.spans
-    val isPlainTextOnly = spans.all { it is NovelSpan.Text && !it.bold && !it.italic }
+    val isPlainTextOnly = spans.all {
+        (it is NovelSpan.Text && !it.bold && !it.italic) || (!showRuby && it is NovelSpan.Ruby)
+    }
     if (isPlainTextOnly) {
         val plain = buildString {
             append(indentPrefix)
-            spans.forEach { append((it as NovelSpan.Text).text) }
+            spans.forEach { span ->
+                when (span) {
+                    is NovelSpan.Text -> append(span.text)
+                    is NovelSpan.Ruby -> append(span.base)
+                    else -> Unit
+                }
+            }
         }
         return RenderedParagraph(
-            text = AnnotatedString(plain),
+            text = applySearchHighlight(AnnotatedString(plain), highlightQuery, highlightColor),
             inlineContent = emptyMap(),
             placeholders = emptyList(),
         )
@@ -152,11 +163,15 @@ internal fun buildRenderedParagraph(
                 }
 
                 is NovelSpan.Ruby -> {
-                    appendStackedInline(
-                        topText = span.ruby,
-                        bottomText = span.base,
-                        alternateText = "${span.base}(${span.ruby})",
-                    )
+                    if (showRuby) {
+                        appendStackedInline(
+                            topText = span.ruby,
+                            bottomText = span.base,
+                            alternateText = "${span.base}(${span.ruby})",
+                        )
+                    } else {
+                        append(span.base)
+                    }
                 }
 
                 is NovelSpan.EmphasisMark -> {
@@ -203,10 +218,30 @@ internal fun buildRenderedParagraph(
     }
 
     return RenderedParagraph(
-        text = annotated,
+        text = applySearchHighlight(annotated, highlightQuery, highlightColor),
         inlineContent = inlineContent,
         placeholders = placeholders,
     )
+}
+
+internal fun applySearchHighlight(
+    base: AnnotatedString,
+    query: String,
+    highlightColor: Color,
+): AnnotatedString {
+    val needle = query.trim()
+    if (needle.isEmpty() || base.text.isEmpty()) return base
+    val text = base.text
+    var firstMatch = text.indexOf(needle, startIndex = 0, ignoreCase = true)
+    if (firstMatch < 0) return base
+    return buildAnnotatedString {
+        append(base)
+        while (firstMatch >= 0) {
+            val end = firstMatch + needle.length
+            addStyle(SpanStyle(background = highlightColor), firstMatch, end)
+            firstMatch = text.indexOf(needle, startIndex = end.coerceAtLeast(firstMatch + 1), ignoreCase = true)
+        }
+    }
 }
 
 @Composable

@@ -53,7 +53,7 @@ sealed interface NovelBlock {
      * One text paragraph (or chunk of an ultra-long paragraph).
      *
      * [leadingWhitespace] preserves author-authored horizontal spacing (e.g. staggered
-     * stream-of-consciousness indentation like Pixiv novel `22378202`) so it is never
+     * stream-of-consciousness indentation used by some novels) so it is never
      * flattened to uniform 2-em indents or zeroed out.
      */
     data class Paragraph(
@@ -78,6 +78,21 @@ sealed interface NovelBlock {
     /** A `[newpage]` separator between sections. */
     data object PageBreak : NovelBlock
 }
+
+/** A resolved chapter entry for the reader table of contents. */
+data class NovelChapterEntry(
+    val blockIndex: Int,
+    val title: String,
+    val isPrologue: Boolean = false,
+)
+
+/** A plain-text search match inside a novel's blocks. */
+data class NovelSearchHit(
+    val blockIndex: Int,
+    val start: Int,
+    val end: Int,
+    val snippet: String,
+)
 
 object NovelBlocks {
 
@@ -457,6 +472,104 @@ object NovelBlocks {
 
     /** Formats Pixiv inline markup into readable plain text. */
     internal fun cleanInline(text: String): String = spansPlainText(parseInlineSpans(text))
+
+    private val plainChapterRegex = Regex(
+        """^(?:第[零一二三四五六七八九十百千万〇两兩0-9]+[章节回話话巻卷集部节節幕](?:[\s　:：·\-—.].*)?|(?:序章|序幕|序言|楔子|引子|终章|終章|尾声|尾聲|番外|后记|後記|あとがき|プロローグ|エピローグ)(?:[\s　:：·\-—.].*)?|(?:Chapter|Ch\.?|Episode|Ep\.?|Part|Prologue|Epilogue)\s*\d*(?:[\s:：·\-—.].*)?)$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Resolves TOC chapters from [blocks].
+     *
+     * When no explicit `[chapter:...]` blocks exist and [enablePlainHeadingFallback] is true,
+     * short standalone heading lines (such as `第二章 ...`) are recognized as fallback chapters.
+     * If substantive content precedes the first chapter (ignoring whitespace, newlines, and
+     * `[newpage]`), a leading entry with [prologueLabel] ("序章") is prepended.
+     */
+    fun resolveChapters(
+        blocks: List<NovelBlock>,
+        prologueLabel: String,
+        enablePlainHeadingFallback: Boolean = true,
+    ): List<NovelChapterEntry> {
+        if (blocks.isEmpty()) return emptyList()
+        val explicit = blocks.mapIndexedNotNull { idx, block ->
+            (block as? NovelBlock.Chapter)?.let { NovelChapterEntry(idx, it.title) }
+        }
+        val detected = if (explicit.isNotEmpty()) {
+            explicit
+        } else if (enablePlainHeadingFallback) {
+            blocks.mapIndexedNotNull { idx, block ->
+                val p = block as? NovelBlock.Paragraph ?: return@mapIndexedNotNull null
+                if (!p.first) return@mapIndexedNotNull null
+                val candidate = p.text.trim()
+                if (isPlainChapterHeading(candidate)) {
+                    NovelChapterEntry(idx, candidate)
+                } else {
+                    null
+                }
+            }
+        } else {
+            emptyList()
+        }
+        if (detected.isEmpty()) return emptyList()
+
+        val firstChapterIdx = detected.first().blockIndex
+        val hasSubstantiveBeforeFirst = firstChapterIdx > 0 && (0 until firstChapterIdx).any { idx ->
+            when (val block = blocks[idx]) {
+                is NovelBlock.Paragraph -> block.text.any { !it.isWhitespace() }
+                is NovelBlock.Image -> true
+                is NovelBlock.Chapter, NovelBlock.PageBreak -> false
+            }
+        }
+        return if (hasSubstantiveBeforeFirst) {
+            listOf(NovelChapterEntry(blockIndex = 0, title = prologueLabel, isPrologue = true)) + detected
+        } else {
+            detected
+        }
+    }
+
+    private fun isPlainChapterHeading(trimmed: String): Boolean {
+        if (trimmed.isEmpty() || trimmed.length > 42) return false
+        val first = trimmed[0]
+        if (first == '「' || first == '『' || first == '“' || first == '"') return false
+        if (trimmed.contains('。')) return false
+        return plainChapterRegex.matches(trimmed)
+    }
+
+    /** Case-insensitive local substring search across chapter headings and paragraph text. */
+    fun search(blocks: List<NovelBlock>, query: String): List<NovelSearchHit> {
+        val needle = query.trim()
+        if (needle.isEmpty() || blocks.isEmpty()) return emptyList()
+        val hits = ArrayList<NovelSearchHit>()
+        blocks.forEachIndexed { blockIdx, block ->
+            val source = when (block) {
+                is NovelBlock.Chapter -> block.title
+                is NovelBlock.Paragraph -> block.text
+                is NovelBlock.Image, NovelBlock.PageBreak -> return@forEachIndexed
+            }
+            var fromIndex = 0
+            while (fromIndex < source.length) {
+                val found = source.indexOf(needle, startIndex = fromIndex, ignoreCase = true)
+                if (found < 0) break
+                val end = found + needle.length
+                val snipStart = (found - 16).coerceAtLeast(0)
+                val snipEnd = (end + 28).coerceAtMost(source.length)
+                val snippet = buildString {
+                    if (snipStart > 0) append('…')
+                    append(source, snipStart, snipEnd)
+                    if (snipEnd < source.length) append('…')
+                }
+                hits += NovelSearchHit(
+                    blockIndex = blockIdx,
+                    start = found,
+                    end = end,
+                    snippet = snippet,
+                )
+                fromIndex = end.coerceAtLeast(found + 1)
+            }
+        }
+        return hits
+    }
 
     /** Plain text for the TXT export: chapters and paragraphs kept, markers dropped. */
     fun toPlainText(blocks: List<NovelBlock>): String = buildString {

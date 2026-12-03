@@ -37,6 +37,8 @@ data class IllustDetail(
     val smallUrl: String = "",
     /** Pixiv AI flag: 0 = unspecified, 1 = human, 2 = AI-generated. */
     val aiType: Int = 0,
+    /** Raw language tag reported by Pixiv metadata (e.g. `ja`, `zh-cn`, `en`). */
+    val language: String = "",
 ) {
     val isAdult: Boolean get() = xRestrict > 0
     val isAi: Boolean get() = aiType == 2
@@ -116,6 +118,8 @@ data class NovelDetail(
     val bookmarkId: String? = null,
     /** Pixiv AI flag: 0 = unspecified, 1 = human, 2 = AI-generated. */
     val aiType: Int = 0,
+    /** Raw language tag reported by Pixiv metadata (e.g. `ja`, `zh-cn`, `en`). */
+    val language: String = "",
 ) {
     val isAdult: Boolean get() = xRestrict > 0
     val isAi: Boolean get() = aiType == 2

@@ -9,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
@@ -233,7 +234,7 @@ class PixivApi(
      * from `/ajax/top/novel` and merged into the same three sections; a novel
      * failure never hides the illustration feed.
      */
-    suspend fun homeFeed(): HomeFeed? {
+    suspend fun homeFeed(includePixivision: Boolean = false): HomeFeed? = withContext(Dispatchers.IO) {
         val illustPair: Pair<Int, String>
         val novelPair: Pair<Int, String>?
         val features: List<PixivisionSummary>
@@ -250,22 +251,24 @@ class PixivApi(
             val novel = async {
                 runCatching { homeNovelRaw() }.getOrNull()
             }
-            val pixivision = async {
-                runCatching { pixivisionList() }.getOrDefault(emptyList())
+            val pixivision = if (includePixivision) {
+                async { runCatching { pixivisionList() }.getOrDefault(emptyList()) }
+            } else {
+                null
             }
             illustPair = illust.await()
             novelPair = novel.await()
-            features = pixivision.await()
+            features = pixivision?.await().orEmpty()
         }
 
         val (code, body) = illustPair
-        if (code == 400 || code == 401) return null
+        if (code == 400 || code == 401) return@withContext null
         if (code != 200) throw PixivException("HTTP $code", code)
-        val illustFeed = parseHomePayload(body, novel = false) ?: return null
+        val illustFeed = parseHomePayload(body, novel = false) ?: return@withContext null
         val novelFeed = novelPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
             runCatching { parseHomePayload(raw, novel = true) }.getOrNull()
         }
-        return illustFeed.copy(
+        illustFeed.copy(
             novelRecommended = novelFeed?.recommended.orEmpty(),
             novelFollowing = novelFeed?.following.orEmpty(),
             pixivision = features,
@@ -380,13 +383,17 @@ class PixivApi(
      * Logged-out home: Pixiv hides the personalised page, so fall back to public
      * discovery feeds plus curated tag searches.
      */
-    suspend fun fallbackFeed(): HomeFeed {
+    suspend fun fallbackFeed(includePixivision: Boolean = false): HomeFeed = withContext(Dispatchers.IO) {
         val tags = listOf("オリジナル", "初音ミク", "風景", "女の子")
         val (artDisc, novelDisc, features) = coroutineScope {
             val a = async { runCatching { illustDiscovery(limit = 24) }.getOrDefault(emptyList()) }
             val n = async { runCatching { novelDiscovery(limit = 16) }.getOrDefault(emptyList()) }
-            val p = async { runCatching { pixivisionList() }.getOrDefault(emptyList()) }
-            Triple(a.await(), n.await(), p.await())
+            val p = if (includePixivision) {
+                async { runCatching { pixivisionList() }.getOrDefault(emptyList()) }
+            } else {
+                null
+            }
+            Triple(a.await(), n.await(), p?.await().orEmpty())
         }
         val artworks = LinkedHashMap<String, SearchItem>()
         artDisc.forEach { artworks.putIfAbsent(it.id, it) }
@@ -400,7 +407,7 @@ class PixivApi(
         }
         val rankingArt = runCatching { rankingPage(page = 1, category = null) }.getOrDefault(emptyList())
         val extractedTags = extractTrendingTags(rankingArt, limit = 12)
-        return HomeFeed(
+        HomeFeed(
             recommended = artworks.values.take(48),
             ranking = rankingArt,
             novelRecommended = novelDisc,
@@ -434,14 +441,15 @@ class PixivApi(
     }
 
     /** Fetches live popular search tags from public daily ranking items. */
-    suspend fun trendingTags(limit: Int = 12, includeAdult: Boolean = false): List<String> {
-        val ranked = runCatching { rankingPage(page = 1, category = null, mode = RankingMode.DAILY) }
-            .getOrDefault(emptyList())
-        return extractTrendingTags(ranked, limit = limit, includeAdult = includeAdult)
-    }
+    suspend fun trendingTags(limit: Int = 12, includeAdult: Boolean = false): List<String> =
+        withContext(Dispatchers.IO) {
+            val ranked = runCatching { rankingPage(page = 1, category = null, mode = RankingMode.DAILY) }
+                .getOrDefault(emptyList())
+            extractTrendingTags(ranked, limit = limit, includeAdult = includeAdult)
+        }
 
     /** Fetches the latest Pixivision editorial features in the active app language. */
-    suspend fun pixivisionList(): List<PixivisionSummary> {
+    suspend fun pixivisionList(): List<PixivisionSummary> = withContext(Dispatchers.IO) {
         val lang = pixivisionLang()
         val (code, html) = get(
             url = "https://www.pixivision.net/$lang/",
@@ -449,13 +457,13 @@ class PixivApi(
             cookie = null,
             userAgent = DESKTOP_UA,
         )
-        if (code != 200) return emptyList()
-        return PixivisionParser.parseList(html, lang)
+        if (code != 200) return@withContext emptyList()
+        PixivisionParser.parseList(html, lang)
     }
 
     /** Fetches a single Pixivision editorial article in the active app language. */
-    suspend fun pixivisionDetail(id: String): PixivisionDetail? {
-        if (!isValidPathId(id)) return null
+    suspend fun pixivisionDetail(id: String): PixivisionDetail? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
         val lang = pixivisionLang()
         val (code, html) = get(
             url = "https://www.pixivision.net/$lang/a/$id",
@@ -464,7 +472,7 @@ class PixivApi(
             userAgent = DESKTOP_UA,
         )
         if (code != 200) throw PixivException("HTTP $code", code)
-        return PixivisionParser.parseDetail(id, html, lang)
+        PixivisionParser.parseDetail(id, html, lang)
     }
 
     private fun pixivisionLang(): String {
@@ -479,13 +487,13 @@ class PixivApi(
     }
 
     /** Public/logged-in illustration discovery stream (`/ajax/illust/discovery`). */
-    suspend fun illustDiscovery(limit: Int = 24): List<SearchItem> {
+    suspend fun illustDiscovery(limit: Int = 24): List<SearchItem> = withContext(Dispatchers.IO) {
         val (code, body) = getJson("$baseUrl/ajax/illust/discovery?mode=all&limit=$limit&lang=zh")
-        if (code != 200) return emptyList()
+        if (code != 200) return@withContext emptyList()
         val root = JSONObject(body)
-        if (root.optBoolean("error")) return emptyList()
-        val arr = root.optJSONObject("body")?.optJSONArray("illusts") ?: return emptyList()
-        return buildList {
+        if (root.optBoolean("error")) return@withContext emptyList()
+        val arr = root.optJSONObject("body")?.optJSONArray("illusts") ?: return@withContext emptyList()
+        buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val item = parseThumbIllust(o)
@@ -495,13 +503,13 @@ class PixivApi(
     }
 
     /** Public/logged-in novel discovery stream (`/ajax/novel/discovery`). */
-    suspend fun novelDiscovery(limit: Int = 20): List<SearchItem> {
+    suspend fun novelDiscovery(limit: Int = 20): List<SearchItem> = withContext(Dispatchers.IO) {
         val (code, body) = getJson("$baseUrl/ajax/novel/discovery?mode=all&limit=$limit&lang=zh")
-        if (code != 200) return emptyList()
+        if (code != 200) return@withContext emptyList()
         val root = JSONObject(body)
-        if (root.optBoolean("error")) return emptyList()
-        val arr = root.optJSONObject("body")?.optJSONArray("novels") ?: return emptyList()
-        return buildList {
+        if (root.optBoolean("error")) return@withContext emptyList()
+        val arr = root.optJSONObject("body")?.optJSONArray("novels") ?: return@withContext emptyList()
+        buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val item = parseThumbNovel(o)
@@ -515,7 +523,7 @@ class PixivApi(
         page: Int = 1,
         category: SearchCategory? = null,
         mode: RankingMode = RankingMode.DAILY,
-    ): List<SearchItem> {
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
         val content = when (category) {
             SearchCategory.ILLUST -> "&content=illust"
             SearchCategory.MANGA -> "&content=manga"
@@ -533,8 +541,8 @@ class PixivApi(
             val err = root.optString("error")
             if (err.isNotEmpty() && err != "false") throw PixivException(err)
         }
-        val contents = root.optJSONArray("contents") ?: return emptyList()
-        return buildList {
+        val contents = root.optJSONArray("contents") ?: return@withContext emptyList()
+        buildList {
             for (i in 0 until contents.length()) {
                 val o = contents.optJSONObject(i) ?: continue
                 val id = o.optString("illust_id")
@@ -568,22 +576,22 @@ class PixivApi(
     }
 
     /** Paginated following latest works (`/ajax/follow_latest/{illust|novel}`). */
-    private suspend fun followLatestPage(novel: Boolean, page: Int): List<SearchItem> {
+    private suspend fun followLatestPage(novel: Boolean, page: Int): List<SearchItem> = withContext(Dispatchers.IO) {
         val kind = if (novel) "novel" else "illust"
         val (code, body) = getJson("$baseUrl/ajax/follow_latest/$kind?p=$page&mode=all&lang=zh")
-        if (code != 200) return emptyList()
+        if (code != 200) return@withContext emptyList()
         val root = JSONObject(body)
-        if (root.optBoolean("error")) return emptyList()
-        val payload = root.optJSONObject("body") ?: return emptyList()
-        val ids = payload.optJSONObject("page")?.optJSONArray("ids") ?: return emptyList()
-        val thumbs = payload.optJSONObject("thumbnails")?.optJSONArray(kind) ?: return emptyList()
+        if (root.optBoolean("error")) return@withContext emptyList()
+        val payload = root.optJSONObject("body") ?: return@withContext emptyList()
+        val ids = payload.optJSONObject("page")?.optJSONArray("ids") ?: return@withContext emptyList()
+        val thumbs = payload.optJSONObject("thumbnails")?.optJSONArray(kind) ?: return@withContext emptyList()
         val byId = HashMap<String, SearchItem>()
         for (i in 0 until thumbs.length()) {
             val o = thumbs.optJSONObject(i) ?: continue
             val item = if (novel) parseThumbNovel(o) else parseThumbIllust(o)
             if (item.id.isNotEmpty()) byId[item.id] = item
         }
-        return buildList {
+        buildList {
             for (i in 0 until ids.length()) {
                 val id = ids.opt(i)?.toString().orEmpty()
                 byId[id]?.let(::add)
@@ -613,29 +621,29 @@ class PixivApi(
     }
 
     /** Returns the illustration, or `null` when Pixiv has no such id (HTTP 404). */
-    suspend fun illust(id: String): IllustDetail? {
-        if (!isValidPathId(id)) return null
+    suspend fun illust(id: String): IllustDetail? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
         val (code, body) = getJson("$baseUrl/ajax/illust/$id")
-        if (code == 404) return null
+        if (code == 404) return@withContext null
         if (code != 200) throw PixivException("HTTP $code", code)
         val json = JSONObject(body)
-        if (json.optBoolean("error")) return null
-        val payload = json.optJSONObject("body") ?: return null
-        return parseIllust(payload)
+        if (json.optBoolean("error")) return@withContext null
+        val payload = json.optJSONObject("body") ?: return@withContext null
+        parseIllust(payload)
     }
 
     /** Per-page URLs: the ~1200px render plus the full-resolution original. */
-    suspend fun illustPages(id: String): List<IllustPage> {
-        if (!isValidPathId(id)) return emptyList()
+    suspend fun illustPages(id: String): List<IllustPage> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext emptyList()
         val (code, body) = try {
             getJson("$baseUrl/ajax/illust/$id/pages")
         } catch (e: IOException) {
-            return emptyList()
+            return@withContext emptyList()
         }
-        if (code != 200) return emptyList()
+        if (code != 200) return@withContext emptyList()
         val json = JSONObject(body)
-        if (json.optBoolean("error")) return emptyList()
-        return parseIllustPagesJson(json)
+        if (json.optBoolean("error")) return@withContext emptyList()
+        parseIllustPagesJson(json)
     }
 
     internal fun parseIllustPagesJson(json: JSONObject): List<IllustPage> {
@@ -723,15 +731,15 @@ class PixivApi(
     // ----------------------------------------------------------------- novel
 
     /** Returns the novel (body text included), or `null` when the id is unknown. */
-    suspend fun novel(id: String): NovelDetail? {
-        if (!isValidPathId(id)) return null
+    suspend fun novel(id: String): NovelDetail? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
         val (code, body) = getJson("$baseUrl/ajax/novel/$id")
-        if (code == 404) return null
+        if (code == 404) return@withContext null
         if (code != 200) throw PixivException("HTTP $code", code)
         val json = JSONObject(body)
-        if (json.optBoolean("error")) return null
-        val payload = json.optJSONObject("body") ?: return null
-        return parseNovel(payload)
+        if (json.optBoolean("error")) return@withContext null
+        val payload = json.optJSONObject("body") ?: return@withContext null
+        parseNovel(payload)
     }
 
     private fun parseNovel(b: JSONObject): NovelDetail {
@@ -815,6 +823,7 @@ class PixivApi(
             createDate = b.optString("createDate"),
             bookmarkId = b.optJSONObject("bookmarkData")?.optString("id")?.takeIf { it.isNotEmpty() },
             aiType = b.optInt("aiType", 0),
+            language = b.optString("language"),
         )
     }
 
@@ -836,8 +845,8 @@ class PixivApi(
         limit: Int = 24,
         offset: Int = 0,
         privateOnly: Boolean = false,
-    ): List<BookmarkItem> {
-        if (!isValidPathId(userId)) return emptyList()
+    ): List<BookmarkItem> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId)) return@withContext emptyList()
         val rest = if (privateOnly) "hide" else "show"
         val artworks = bookmarkPage("$baseUrl/ajax/user/$userId/illusts/bookmarks", limit, offset, rest) { w ->
             val thumb = w.optString("url").ifEmpty { w.optString("thumbnailUrl") }
@@ -883,7 +892,7 @@ class PixivApi(
                 aiType = w.optInt("aiType", 0),
             )
         }
-        return artworks + novels
+        artworks + novels
     }
 
     @Volatile
@@ -901,11 +910,11 @@ class PixivApi(
         runCatching { android.util.Log.d("HikariApi", msg) }
     }
 
-    private suspend fun csrfToken(forceRefresh: Boolean = false): String? {
+    private suspend fun csrfToken(forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
         val cookieKey = currentCookieKey()
         if (!forceRefresh) {
             cachedCsrfEntry?.let { (cachedKey, token) ->
-                if (cachedKey == cookieKey) return token
+                if (cachedKey == cookieKey) return@withContext token
             }
         }
         val candidates = listOf(
@@ -921,11 +930,11 @@ class PixivApi(
             val token = extractCsrfToken(html)
             if (!token.isNullOrEmpty()) {
                 cachedCsrfEntry = cookieKey to token
-                return token
+                return@withContext token
             }
         }
         logApi("csrf token unavailable")
-        return null
+        null
     }
 
     private fun extractCsrfToken(html: String): String? {
@@ -962,8 +971,8 @@ class PixivApi(
      * Bookmarks an illustration/manga or novel on Pixiv (`restrict = 0` public).
      * @return the created Pixiv bookmark id, or `null` if the request failed.
      */
-    suspend fun addBookmark(id: String, novel: Boolean = false): String? {
-        if (!isValidPathId(id)) return null
+    suspend fun addBookmark(id: String, novel: Boolean = false): String? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
         val url = if (novel) {
             "$baseUrl/ajax/novels/bookmarks/add"
         } else {
@@ -986,14 +995,16 @@ class PixivApi(
         }
         logApi("addBookmark(novel=$novel) -> HTTP $code")
         if (code == 429) throw PixivException("HTTP 429", 429)
-        if (code !in 200..299) return null
-        val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
-        if (json.optBoolean("error")) return null
+        if (code !in 200..299) return@withContext null
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext null
+        if (json.optBoolean("error")) return@withContext null
         val b = json.opt("body")
-        return when (b) {
-            is JSONObject -> b.optString("last_bookmark_id").ifEmpty { id }
-            is String -> b.ifEmpty { id }
-            else -> id
+        if (b is JSONObject) {
+            b.optString("last_bookmark_id").ifEmpty { id }
+        } else if (b is String) {
+            b.ifEmpty { id }
+        } else {
+            id
         }
     }
 
@@ -1005,11 +1016,11 @@ class PixivApi(
         id: String,
         bookmarkId: String? = null,
         novel: Boolean = false,
-    ): Boolean {
-        if (!isValidPathId(id)) return false
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext false
         val resolvedId = bookmarkId?.takeIf { it.isNotEmpty() } ?: run {
             if (novel) novel(id)?.bookmarkId else illust(id)?.bookmarkId
-        } ?: return true
+        } ?: return@withContext true
         val url = if (novel) {
             "$baseUrl/ajax/novels/bookmarks/delete"
         } else {
@@ -1028,10 +1039,10 @@ class PixivApi(
         }
         logApi("removeBookmark(novel=$novel) -> HTTP $code")
         if (code == 429) throw PixivException("HTTP 429", 429)
-        if (code == 404) return true
-        if (code !in 200..299) return false
-        val json = runCatching { JSONObject(body) }.getOrNull() ?: return false
-        return !json.optBoolean("error", true)
+        if (code == 404) return@withContext true
+        if (code !in 200..299) return@withContext false
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext false
+        !json.optBoolean("error", true)
     }
 
     /**
@@ -1044,12 +1055,12 @@ class PixivApi(
         bookmarkId: String? = null,
         makePrivate: Boolean,
         userId: String? = null,
-    ): Boolean {
-        if (!isValidPathId(id)) return false
-        if (userId != null && !isValidPathId(userId)) return false
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext false
+        if (userId != null && !isValidPathId(userId)) return@withContext false
         val resolvedId = bookmarkId?.takeIf { it.isNotEmpty() } ?: run {
             if (novel) novel(id)?.bookmarkId else illust(id)?.bookmarkId
-        } ?: return false
+        } ?: return@withContext false
         val url = if (novel) {
             "$baseUrl/ajax/novels/bookmarks/edit_restrict"
         } else {
@@ -1070,9 +1081,9 @@ class PixivApi(
         }
         logApi("setBookmarkVisibility(novel=$novel, private=$makePrivate) -> HTTP $code")
         if (code == 429) throw PixivException("HTTP 429", 429)
-        if (code !in 200..299) return false
-        val json = runCatching { JSONObject(body) }.getOrNull() ?: return false
-        return !json.optBoolean("error", true)
+        if (code !in 200..299) return@withContext false
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext false
+        !json.optBoolean("error", true)
     }
 
     private suspend fun postWithCsrf(
@@ -1091,9 +1102,7 @@ class PixivApi(
                 .header("X-Csrf-Token", token)
                 .post(bodyFactory(token))
                 .build()
-            val response = client.newCall(request).await()
-            val code = response.code
-            val respBody = response.use { it.body.string() }
+            val (code, respBody) = client.newCall(request).awaitResponseText()
             if ((code == 400 || code == 403) && attempt == 0) {
                 logApi("postWithCsrf $url -> HTTP $code, refreshing CSRF token")
                 token = csrfToken(forceRefresh = true) ?: return code to respBody
@@ -1105,8 +1114,8 @@ class PixivApi(
     }
 
     /** Follows a Pixiv author publicly via `/touch/ajax_api/ajax_api.php`. */
-    suspend fun followUser(userId: String): Boolean {
-        if (!isValidPathId(userId)) return false
+    suspend fun followUser(userId: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId)) return@withContext false
         val (code, body) = postWithCsrf(
             url = "$baseUrl/touch/ajax_api/ajax_api.php",
             referer = "$baseUrl/users/$userId",
@@ -1120,14 +1129,14 @@ class PixivApi(
         }
         logApi("followUser -> HTTP $code")
         if (code == 429) throw PixivException("HTTP 429", 429)
-        if (code !in 200..299) return false
-        val json = runCatching { JSONObject(body) }.getOrNull() ?: return false
-        return json.optBoolean("isSucceed", false)
+        if (code !in 200..299) return@withContext false
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext false
+        json.optBoolean("isSucceed", false)
     }
 
     /** Unfollows a Pixiv author via `/touch/ajax_api/ajax_api.php`. */
-    suspend fun unfollowUser(userId: String): Boolean {
-        if (!isValidPathId(userId)) return false
+    suspend fun unfollowUser(userId: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId)) return@withContext false
         val (code, body) = postWithCsrf(
             url = "$baseUrl/touch/ajax_api/ajax_api.php",
             referer = "$baseUrl/users/$userId",
@@ -1140,10 +1149,10 @@ class PixivApi(
         }
         logApi("unfollowUser -> HTTP $code")
         if (code == 429) throw PixivException("HTTP 429", 429)
-        if (code == 404) return true
-        if (code !in 200..299) return false
-        val json = runCatching { JSONObject(body) }.getOrNull() ?: return false
-        return json.optBoolean("isSucceed", false)
+        if (code == 404) return@withContext true
+        if (code !in 200..299) return@withContext false
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext false
+        json.optBoolean("isSucceed", false)
     }
 
     private suspend fun bookmarkPage(
@@ -1172,13 +1181,13 @@ class PixivApi(
      * Returns an author's public bookmark count (`illusts` + `novels`), or
      * `null` when unavailable (e.g. not signed in, where Pixiv returns HTTP 400).
      */
-    suspend fun userBookmarksTotal(id: String): Int? {
-        if (!isValidPathId(id)) return null
-        return coroutineScope {
-            val illustDeferred = async(Dispatchers.IO) {
+    suspend fun userBookmarksTotal(id: String): Int? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
+        coroutineScope {
+            val illustDeferred = async {
                 bookmarkTotal("$baseUrl/ajax/user/$id/illusts/bookmarks")
             }
-            val novelDeferred = async(Dispatchers.IO) {
+            val novelDeferred = async {
                 bookmarkTotal("$baseUrl/ajax/user/$id/novels/bookmarks")
             }
             val illustTotal = illustDeferred.await()
@@ -1213,17 +1222,17 @@ class PixivApi(
     // ------------------------------------------------------------------ user
 
     /** Returns the author profile, or `null` when Pixiv has no such user (HTTP 404). */
-    suspend fun user(id: String): UserProfile? {
-        if (!isValidPathId(id)) return null
+    suspend fun user(id: String): UserProfile? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
         val (code, body) = getJson("$baseUrl/ajax/user/$id?full=1")
-        if (code == 404) return null
+        if (code == 404) return@withContext null
         if (code != 200) throw PixivException("HTTP $code", code)
         val json = JSONObject(body)
-        if (json.optBoolean("error")) return null
-        val b = json.optJSONObject("body") ?: return null
+        if (json.optBoolean("error")) return@withContext null
+        val b = json.optJSONObject("body") ?: return@withContext null
         val name = b.optString("name")
-        if (name.isEmpty() && b.optString("userId").isEmpty()) return null
-        return UserProfile(
+        if (name.isEmpty() && b.optString("userId").isEmpty()) return@withContext null
+        UserProfile(
             id = b.optString("userId", id),
             name = name,
             avatarUrl = b.optString("imageBig").ifEmpty { b.optString("image") },
@@ -1268,13 +1277,13 @@ class PixivApi(
         return userRelationList("$baseUrl/ajax/user/$id/mypixiv?offset=$offset&limit=$limit&lang=zh")
     }
 
-    private suspend fun userRelationList(url: String): List<UserSearchItem> {
+    private suspend fun userRelationList(url: String): List<UserSearchItem> = withContext(Dispatchers.IO) {
         val (code, body) = getJson(url)
         if (code != 200) throw PixivException("HTTP $code")
         val root = JSONObject(body)
-        if (root.optBoolean("error")) return emptyList()
-        val users = root.optJSONObject("body")?.optJSONArray("users") ?: return emptyList()
-        return buildList {
+        if (root.optBoolean("error")) return@withContext emptyList()
+        val users = root.optJSONObject("body")?.optJSONArray("users") ?: return@withContext emptyList()
+        buildList {
             for (i in 0 until users.length()) {
                 val u = users.optJSONObject(i) ?: continue
                 val uid = u.optString("userId").ifEmpty { u.optString("user_id") }
@@ -1291,21 +1300,21 @@ class PixivApi(
         }
     }
 
-    private suspend fun profileIds(id: String, keys: List<String>): List<String> {
-        if (!isValidPathId(id)) return emptyList()
+    private suspend fun profileIds(id: String, keys: List<String>): List<String> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext emptyList()
         val (code, body) = getJson("$baseUrl/ajax/user/$id/profile/all")
-        if (code == 404) return emptyList()
+        if (code == 404) return@withContext emptyList()
         if (code != 200) throw PixivException("HTTP $code", code)
         val json = JSONObject(body)
-        if (json.optBoolean("error")) return emptyList()
-        val b = json.optJSONObject("body") ?: return emptyList()
+        if (json.optBoolean("error")) return@withContext emptyList()
+        val b = json.optJSONObject("body") ?: return@withContext emptyList()
         val ids = LinkedHashSet<String>()
         for (key in keys) {
             val obj = b.optJSONObject(key) ?: continue
             val it = obj.keys()
             while (it.hasNext()) ids.add(it.next())
         }
-        return ids.sortedByDescending { it.toLongOrNull() ?: 0L }
+        ids.sortedByDescending { it.toLongOrNull() ?: 0L }
     }
 
     /** Hydrates up to [limit] of the user's newest works, newest first. */
@@ -1313,28 +1322,29 @@ class PixivApi(
         userWorksPage(id = id, offset = 0, limit = limit)
 
     /** Hydrates a page of the user's artworks starting at [offset]. */
-    suspend fun userWorksPage(id: String, offset: Int, limit: Int = 18): List<IllustDetail> {
-        val ids = userWorkIds(id).drop(offset).take(limit)
-        if (ids.isEmpty()) return emptyList()
-        val gate = Semaphore(4)
-        return coroutineScope {
-            ids.map { workId ->
-                async(Dispatchers.IO) {
-                    gate.withPermit {
-                        try {
-                            illust(workId)
-                        } catch (e: CancellationException) {
-                            // Never swallow cancellation: a newer keystroke
-                            // relies on this coroutine actually stopping.
-                            throw e
-                        } catch (e: Exception) {
-                            null
+    suspend fun userWorksPage(id: String, offset: Int, limit: Int = 18): List<IllustDetail> =
+        withContext(Dispatchers.IO) {
+            val ids = userWorkIds(id).drop(offset).take(limit)
+            if (ids.isEmpty()) return@withContext emptyList()
+            val gate = Semaphore(4)
+            coroutineScope {
+                ids.map { workId ->
+                    async {
+                        gate.withPermit {
+                            try {
+                                illust(workId)
+                            } catch (e: CancellationException) {
+                                // Never swallow cancellation: a newer keystroke
+                                // relies on this coroutine actually stopping.
+                                throw e
+                            } catch (e: Exception) {
+                                null
+                            }
                         }
                     }
-                }
-            }.awaitAll().filterNotNull()
+                }.awaitAll().filterNotNull()
+            }
         }
-    }
 
     /**
      * Batch-loads a page of the user's illustrations or manga starting at [offset]
@@ -1346,36 +1356,36 @@ class PixivApi(
         category: SearchCategory,
         offset: Int,
         limit: Int = 18,
-    ): List<SearchItem> {
-        if (!isValidPathId(id)) return emptyList()
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext emptyList()
         val ids = when (category) {
             SearchCategory.MANGA -> userMangaIds(id)
             else -> userIllustIds(id)
         }.drop(offset).take(limit)
-        if (ids.isEmpty()) return emptyList()
+        if (ids.isEmpty()) return@withContext emptyList()
         val workCategory = if (category == SearchCategory.MANGA) "manga" else "illust"
         val query = ids.joinToString("") { "&ids%5B%5D=$it" }
         val (code, body) = getJson(
             "$baseUrl/ajax/user/$id/profile/illusts?is_first_page=0&work_category=$workCategory&lang=zh$query",
         )
-        if (code == 404) return emptyList()
+        if (code == 404) return@withContext emptyList()
         if (code == 200) {
             val json = JSONObject(body)
             if (!json.optBoolean("error")) {
                 val works = json.optJSONObject("body")?.optJSONObject("works")
                 if (works != null) {
-                    return ids.mapNotNull { workId ->
+                    return@withContext ids.mapNotNull { workId ->
                         works.optJSONObject(workId)?.let(::parseThumbIllust)?.let { item ->
                             if (category == SearchCategory.MANGA) item.copy(category = SearchCategory.MANGA) else item
                         }
                     }
                 }
             }
-            return emptyList()
+            return@withContext emptyList()
         }
         // Fall back to per-work hydration only if the batch endpoint itself failed.
         val gate = Semaphore(4)
-        return coroutineScope {
+        coroutineScope {
             ids.map { workId ->
                 async(Dispatchers.IO) {
                     gate.withPermit {
@@ -1422,21 +1432,21 @@ class PixivApi(
         userId: String,
         currentId: String,
         radius: Int = 6,
-    ): List<SearchItem> {
-        if (!isValidPathId(userId) || !isValidPathId(currentId)) return emptyList()
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId) || !isValidPathId(currentId)) return@withContext emptyList()
         val (code, body) = getJson("$baseUrl/ajax/user/$userId/profile/all")
-        if (code == 404) return emptyList()
+        if (code == 404) return@withContext emptyList()
         if (code != 200) throw PixivException("HTTP $code", code)
         val json = JSONObject(body)
-        if (json.optBoolean("error")) return emptyList()
-        val b = json.optJSONObject("body") ?: return emptyList()
+        if (json.optBoolean("error")) return@withContext emptyList()
+        val b = json.optJSONObject("body") ?: return@withContext emptyList()
 
         val illustIds = collectObjectKeys(b.optJSONObject("illusts"))
         val mangaIds = collectObjectKeys(b.optJSONObject("manga"))
         val allIds = (illustIds + mangaIds)
             .distinct()
             .sortedByDescending { it.toLongOrNull() ?: 0L }
-        if (allIds.isEmpty()) return emptyList()
+        if (allIds.isEmpty()) return@withContext emptyList()
 
         val centerIdx = allIds.indexOf(currentId)
         val windowIds = if (centerIdx >= 0) {
@@ -1458,7 +1468,7 @@ class PixivApi(
             fetchProfileIllustBatch(userId, windowManga, SearchCategory.MANGA)
                 .forEach { hydrated[it.id] = it }
         }
-        return windowIds.mapNotNull { hydrated[it] }
+        windowIds.mapNotNull { hydrated[it] }
     }
 
     private fun collectObjectKeys(obj: JSONObject?): Set<String> {
@@ -1502,19 +1512,19 @@ class PixivApi(
         userNovelWorksPage(id = id, offset = 0, limit = limit)
 
     /** Batch-loads a page of the user's novels starting at [offset]. */
-    suspend fun userNovelWorksPage(id: String, offset: Int, limit: Int = 18): List<SearchItem> {
-        if (!isValidPathId(id)) return emptyList()
+    suspend fun userNovelWorksPage(id: String, offset: Int, limit: Int = 18): List<SearchItem> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext emptyList()
         val ids = userNovelIds(id).drop(offset).take(limit)
-        if (ids.isEmpty()) return emptyList()
+        if (ids.isEmpty()) return@withContext emptyList()
         val query = ids.joinToString("") { "&ids%5B%5D=$it" }
         val (code, body) =
             getJson("$baseUrl/ajax/user/$id/profile/novels?is_first_page=0&lang=zh$query")
-        if (code == 404) return emptyList()
+        if (code == 404) return@withContext emptyList()
         if (code != 200) throw PixivException("HTTP $code", code)
         val json = JSONObject(body)
-        if (json.optBoolean("error")) return emptyList()
-        val works = json.optJSONObject("body")?.optJSONObject("works") ?: return emptyList()
-        return ids.mapNotNull { workId ->
+        if (json.optBoolean("error")) return@withContext emptyList()
+        val works = json.optJSONObject("body")?.optJSONObject("works") ?: return@withContext emptyList()
+        ids.mapNotNull { workId ->
             works.optJSONObject(workId)?.let(::parseThumbNovel)
         }
     }
@@ -1531,7 +1541,7 @@ class PixivApi(
      * @param cookie explicit cookie to test with, used right after a WebView
      *   login before it has been promoted to the stored session.
      */
-    suspend fun currentUserId(cookie: String? = null): String? {
+    suspend fun currentUserId(cookie: String? = null): String? = withContext(Dispatchers.IO) {
         try {
             val (code, body) = getJson("$baseUrl/ajax/user/self?full=1", cookie)
             if (code == 200) {
@@ -1544,21 +1554,21 @@ class PixivApi(
                     ?: json.optJSONObject("body")
                 if (data != null) {
                     val id = data.optString("id").ifEmpty { data.optString("userId") }
-                    if (id.isNotEmpty() && id != "null") return id
+                    if (id.isNotEmpty() && id != "null") return@withContext id
                 }
             }
             // Fallback: the signed-in home page embeds the id in its state blob.
             val (homeCode, html) = getText("$baseUrl/", cookie)
             if (homeCode == 200) {
                 val match = Regex("\"userId\"\\s*:\\s*\"(\\d+)\"").find(html)
-                if (match != null) return match.groupValues[1]
+                if (match != null) return@withContext match.groupValues[1]
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return null
+            return@withContext null
         }
-        return null
+        null
     }
 
     // --------------------------------------------------------------- parsing
@@ -1649,15 +1659,15 @@ class PixivApi(
     }
 
     /** Initial page of related works + queue of `nextIds` for `/ajax/illust/{id}/recommend/init`. */
-    suspend fun relatedIllustsInit(id: String, limit: Int = 18): RelatedIllustsPage {
-        if (!isValidPathId(id)) return RelatedIllustsPage()
+    suspend fun relatedIllustsInit(id: String, limit: Int = 18): RelatedIllustsPage = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext RelatedIllustsPage()
         val safeLimit = limit.coerceIn(1, 50)
         val (code, body) = getJson("$baseUrl/ajax/illust/$id/recommend/init?limit=$safeLimit&lang=zh")
-        if (code == 404) return RelatedIllustsPage()
+        if (code == 404) return@withContext RelatedIllustsPage()
         if (code != 200) throw PixivException("HTTP $code")
         val json = JSONObject(body)
-        if (json.optBoolean("error")) return RelatedIllustsPage()
-        val payload = json.optJSONObject("body") ?: return RelatedIllustsPage()
+        if (json.optBoolean("error")) return@withContext RelatedIllustsPage()
+        val payload = json.optJSONObject("body") ?: return@withContext RelatedIllustsPage()
         val items = parseRecommendIllustArray(payload.optJSONArray("illusts"))
         val nextArr = payload.optJSONArray("nextIds")
         val nextIds = buildList {
@@ -1670,21 +1680,21 @@ class PixivApi(
                 }
             }
         }
-        return RelatedIllustsPage(items = items, nextIds = nextIds)
+        RelatedIllustsPage(items = items, nextIds = nextIds)
     }
 
     /** Hydrates subsequent pages of related works from `nextIds`. */
-    suspend fun relatedIllustsByIds(ids: List<String>): List<SearchItem> {
+    suspend fun relatedIllustsByIds(ids: List<String>): List<SearchItem> = withContext(Dispatchers.IO) {
         val validIds = ids.distinct().filter(::isValidPathId).take(18)
-        if (validIds.isEmpty()) return emptyList()
+        if (validIds.isEmpty()) return@withContext emptyList()
         val query = validIds.joinToString("&") { "illust_ids%5B%5D=$it" }
         val (code, body) = getJson("$baseUrl/ajax/illust/recommend/illusts?lang=zh&$query")
-        if (code == 404) return emptyList()
+        if (code == 404) return@withContext emptyList()
         if (code != 200) throw PixivException("HTTP $code", code)
         val json = JSONObject(body)
-        if (json.optBoolean("error")) return emptyList()
-        val payload = json.optJSONObject("body") ?: return emptyList()
-        return parseRecommendIllustArray(payload.optJSONArray("illusts"))
+        if (json.optBoolean("error")) return@withContext emptyList()
+        val payload = json.optJSONObject("body") ?: return@withContext emptyList()
+        parseRecommendIllustArray(payload.optJSONArray("illusts"))
     }
 
     private fun parseRecommendIllustArray(array: JSONArray?): List<SearchItem> {
@@ -1731,20 +1741,34 @@ class PixivApi(
         limit: Int = 30,
         order: SearchSortOrder = SearchSortOrder.NEWEST,
         rating: SearchRatingFilter = SearchRatingFilter.ALL,
-    ): SearchPageResult {
-        if (word.isBlank()) return SearchPageResult(emptyList())
+    ): SearchPageResult = withContext(Dispatchers.IO) {
+        if (word.isBlank()) return@withContext SearchPageResult(emptyList())
         val enc = URLEncoder.encode(word, "UTF-8")
         val sm = mode.sMode
         val ord = order.apiOrder
         val rMode = rating.apiMode
 
-        val (artCode, artBody) = getJson(
-            "$baseUrl/ajax/search/artworks/$enc?word=$enc&order=$ord&mode=$rMode&p=$page&s_mode=$sm&type=all&lang=en",
-        )
+        val (artPair, novelPair, tagPair) = coroutineScope {
+            val art = async {
+                getJson(
+                    "$baseUrl/ajax/search/artworks/$enc?word=$enc&order=$ord&mode=$rMode&p=$page&s_mode=$sm&type=all&lang=en",
+                )
+            }
+            val novel = async {
+                getJson(
+                    "$baseUrl/ajax/search/novels/$enc?word=$enc&order=$ord&mode=$rMode&p=$page&s_mode=$sm&lang=en",
+                )
+            }
+            val tag = if (mode == SearchMode.TAG && page == 1) {
+                async { getJson("$baseUrl/ajax/search/tags/$enc") }
+            } else {
+                null
+            }
+            Triple(art.await(), novel.await(), tag?.await())
+        }
+        val (artCode, artBody) = artPair
         if (artCode == 429) throw PixivException("HTTP 429", 429)
-        val (novelCode, novelBody) = getJson(
-            "$baseUrl/ajax/search/novels/$enc?word=$enc&order=$ord&mode=$rMode&p=$page&s_mode=$sm&lang=en",
-        )
+        val (novelCode, novelBody) = novelPair
         if (novelCode == 429) throw PixivException("HTTP 429", 429)
         if (artCode != 200 && novelCode != 200) throw PixivException("HTTP $artCode", artCode)
 
@@ -1756,8 +1780,8 @@ class PixivApi(
             val novelTotal = if (novelCode == 200) parseSearchTotal(novelBody, "novel") else 0
             val english = (if (artCode == 200) parseTagEnglishTranslation(artBody, word) else null)
                 ?: (if (novelCode == 200) parseTagEnglishTranslation(novelBody, word) else null)
-            val officialCoverUrl = if (page == 1) {
-                val (tagCode, tagBody) = getJson("$baseUrl/ajax/search/tags/$enc")
+            val officialCoverUrl = if (tagPair != null) {
+                val (tagCode, tagBody) = tagPair
                 if (tagCode == 429) throw PixivException("HTTP 429", 429)
                 if (tagCode == 200) parseTagOfficialCover(tagBody) else null
             } else {
@@ -1773,7 +1797,7 @@ class PixivApi(
         } else {
             null
         }
-        return SearchPageResult(items = items, tagMetadata = tagMeta)
+        SearchPageResult(items = items, tagMetadata = tagMeta)
     }
 
     /**
@@ -1783,22 +1807,22 @@ class PixivApi(
      * [UserSearchResult.requiresLogin] is returned so the UI can guide the user
      * instead of showing a generic failure.
      */
-    suspend fun searchUsers(nick: String, page: Int = 1): UserSearchResult {
-        if (nick.isBlank()) return UserSearchResult(emptyList())
+    suspend fun searchUsers(nick: String, page: Int = 1): UserSearchResult = withContext(Dispatchers.IO) {
+        if (nick.isBlank()) return@withContext UserSearchResult(emptyList())
         val enc = URLEncoder.encode(nick, "UTF-8")
         val (code, body) = getJson(
             "$baseUrl/ajax/search/users?nick=$enc&s_mode=s_usr&i=1&p=$page&lang=zh",
         )
         if (code == 400 || code == 401 || code == 403) {
-            return UserSearchResult(emptyList(), requiresLogin = true)
+            return@withContext UserSearchResult(emptyList(), requiresLogin = true)
         }
         if (code != 200) throw PixivException("HTTP $code", code)
         val root = JSONObject(body)
-        if (root.optBoolean("error")) return UserSearchResult(emptyList())
-        val payload = root.optJSONObject("body") ?: return UserSearchResult(emptyList())
+        if (root.optBoolean("error")) return@withContext UserSearchResult(emptyList())
+        val payload = root.optJSONObject("body") ?: return@withContext UserSearchResult(emptyList())
         val arr = payload.optJSONObject("user")?.optJSONArray("data")
             ?: payload.optJSONArray("users")
-            ?: return UserSearchResult(emptyList())
+            ?: return@withContext UserSearchResult(emptyList())
         val users = buildList {
             for (i in 0 until arr.length()) {
                 val u = arr.optJSONObject(i) ?: continue
@@ -1825,7 +1849,7 @@ class PixivApi(
                 )
             }
         }
-        return UserSearchResult(users = users)
+        UserSearchResult(users = users)
     }
 
     // ----------------------------------------------------------------- series
@@ -1844,15 +1868,15 @@ class PixivApi(
         (if (isNovel) "n:" else "i:") + seriesId
 
     /** Novel series metadata; this endpoint answers without a session. */
-    suspend fun novelSeries(seriesId: String): NovelSeries? {
-        if (!isValidPathId(seriesId)) return null
-        synchronized(seriesMetaCache) { seriesMetaCache[seriesId] }?.let { return it }
+    suspend fun novelSeries(seriesId: String): NovelSeries? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(seriesId)) return@withContext null
+        synchronized(seriesMetaCache) { seriesMetaCache[seriesId] }?.let { return@withContext it }
 
         val (code, body) = getJson("$baseUrl/ajax/novel/series/$seriesId?lang=zh")
-        if (code != 200) return null
+        if (code != 200) return@withContext null
         val json = JSONObject(body)
-        if (json.optBoolean("error")) return null
-        val b = json.optJSONObject("body") ?: return null
+        if (json.optBoolean("error")) return@withContext null
+        val b = json.optJSONObject("body") ?: return@withContext null
         val published = b.optInt("publishedContentCount")
         val result = NovelSeries(
             id = b.optString("id").ifEmpty { seriesId },
@@ -1863,9 +1887,35 @@ class PixivApi(
             coverUrl = b.optJSONObject("cover")?.optString("url").orEmpty(),
             total = if (published > 0) published else b.optInt("total"),
             isConcluded = b.optBoolean("isConcluded"),
+            isWatched = b.optBoolean("isWatched", false),
         )
         synchronized(seriesMetaCache) { seriesMetaCache[seriesId] = result }
-        return result
+        result
+    }
+
+    /** Adds or removes a novel series from Pixiv's watchlist via CSRF POST. */
+    suspend fun watchNovelSeries(seriesId: String, watch: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPathId(seriesId)) return@withContext false
+        val action = if (watch) "add" else "delete"
+        val (code, body) = postWithCsrf(
+            url = "$baseUrl/ajax/novel/series/$seriesId/watch_list/$action",
+            referer = "$baseUrl/novel/series/$seriesId",
+        ) {
+            "{}".toRequestBody("application/json; charset=utf-8".toMediaType())
+        }
+        logApi("watchNovelSeries($seriesId, watch=$watch) -> HTTP $code")
+        if (code == 429) throw PixivException("HTTP 429", 429)
+        if (code !in 200..299) return@withContext false
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext false
+        val ok = !json.optBoolean("error", true)
+        if (ok) {
+            synchronized(seriesMetaCache) {
+                seriesMetaCache[seriesId]?.let { existing ->
+                    seriesMetaCache[seriesId] = existing.copy(isWatched = watch)
+                }
+            }
+        }
+        ok
     }
 
     /**
@@ -1886,17 +1936,17 @@ class PixivApi(
         seriesId: String,
         limit: Int = 30,
         lastOrder: Int = 0,
-    ): SeriesContent? {
-        if (!isValidPathId(seriesId)) return null
+    ): SeriesContent? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(seriesId)) return@withContext null
         val (code, body) = getJson(
             "$baseUrl/ajax/novel/series_content/$seriesId" +
                 "?limit=$limit&last_order=$lastOrder&order_by=asc&lang=zh",
         )
-        if (code == 404) return null
+        if (code == 404) return@withContext null
         if (code != 200) throw PixivException("HTTP $code", code)
         val json = JSONObject(body)
-        if (json.optBoolean("error")) return null
-        val payload = json.optJSONObject("body") ?: return null
+        if (json.optBoolean("error")) return@withContext null
+        val payload = json.optJSONObject("body") ?: return@withContext null
         val meta = payload.optJSONObject("page")?.optJSONArray("seriesContents")
         val works = payload.optJSONObject("thumbnails")?.optJSONArray("novel")
 
@@ -1936,7 +1986,7 @@ class PixivApi(
                 )
             }
         }
-        return SeriesContent(
+        SeriesContent(
             episodes = episodes.sortedBy { it.order },
             allIds = allIds,
         )
@@ -2241,43 +2291,45 @@ class PixivApi(
      * without attaching Pixiv cookies or leaking headers, returning the first
      * non-short-link destination URL if any.
      */
-    suspend fun resolvePixivShortUrl(shortUrl: String): String? {
-        var current = shortUrl.toHttpUrlOrNull() ?: return null
+    suspend fun resolvePixivShortUrl(shortUrl: String): String? = withContext(Dispatchers.IO) {
+        var current = shortUrl.toHttpUrlOrNull() ?: return@withContext null
         val initialHost = current.host.lowercase()
         val isPixivMe = initialHost == "pixiv.me" || initialHost == "www.pixiv.me"
         val isTestHost = allowLoopbackTestHost && baseHost != null && initialHost == baseHost
-        if (!isPixivMe && !isTestHost) return null
-        if (!current.isHttps && !isTestHost) return null
+        if (!isPixivMe && !isTestHost) return@withContext null
+        if (!current.isHttps && !isTestHost) return@withContext null
 
         repeat(5) {
             val headReq = Request.Builder().url(current).head().build()
-            var response = noRedirectClient.newCall(headReq).await()
-            var code = response.code
-            var location = response.header("Location")
-            response.close()
+            var code: Int
+            var location: String?
+            noRedirectClient.newCall(headReq).await().use { response ->
+                code = response.code
+                location = response.header("Location")
+            }
 
             if (code == 405 || (code in 300..399 && location.isNullOrBlank())) {
                 val getReq = Request.Builder().url(current).get().build()
-                response = noRedirectClient.newCall(getReq).await()
-                code = response.code
-                location = response.header("Location")
-                response.close()
+                noRedirectClient.newCall(getReq).await().use { response ->
+                    code = response.code
+                    location = response.header("Location")
+                }
             }
 
             if (code !in 300..399 || location.isNullOrBlank()) {
-                return null
+                return@withContext null
             }
-            val next = current.resolve(location) ?: return null
-            if (!next.isHttps && !allowLoopbackTestHost) return null
+            val next = current.resolve(location) ?: return@withContext null
+            if (!next.isHttps && !allowLoopbackTestHost) return@withContext null
             current = next
             val nextHost = current.host.lowercase()
             val stillShortLink = nextHost == "pixiv.me" || nextHost == "www.pixiv.me" ||
                 (allowLoopbackTestHost && nextHost == baseHost)
             if (!stillShortLink) {
-                return current.toString()
+                return@withContext current.toString()
             }
         }
-        return null
+        null
     }
 
     // -------------------------------------------------------------- transport
@@ -2312,11 +2364,9 @@ class PixivApi(
             if (cookie != null) builder.header("Cookie", cookie)
             if (userAgent != null) builder.header("User-Agent", userAgent)
             try {
-                val response = client.newCall(builder.build()).await()
-                response.use {
-                    code = it.code
-                    body = it.body.string()
-                }
+                val pair = client.newCall(builder.build()).awaitResponseText()
+                code = pair.first
+                body = pair.second
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
@@ -2374,3 +2424,27 @@ private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont 
         }
     })
 }
+
+/**
+ * Reads an OkHttp call's HTTP code and full body text on OkHttp's background dispatcher
+ * thread, preventing synchronous socket/gzip/UTF-8 blocking on Main without extra coroutine hops.
+ */
+private suspend fun Call.awaitResponseText(): Pair<Int, String> =
+    suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val code = response.code
+                    val text = response.use { it.body.string() }
+                    cont.resume(code to text) { _, _, _ -> }
+                } catch (e: Exception) {
+                    if (!cont.isCancelled) cont.resumeWithException(e)
+                }
+            }
+
+            override fun onFailure(call: Call, e: IOException) {
+                if (!cont.isCancelled) cont.resumeWithException(e)
+            }
+        })
+    }

@@ -500,7 +500,7 @@ fun SearchResultsScreen(
             } else {
                 HorizontalPager(
                     state = tagPagerState,
-                    beyondViewportPageCount = 3,
+                    beyondViewportPageCount = 1,
                     userScrollEnabled = true,
                     modifier = Modifier.fillMaxSize(),
                 ) { selected ->
@@ -1053,7 +1053,7 @@ private fun SearchWorkGridPage(
                         } else {
                             val info = gridState.layoutInfo
                             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-                            info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 6
+                            info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 14
                         }
                     }
                         .distinctUntilChanged()

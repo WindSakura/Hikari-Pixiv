@@ -1,16 +1,20 @@
 package moe.huiguang.pixiv.data
 
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.ReaderBookmark
 import moe.huiguang.pixiv.data.model.ReadingMark
 import moe.huiguang.pixiv.data.model.uncropThumb
 import moe.huiguang.pixiv.data.media.ImageDownloader
 import moe.huiguang.pixiv.data.store.AppLanguage
+import moe.huiguang.pixiv.data.store.ChineseScriptMode
 import moe.huiguang.pixiv.data.store.ContentBadgeKind
 import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.ContentFilterPolicy
+import moe.huiguang.pixiv.data.store.FavoriteStore
 import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.InMemoryKeyValueStore
 import moe.huiguang.pixiv.data.store.PaperTheme
+import moe.huiguang.pixiv.data.store.ReaderFontFamily
 import moe.huiguang.pixiv.data.store.ReadingStore
 import moe.huiguang.pixiv.data.store.SettingsStore
 import org.junit.Assert.assertEquals
@@ -240,13 +244,36 @@ class StoreTest {
     }
 
     @Test
-    fun `reader paged mode persists across store reloads`() {
+    fun `reader paged and script modes persist across store reloads`() {
         val kv = InMemoryKeyValueStore()
         val store = SettingsStore(kv)
         assertFalse(store.current.reader.paged)
+        assertEquals(ChineseScriptMode.ORIGINAL, store.current.reader.scriptMode)
+
         store.setReaderPaged(true)
-        assertTrue(store.current.reader.paged)
-        assertTrue(SettingsStore(kv).current.reader.paged)
+        store.setReaderScriptMode(ChineseScriptMode.TRADITIONAL)
+        store.setReaderFontFamily(ReaderFontFamily.SERIF)
+        store.setReaderParagraphSpacing(22)
+        store.setReaderHorizontalMargin(32)
+        store.setReaderVerticalMargin(28)
+        store.setReaderVolumeKeyPaging(true)
+        store.setReaderShowRuby(false)
+        val reloaded = SettingsStore(kv).current.reader
+        assertTrue(reloaded.paged)
+        assertEquals(ChineseScriptMode.TRADITIONAL, reloaded.scriptMode)
+        assertEquals(ReaderFontFamily.SERIF, reloaded.fontFamily)
+        assertEquals(22, reloaded.paragraphSpacing)
+        assertEquals(32, reloaded.horizontalMargin)
+        assertEquals(28, reloaded.verticalMargin)
+        assertTrue(reloaded.volumeKeyPaging)
+        assertFalse(reloaded.showRuby)
+
+        val favorites = FavoriteStore(kv)
+        assertFalse(favorites.isSeriesFollowed("700"))
+        favorites.setSeriesFollowed("700", true)
+        assertTrue(FavoriteStore(kv).isSeriesFollowed("700"))
+        favorites.setSeriesFollowed("700", false)
+        assertFalse(FavoriteStore(kv).isSeriesFollowed("700"))
     }
 
     @Test
@@ -347,6 +374,61 @@ class StoreTest {
         assertEquals(3, reloaded!!.blockIndex)
         assertEquals(0f, reloaded.inBlockFraction, 0.0001f)
         assertTrue(reloaded.bookmarked)
+    }
+
+    @Test
+    fun `pinBookmark moves bookmark and unpinBookmark clears flag while keeping progress`() {
+        val kv = InMemoryKeyValueStore()
+        val store = ReadingStore(kv)
+        store.pinBookmark(mark("9", at = 100).copy(blockIndex = 2))
+        assertTrue(store.mark("9")?.bookmarked == true)
+        assertEquals(2, store.mark("9")?.blockIndex)
+
+        store.pinBookmark(mark("9", at = 200).copy(blockIndex = 6))
+        assertTrue(store.mark("9")?.bookmarked == true)
+        assertEquals(6, store.mark("9")?.blockIndex)
+
+        store.unpinBookmark("9")
+        val after = ReadingStore(kv).mark("9")
+        assertNotNull(after)
+        assertFalse(after!!.bookmarked)
+        assertEquals(6, after.blockIndex)
+    }
+
+    @Test
+    fun `addBookmark stores multiple bookmarks with chapter and excerpt and migrates legacy pin`() {
+        val kv = InMemoryKeyValueStore()
+        val legacyStore = ReadingStore(kv)
+        legacyStore.pinBookmark(mark("42", at = 100, block = 4, total = 20))
+
+        // Reload without explicit bookmarks key -> legacy pin is migrated.
+        val migratedStore = ReadingStore(kv)
+        val migrated = migratedStore.bookmarksFor("42")
+        assertEquals(1, migrated.size)
+        assertEquals(4, migrated[0].blockIndex)
+
+        migratedStore.addBookmark(
+            ReaderBookmark(
+                id = "bm-1",
+                novelId = "42",
+                novelTitle = "小説 42",
+                blockIndex = 12,
+                inBlockFraction = 0.5f,
+                totalBlocks = 20,
+                chapterTitle = "第二章",
+                excerpt = "中心段落摘录内容",
+                createdAt = 500L,
+            ),
+        )
+        val reloaded = ReadingStore(kv)
+        val list = reloaded.bookmarksFor("42")
+        assertEquals(2, list.size)
+        assertEquals(12, list[1].blockIndex)
+        assertEquals("第二章", list[1].chapterTitle)
+        assertEquals("中心段落摘录内容", list[1].excerpt)
+
+        reloaded.removeBookmark("42", "bm-1")
+        assertEquals(1, ReadingStore(kv).bookmarksFor("42").size)
     }
 }
 

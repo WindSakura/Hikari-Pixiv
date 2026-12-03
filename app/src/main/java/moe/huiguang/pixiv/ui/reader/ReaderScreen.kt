@@ -5,13 +5,16 @@ package moe.huiguang.pixiv.ui.reader
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -52,12 +55,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -72,6 +77,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -86,14 +92,21 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -106,16 +119,21 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
@@ -142,20 +160,24 @@ import com.itos.coui.shape.CouiShape
 import com.itos.coui.sheet.BottomSheet
 import com.itos.coui.sheet.CouiSheetButton
 import com.itos.coui.sheet.CouiSheetDefaults
+import com.itos.coui.sheet.rememberCouiSheetSurfaceBackdrop
 import com.itos.coui.slider.CouiSliderColors
 import com.itos.coui.slider.CouiSliderDefaults
 import com.itos.coui.slider.Slider
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.theme.CouiColor
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.theme.LocalCouiContentColor
 import com.itos.coui.topappbar.TopAppBarSurface
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import moe.huiguang.pixiv.LocalVolumeKeyHandler
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.media.DownloadManager
 import moe.huiguang.pixiv.data.media.DownloadPageTarget
@@ -166,14 +188,34 @@ import moe.huiguang.pixiv.data.model.CaptionTarget
 import moe.huiguang.pixiv.data.model.IllustPage
 import moe.huiguang.pixiv.data.model.NovelBlock
 import moe.huiguang.pixiv.data.model.NovelBlocks
+import moe.huiguang.pixiv.data.model.NovelChapterEntry
 import moe.huiguang.pixiv.data.model.NovelImage
+import moe.huiguang.pixiv.data.model.NovelSearchHit
+import moe.huiguang.pixiv.data.model.NovelSeries
+import moe.huiguang.pixiv.data.model.ReaderBookmark
 import moe.huiguang.pixiv.data.model.ReadingMark
+import moe.huiguang.pixiv.data.model.SeriesLink
+import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.model.resolveCaptionTarget
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.repo.EngagementEvent
+import moe.huiguang.pixiv.data.repo.EngagementKind
+import moe.huiguang.pixiv.data.repo.EngagementRepository
+import moe.huiguang.pixiv.data.store.ChineseScriptMode
+import moe.huiguang.pixiv.data.store.ContentFilter
+import moe.huiguang.pixiv.data.store.FavoriteEntry
+import moe.huiguang.pixiv.data.store.FavoriteStore
+import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.PaperTheme
+import moe.huiguang.pixiv.data.store.ReaderFontFamily
 import moe.huiguang.pixiv.data.store.ReaderStyle
 import moe.huiguang.pixiv.data.store.ReadingStore
 import moe.huiguang.pixiv.data.store.SettingsStore
+import moe.huiguang.pixiv.data.text.ChineseScriptConverter
+import moe.huiguang.pixiv.data.text.NovelLanguage
+import moe.huiguang.pixiv.data.text.NovelLanguageDetector
+import java.text.DateFormat
+import java.util.Date
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.CenteredReadableBox
@@ -186,6 +228,7 @@ import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.SecondaryButton
 import moe.huiguang.pixiv.design.components.SwitchSettingItem
+import moe.huiguang.pixiv.design.components.WorkRow
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.copyPlainText
@@ -198,8 +241,9 @@ import kotlin.math.roundToInt
 private enum class ReaderToolbarAction {
     TOC,
     BOOKMARK,
-    STYLE,
-    MODE,
+    FAVORITE,
+    THEME,
+    SETTINGS,
 }
 
 private data class PaperPalette(
@@ -267,6 +311,8 @@ fun ReaderScreen(
     reading: ReadingStore,
     downloads: ImageDownloader,
     downloadManager: DownloadManager? = null,
+    engagement: EngagementRepository? = null,
+    favorites: FavoriteStore? = null,
     onBack: () -> Unit,
     onOpenEpisode: (String) -> Unit = {},
     onOpenSeries: (String, String) -> Unit = { _, _ -> },
@@ -403,7 +449,7 @@ fun ReaderScreen(
             resolvedPixivImages = resolved
         }
     }
-    val blocks = remember(rawBlocks, resolvedPixivImages) {
+    val resolvedBlocks = remember(rawBlocks, resolvedPixivImages) {
         if (resolvedPixivImages.isEmpty()) {
             rawBlocks
         } else {
@@ -416,6 +462,21 @@ fun ReaderScreen(
             }
         }
     }
+    val novelLanguage = remember(work.id, work.language, work.title, work.content) {
+        NovelLanguageDetector.detect(work.language, work.title, work.content)
+    }
+    val scriptMode = if (novelLanguage == NovelLanguage.CHINESE) style.scriptMode else ChineseScriptMode.ORIGINAL
+    val showRuby = style.showRuby
+    val blocks = remember(resolvedBlocks, scriptMode) {
+        ChineseScriptConverter.convertBlocks(resolvedBlocks, scriptMode)
+    }
+    val displayedTitle = remember(work.title, scriptMode) {
+        ChineseScriptConverter.convert(work.title, scriptMode)
+    }
+    val displayedAuthor = remember(work.userName, scriptMode) {
+        ChineseScriptConverter.convert(work.userName, scriptMode)
+    }
+    val imageRatios = remember(work.id) { mutableStateMapOf<String, Float>() }
     val authorFormattedIndent = remember(blocks) {
         NovelBlocks.hasExplicitAuthorIndentation(blocks)
     }
@@ -425,21 +486,82 @@ fun ReaderScreen(
     val viewerPages = remember(embeddedImages) {
         embeddedImages.map { IllustPage(it.second.displayUrl, it.second.originalUrl, 0, 0) }
     }
-    val chapters = remember(blocks) {
-        blocks.withIndex().mapNotNull { (idx, b) ->
-            (b as? NovelBlock.Chapter)?.let { idx to it.title }
-        }
+    val hasExplicitChapters = remember(blocks) {
+        blocks.any { it is NovelBlock.Chapter }
     }
+    var plainHeadingFallback by rememberSaveable(work.id) { mutableStateOf(true) }
+    val prologueLabel = stringResource(R.string.reader_prologue)
+    val chapters = remember(blocks, prologueLabel, plainHeadingFallback) {
+        NovelBlocks.resolveChapters(
+            blocks = blocks,
+            prologueLabel = prologueLabel,
+            enablePlainHeadingFallback = plainHeadingFallback,
+        )
+    }
+    var searchActive by rememberSaveable(work.id) { mutableStateOf(false) }
+    var searchQuery by rememberSaveable(work.id) { mutableStateOf("") }
+    val searchHits = remember(blocks, searchQuery, searchActive) {
+        if (!searchActive || searchQuery.isBlank()) emptyList() else NovelBlocks.search(blocks, searchQuery)
+    }
+    var searchHitIndex by remember(work.id, searchQuery) { mutableIntStateOf(0) }
+    val activeHighlightQuery = if (searchActive) searchQuery.trim() else ""
+    val searchHighlightColor = accent.copy(alpha = 0.28f)
 
     val listState = rememberLazyListState()
     var chrome by remember { mutableStateOf(true) }
-    val showStyle = remember { mutableStateOf(false) }
-    var showToc by remember { mutableStateOf(false) }
+    val showStyle = rememberSaveable { mutableStateOf(false) }
+    val showTocSheet = rememberSaveable { mutableStateOf(false) }
+    val showBookmarkSheet = rememberSaveable { mutableStateOf(false) }
+    var lastLightPaper by rememberSaveable {
+        mutableStateOf(if (style.paperTheme != PaperTheme.DARK) style.paperTheme else PaperTheme.IVORY)
+    }
     var previewImageIndex by remember { mutableStateOf<Int?>(null) }
     var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
-    var bookmarked by remember(work.id) {
-        mutableStateOf(reading.mark(work.id)?.bookmarked ?: false)
+    val marksMap by reading.marks.collectAsState()
+    val savedReadingMark = marksMap[work.id]
+    val bookmarksMap by reading.bookmarks.collectAsState()
+    val savedBookmarks = bookmarksMap[work.id].orEmpty()
+    val bookmarked = savedBookmarks.isNotEmpty() || (savedReadingMark?.bookmarked == true)
+    val bookmarkedNovels = engagement?.bookmarkedNovels?.collectAsState()?.value
+    val isFavorite = bookmarkedNovels?.get(work.id) ?: (work.bookmarkId != null)
+    val latestWork by rememberUpdatedState(work)
+    LaunchedEffect(work.id, work.bookmarkId, engagement) {
+        engagement?.syncBookmark(
+            id = work.id,
+            novel = true,
+            bookmarkId = work.bookmarkId,
+            entry = FavoriteEntry(
+                id = work.id,
+                title = work.title,
+                thumbUrl = work.coverUrl,
+                userName = work.userName,
+                userId = work.userId,
+                kind = "novel",
+                illustType = -1,
+                savedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+    LaunchedEffect(engagement, work.id) {
+        val repo = engagement ?: return@LaunchedEffect
+        repo.events.collect { event ->
+            when (event) {
+                is EngagementEvent.Succeeded -> if (event.kind == EngagementKind.NOVEL && event.id == work.id) {
+                    val bid = if (event.active) repo.bookmarkIdOf(work.id, novel = true) else null
+                    val updated = latestWork.copy(bookmarkId = bid)
+                    novel = updated
+                    cache.put(work.id, updated)
+                }
+                is EngagementEvent.Failed -> if (event.kind == EngagementKind.NOVEL && event.id == work.id) {
+                    Toast.makeText(
+                        context,
+                        event.reason?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.action_failed),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
     }
     var highlightedBlock by remember { mutableStateOf<Int?>(null) }
     var restored by rememberSaveable(work.id) { mutableStateOf(false) }
@@ -455,11 +577,19 @@ fun ReaderScreen(
 
     val paged = style.paged
     var pagedContentSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-    val bodyStyle = remember(style, palette.ink) {
+    val resolvedFontFamily = remember(style.fontFamily) {
+        when (style.fontFamily) {
+            ReaderFontFamily.SYSTEM -> FontFamily.Default
+            ReaderFontFamily.SERIF -> FontFamily.Serif
+            ReaderFontFamily.SANS_SERIF -> FontFamily.SansSerif
+        }
+    }
+    val bodyStyle = remember(style, palette.ink, resolvedFontFamily) {
         TextStyle(
             color = palette.ink,
             fontSize = style.fontSize.sp,
             fontWeight = FontWeight(style.weight),
+            fontFamily = resolvedFontFamily,
             lineHeight = (style.fontSize * style.lineSpacing).sp,
             textAlign = TextAlign.Start,
             platformStyle = PlatformTextStyle(includeFontPadding = true),
@@ -468,44 +598,111 @@ fun ReaderScreen(
     val jumpToPageHolder = remember { mutableStateOf<(Int) -> Unit>({}) }
     val bodyUriHolder = remember { mutableStateOf<(String) -> Unit>({}) }
 
+    LaunchedEffect(paged, work.id, blocks) {
+        if (!paged) return@LaunchedEffect
+        val loader = SingletonImageLoader.get(context)
+        blocks.forEach { block ->
+            val img = (block as? NovelBlock.Image)?.image ?: return@forEach
+            if (imageRatios.containsKey(img.imageId)) return@forEach
+            runCatching {
+                val req = ImageRequest.Builder(context)
+                    .data(img.displayUrl)
+                    .size(600)
+                    .precision(Precision.INEXACT)
+                    .build()
+                val res = loader.execute(req).image
+                if (res != null && res.height > 0 && res.width > 0) {
+                    imageRatios[img.imageId] = res.width.toFloat() / res.height.toFloat()
+                }
+            }
+        }
+    }
+
     val untitledTitle = stringResource(R.string.untitled_work)
+    val ratiosSnapshot = imageRatios.toMap()
     val readerPages = remember(
         blocks,
-        work.title,
+        displayedTitle,
         untitledTitle,
-        work.userName,
+        displayedAuthor,
         style,
+        resolvedFontFamily,
         authorFormattedIndent,
         accent,
         pagedContentSize,
         paged,
-        series != null,
+        activeHighlightQuery,
+        ratiosSnapshot,
     ) {
         if (!paged || blocks.isEmpty() || pagedContentSize.width <= 0 || pagedContentSize.height <= 0) {
             emptyList()
         } else {
             paginateNovelBlocks(
                 blocks = blocks,
-                title = work.title.ifBlank { untitledTitle },
-                author = work.userName,
+                title = displayedTitle.ifBlank { untitledTitle },
+                author = displayedAuthor,
                 fontSize = style.fontSize,
                 baseWeight = style.weight,
+                fontFamily = resolvedFontFamily,
                 indent = style.indent,
                 hasExplicitAuthorIndent = authorFormattedIndent,
                 bodyStyle = bodyStyle,
                 accent = accent,
                 jumpPageFormatter = { p -> resources.getString(R.string.reader_jump_page, p) },
-                hasSeriesFooter = series != null,
+                paragraphGapDp = style.paragraphSpacing,
+                showRuby = showRuby,
+                imageRatios = ratiosSnapshot,
                 widthPx = pagedContentSize.width,
                 heightPx = pagedContentSize.height,
                 density = density,
                 measurer = textMeasurer,
                 onJumpPage = { p -> jumpToPageHolder.value(p) },
                 onJumpUri = { url -> bodyUriHolder.value(url) },
+                highlightQuery = activeHighlightQuery,
+                highlightColor = searchHighlightColor,
             )
         }
     }
     val pagerState = rememberPagerState(pageCount = { readerPages.size.coerceAtLeast(1) })
+    val volumeKeyHandlerState = LocalVolumeKeyHandler.current
+    val latestPaged by rememberUpdatedState(paged)
+    val latestVolumeKeyPaging by rememberUpdatedState(style.volumeKeyPaging)
+    val latestPageCount by rememberUpdatedState(readerPages.size)
+    val modalOpen by remember {
+        derivedStateOf {
+            showStyle.value || showTocSheet.value || showBookmarkSheet.value ||
+                searchActive || previewImageIndex != null || pendingExternalUrl != null
+        }
+    }
+    DisposableEffect(volumeKeyHandlerState) {
+        if (volumeKeyHandlerState == null) return@DisposableEffect onDispose {}
+        val handler: (KeyEvent) -> Boolean = handler@{ event ->
+            if (!latestPaged || !latestVolumeKeyPaging || modalOpen) return@handler false
+            val keyCode = event.keyCode
+            if (keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) {
+                return@handler false
+            }
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val cur = pagerState.currentPage
+                val last = (latestPageCount - 1).coerceAtLeast(0)
+                val target = if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                    (cur + 1).coerceAtMost(last)
+                } else {
+                    (cur - 1).coerceAtLeast(0)
+                }
+                if (target != cur) {
+                    scope.launch { pagerState.animateScrollToPage(target) }
+                }
+            }
+            true
+        }
+        volumeKeyHandlerState.value = handler
+        onDispose {
+            if (volumeKeyHandlerState.value === handler) {
+                volumeKeyHandlerState.value = null
+            }
+        }
+    }
 
     fun jumpToBlock(blockIndex: Int) {
         val clamped = blockIndex.coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
@@ -575,6 +772,49 @@ fun ReaderScreen(
                 val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == listIdx }
                 val inBlock = if (item != null && item.size > 0 && listIdx - 1 == blockIdx) {
                     (listState.firstVisibleItemScrollOffset.toFloat() / item.size).coerceIn(0f, 0.999f)
+                } else {
+                    0f
+                }
+                blockIdx to inBlock
+            }
+        }
+    }
+
+    fun captureCenterReadingPosition(): Pair<Int, Float> {
+        if (blocks.isEmpty()) return 0 to 0f
+        return if (paged) {
+            val page = readerPages.getOrNull(pagerState.currentPage)
+            val blockIdx = (page?.centerBlockIndex ?: page?.firstBlockIndex ?: 0)
+                .coerceIn(0, blocks.lastIndex)
+            blockIdx to 0f
+        } else {
+            val info = listState.layoutInfo
+            val contentItems = info.visibleItemsInfo.filter { it.index in 1..blocks.size }
+            if (contentItems.isEmpty()) {
+                0 to 0f
+            } else {
+                val viewportCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2
+                fun itemDistance(offset: Int, size: Int): Int {
+                    val top = offset
+                    val bottom = offset + size
+                    return if (viewportCenter in top..bottom) 0 else abs((top + bottom) / 2 - viewportCenter)
+                }
+                val centerItem = contentItems.minByOrNull { itemDistance(it.offset, it.size) }
+                val rawBlockIdx = centerItem?.let { blockIndexFromListItem(it.index) } ?: 0
+                val targetItem = if (blocks[rawBlockIdx] is NovelBlock.Paragraph || blocks[rawBlockIdx] is NovelBlock.Chapter) {
+                    centerItem
+                } else {
+                    contentItems
+                        .filter { item ->
+                            val idx = blockIndexFromListItem(item.index)
+                            blocks[idx] is NovelBlock.Paragraph || blocks[idx] is NovelBlock.Chapter
+                        }
+                        .minByOrNull { itemDistance(it.offset, it.size) }
+                        ?: centerItem
+                }
+                val blockIdx = targetItem?.let { blockIndexFromListItem(it.index) } ?: rawBlockIdx
+                val inBlock = if (targetItem != null && targetItem.size > 0) {
+                    ((viewportCenter - targetItem.offset).toFloat() / targetItem.size).coerceIn(0f, 0.999f)
                 } else {
                     0f
                 }
@@ -739,24 +979,28 @@ fun ReaderScreen(
 
     var lastSeek by remember { mutableIntStateOf(-1) }
     var seekJob by remember { mutableStateOf<Job?>(null) }
+    val latestReaderPages by rememberUpdatedState(readerPages)
 
     fun seekToFraction(fraction: Float) {
         highlightedBlock = null
         val clamped = fraction.coerceIn(0f, 1f)
-        if (paged && readerPages.isNotEmpty()) {
-            val targetPage = (clamped * (readerPages.size - 1)).roundToInt().coerceIn(0, readerPages.lastIndex)
-            if (targetPage != pagerState.currentPage || targetPage != lastSeek) {
+        val curPaged = latestPaged
+        val curPages = latestReaderPages
+        val curBlocks = latestBlocks
+        if (curPaged && curPages.isNotEmpty()) {
+            val targetPage = (clamped * (curPages.size - 1)).roundToInt().coerceIn(0, curPages.lastIndex)
+            if (targetPage != lastSeek || (seekJob?.isActive != true && targetPage != pagerState.currentPage)) {
                 lastSeek = targetPage
                 seekJob?.cancel()
                 seekJob = scope.launch { pagerState.scrollToPage(targetPage) }
             }
             return
         }
-        if (blocks.size <= 1) return
+        if (curBlocks.size <= 1) return
         val targetListItem = if (clamped >= 0.995f) {
-            (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(blocks.size)
+            (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(curBlocks.size)
         } else {
-            val targetBlock = (clamped * (blocks.size - 1)).roundToInt().coerceIn(0, blocks.lastIndex)
+            val targetBlock = (clamped * (curBlocks.size - 1)).roundToInt().coerceIn(0, curBlocks.lastIndex)
             listItemFromBlockIndex(targetBlock)
         }
         if (targetListItem != lastSeek) {
@@ -767,10 +1011,13 @@ fun ReaderScreen(
     }
 
     fun stepProgress(deltaSteps: Int) {
-        if (blocks.size <= 1 || deltaSteps == 0) return
+        val curPaged = latestPaged
+        val curPages = latestReaderPages
+        val curBlocks = latestBlocks
+        if (curBlocks.size <= 1 || deltaSteps == 0) return
         lastSeek = -1
-        if (paged && readerPages.isNotEmpty()) {
-            val targetPage = (pagerState.currentPage + deltaSteps).coerceIn(0, readerPages.lastIndex)
+        if (curPaged && curPages.isNotEmpty()) {
+            val targetPage = (pagerState.currentPage + deltaSteps).coerceIn(0, curPages.lastIndex)
             if (targetPage != pagerState.currentPage) {
                 seekJob?.cancel()
                 seekJob = scope.launch { pagerState.animateScrollToPage(targetPage) }
@@ -780,13 +1027,13 @@ fun ReaderScreen(
         val (currentBlock, _) = captureReadingPosition()
         val currentPercent = (progressState.value * 100f).roundToInt().coerceIn(0, 100)
         val targetBlock = computeSteppedScrollBlock(
-            blockCount = blocks.size,
+            blockCount = curBlocks.size,
             currentBlock = currentBlock,
             currentPercent = currentPercent,
             deltaSteps = deltaSteps,
         )
-        val targetListItem = if (deltaSteps > 0 && targetBlock >= blocks.lastIndex) {
-            (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(blocks.size)
+        val targetListItem = if (deltaSteps > 0 && targetBlock >= curBlocks.lastIndex) {
+            (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(curBlocks.size)
         } else {
             listItemFromBlockIndex(targetBlock)
         }
@@ -854,10 +1101,10 @@ fun ReaderScreen(
                             .widthIn(max = AdaptiveTokens.ReadableMaxWidth)
                             .fillMaxSize()
                             .padding(
-                                start = 22.dp,
-                                end = 28.dp,
-                                top = statusTop + 68.dp,
-                                bottom = navBottom + 20.dp,
+                                start = style.horizontalMargin.dp,
+                                end = style.horizontalMargin.dp,
+                                top = statusTop + 52.dp + style.verticalMargin.dp,
+                                bottom = navBottom + 4.dp + style.verticalMargin.dp,
                             ),
                     ) {
                     val widthPx = with(density) { maxWidth.roundToPx() }
@@ -890,7 +1137,7 @@ fun ReaderScreen(
                                 SelectionContainer {
                                     Column(
                                         Modifier.fillMaxSize(),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(style.paragraphSpacing.dp),
                                     ) {
                                         page.slices.forEach { slice ->
                                             when (slice) {
@@ -901,21 +1148,29 @@ fun ReaderScreen(
                                                             color = palette.ink,
                                                             fontSize = (style.fontSize + 6).sp,
                                                             fontWeight = FontWeight.Bold,
+                                                            fontFamily = resolvedFontFamily,
                                                             lineHeight = (style.fontSize + 14).sp,
                                                         ),
                                                     )
                                                     Spacer(Modifier.height(6.dp))
                                                     BasicText(
                                                         text = slice.author,
-                                                        style = TextStyle(color = palette.subtle, fontSize = 13.sp),
+                                                        style = TextStyle(
+                                                            color = palette.subtle,
+                                                            fontSize = 13.sp,
+                                                            fontFamily = resolvedFontFamily,
+                                                        ),
                                                     )
                                                 }
 
                                                 is PageSlice.Chapter -> ChapterHeading(
                                                     title = slice.title,
                                                     fontSize = style.fontSize,
+                                                    fontFamily = resolvedFontFamily,
                                                     ink = palette.ink,
                                                     accent = accent,
+                                                    highlightQuery = activeHighlightQuery,
+                                                    highlightColor = searchHighlightColor,
                                                 )
 
                                                 is PageSlice.Paragraph -> BasicText(
@@ -929,23 +1184,18 @@ fun ReaderScreen(
                                                     active = slice.blockIndex == highlightedBlock,
                                                     accent = accent,
                                                     subtle = palette.subtle,
+                                                    pagedHeightDp = with(density) { slice.heightPx.toDp() },
+                                                    contentScale = ContentScale.Fit,
+                                                    onIntrinsicAspectRatio = { r ->
+                                                        val key = slice.image?.imageId ?: return@EmbeddedImage
+                                                        if (r > 0f && imageRatios[key] != r) {
+                                                            imageRatios[key] = r
+                                                        }
+                                                    },
                                                     onClick = { openImagePreview(slice.blockIndex) },
                                                 )
 
                                                 is PageSlice.PageBreak -> PageBreakLine(palette.subtle)
-
-                                                is PageSlice.SeriesFooter -> if (series != null) {
-                                                    SeriesFooterCard(
-                                                        seriesTitle = series.title,
-                                                        order = series.order,
-                                                        prevId = prevEp?.id,
-                                                        prevTitle = prevEp?.title,
-                                                        nextId = nextEp?.id,
-                                                        nextTitle = nextEp?.title,
-                                                        onOpenEpisode = onOpenEpisode,
-                                                        onOpenSeries = { onOpenSeries(series.seriesId, work.id) },
-                                                    )
-                                                }
                                             }
                                         }
                                     }
@@ -999,31 +1249,33 @@ fun ReaderScreen(
                                 .fillMaxSize()
                                 .overscroll(overscroll),
                             contentPadding = PaddingValues(
-                                start = 22.dp,
-                                end = 28.dp,
-                                top = statusTop + 68.dp,
-                                bottom = navBottom + 124.dp,
+                                start = style.horizontalMargin.dp,
+                                end = style.horizontalMargin.dp,
+                                top = statusTop + 52.dp + style.verticalMargin.dp,
+                                bottom = navBottom + 120.dp + style.verticalMargin.dp,
                             ),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(style.paragraphSpacing.dp),
                         ) {
                             item(key = "novel-heading") {
                                 CenteredReadableBox {
                                     Column(Modifier.padding(bottom = 12.dp)) {
                                         BasicText(
-                                            text = work.title.ifBlank { stringResource(R.string.untitled_work) },
+                                            text = displayedTitle.ifBlank { stringResource(R.string.untitled_work) },
                                             style = TextStyle(
                                                 color = palette.ink,
                                                 fontSize = (style.fontSize + 6).sp,
                                                 fontWeight = FontWeight.Bold,
+                                                fontFamily = resolvedFontFamily,
                                                 lineHeight = (style.fontSize + 14).sp,
                                             ),
                                         )
                                         Spacer(Modifier.height(6.dp))
                                         BasicText(
-                                            text = work.userName,
+                                            text = displayedAuthor,
                                             style = TextStyle(
                                                 color = palette.subtle,
                                                 fontSize = 13.sp,
+                                                fontFamily = resolvedFontFamily,
                                             ),
                                         )
                                     }
@@ -1036,8 +1288,11 @@ fun ReaderScreen(
                                         is NovelBlock.Chapter -> ChapterHeading(
                                             title = block.title,
                                             fontSize = style.fontSize,
+                                            fontFamily = resolvedFontFamily,
                                             ink = palette.ink,
                                             accent = accent,
+                                            highlightQuery = activeHighlightQuery,
+                                            highlightColor = searchHighlightColor,
                                         )
 
                                         is NovelBlock.Paragraph -> ParagraphText(
@@ -1054,6 +1309,9 @@ fun ReaderScreen(
                                             measurer = textMeasurer,
                                             onJumpPage = ::jumpToPixivSectionPage,
                                             onJumpUri = ::handleBodyUri,
+                                            showRuby = showRuby,
+                                            highlightQuery = activeHighlightQuery,
+                                            highlightColor = searchHighlightColor,
                                         )
 
                                         is NovelBlock.Image -> EmbeddedImage(
@@ -1068,23 +1326,6 @@ fun ReaderScreen(
                                     }
                                 }
                             }
-
-                            if (series != null) {
-                                item(key = "series-footer") {
-                                    CenteredReadableBox {
-                                        SeriesFooterCard(
-                                            seriesTitle = series.title,
-                                            order = series.order,
-                                            prevId = prevEp?.id,
-                                            prevTitle = prevEp?.title,
-                                            nextId = nextEp?.id,
-                                            nextTitle = nextEp?.title,
-                                            onOpenEpisode = onOpenEpisode,
-                                            onOpenSeries = { onOpenSeries(series.seriesId, work.id) },
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -1092,34 +1333,75 @@ fun ReaderScreen(
         }
 
         val chromeSlideExtraPx = with(density) { (navBottom + 44.dp).roundToPx() }
+        val defaultWorkTemplate = stringResource(R.string.share_format_default_work)
+
+        BackHandler(enabled = searchActive) {
+            searchActive = false
+            searchQuery = ""
+        }
+
+        LaunchedEffect(searchActive, searchHits) {
+            if (!searchActive || searchHits.isEmpty()) return@LaunchedEffect
+            val curBlock = captureCenterReadingPosition().first
+            val firstIdx = searchHits.indexOfFirst { it.blockIndex >= curBlock }.takeIf { it >= 0 } ?: 0
+            searchHitIndex = firstIdx
+            jumpToBlock(searchHits[firstIdx].blockIndex)
+        }
 
         // Floating top chrome (slide only, avoiding outer alpha layers over COUI RenderEffect surfaces).
         AnimatedVisibility(
-            visible = chrome,
+            visible = chrome || searchActive,
             enter = slideInVertically(tween(220)) { -it - chromeSlideExtraPx },
             exit = slideOutVertically(tween(220)) { -it - chromeSlideExtraPx },
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             ReaderTopBar(
-                title = work.title,
+                title = displayedTitle,
                 backdrop = contentBackdrop,
                 paperColor = palette.background,
                 dark = palette.dark,
                 ink = palette.ink,
                 exporting = exporting,
-                hasSeries = series != null,
-                hasPrevEpisode = prevEp != null,
-                hasNextEpisode = nextEp != null,
+                novelLanguage = novelLanguage,
+                scriptMode = scriptMode,
+                showRuby = showRuby,
+                searchActive = searchActive,
+                searchQuery = searchQuery,
+                searchHitIndex = searchHitIndex,
+                searchHitCount = searchHits.size,
                 onBack = onBack,
-                onPrevEpisode = { prevEp?.let { onOpenEpisode(it.id) } },
-                onNextEpisode = { nextEp?.let { onOpenEpisode(it.id) } },
-                onOpenSeries = { series?.let { onOpenSeries(it.seriesId, work.id) } },
+                onStartSearch = {
+                    searchActive = true
+                    chrome = true
+                },
+                onCloseSearch = {
+                    searchActive = false
+                    searchQuery = ""
+                },
+                onSearchQueryChange = { q -> searchQuery = q },
+                onPrevSearchHit = {
+                    if (searchHits.isNotEmpty()) {
+                        val nextIdx = (searchHitIndex - 1 + searchHits.size) % searchHits.size
+                        searchHitIndex = nextIdx
+                        jumpToBlock(searchHits[nextIdx].blockIndex)
+                    }
+                },
+                onNextSearchHit = {
+                    if (searchHits.isNotEmpty()) {
+                        val nextIdx = (searchHitIndex + 1) % searchHits.size
+                        searchHitIndex = nextIdx
+                        jumpToBlock(searchHits[nextIdx].blockIndex)
+                    }
+                },
+                onSelectScriptMode = { mode -> settings.setReaderScriptMode(mode) },
+                onToggleRuby = { settings.setReaderShowRuby(!showRuby) },
+                onViewWorkDetail = { onOpenWork("novel", work.id) },
                 onExport = {
                     if (exporting) return@ReaderTopBar
                     val body = NovelBlocks.toPlainText(blocks)
                     val header = buildString {
-                        append(work.title).append('\n')
-                        append(resources.getString(R.string.novel_export_author_line, work.userName)).append('\n')
+                        append(displayedTitle).append('\n')
+                        append(resources.getString(R.string.novel_export_author_line, displayedAuthor)).append('\n')
                         append(PixivApi.NOVEL_PAGE_URL).append(work.id).append("\n\n")
                     }
                     if (downloadManager != null) {
@@ -1127,8 +1409,8 @@ fun ReaderScreen(
                             workId = work.id,
                             kind = HistoryEntry.KIND_NOVEL,
                             illustType = 0,
-                            title = work.title,
-                            userName = work.userName,
+                            title = displayedTitle,
+                            userName = displayedAuthor,
                             userId = work.userId,
                             thumbUrl = work.coverUrl,
                             xRestrict = work.xRestrict,
@@ -1147,7 +1429,7 @@ fun ReaderScreen(
                         exporting = true
                         scope.launch {
                             val name = ImageDownloader.safeName(
-                                "pixiv_novel_${work.id}_${work.title}.txt",
+                                "pixiv_novel_${work.id}_${displayedTitle}.txt",
                                 "pixiv_novel_${work.id}.txt",
                             )
                             val result = runCatching { downloads.saveText(context, name, header + body) }
@@ -1163,6 +1445,26 @@ fun ReaderScreen(
                         }
                     }
                 },
+                onShare = {
+                    val shareText = ShareFormatter.formatWork(
+                        template = state.workShareFormat,
+                        title = work.title,
+                        userName = work.userName,
+                        userId = work.userId,
+                        illustId = work.id,
+                        url = PixivApi.NOVEL_PAGE_URL + work.id,
+                        tags = work.tags,
+                        fallbackTemplate = defaultWorkTemplate,
+                    )
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, shareText)
+                    }
+                    context.startActivity(Intent.createChooser(send, null))
+                },
+                onOpenBrowser = {
+                    openExternalUrl(context, PixivApi.NOVEL_PAGE_URL + work.id)
+                },
             )
         }
 
@@ -1176,12 +1478,19 @@ fun ReaderScreen(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = navBottom + 12.dp, start = 16.dp, end = 16.dp),
         ) {
+            val hasChapters = chapters.isNotEmpty()
+            val hasSeries = series != null
+            val tocLabel = stringResource(
+                if (!hasChapters && hasSeries) R.string.detail_series else R.string.reader_toc,
+            )
+            val tocEnabled = hasChapters || hasSeries
+            val favoriteColor = if (palette.dark) CouiColor.Night.RED else CouiColor.Day.RED
             val toolbarItems = listOf(
                 LabeledToolbarItem(
                     value = ReaderToolbarAction.TOC,
-                    label = stringResource(R.string.reader_toc),
+                    label = tocLabel,
                     icon = CouiIcons.Outlined.ListFilter,
-                    enabled = chapters.isNotEmpty(),
+                    enabled = tocEnabled,
                 ),
                 LabeledToolbarItem(
                     value = ReaderToolbarAction.BOOKMARK,
@@ -1191,14 +1500,22 @@ fun ReaderScreen(
                     tint = if (bookmarked) accent else null,
                 ),
                 LabeledToolbarItem(
-                    value = ReaderToolbarAction.STYLE,
-                    label = stringResource(R.string.reader_style),
-                    icon = CouiIcons.Outlined.SliderCustom,
+                    value = ReaderToolbarAction.FAVORITE,
+                    label = stringResource(if (isFavorite) R.string.detail_favorited_short else R.string.reader_favorite),
+                    icon = if (isFavorite) CouiIcons.Filled.Favorite else CouiIcons.Outlined.Favorite,
+                    selected = isFavorite,
+                    tint = if (isFavorite) favoriteColor else null,
                 ),
                 LabeledToolbarItem(
-                    value = ReaderToolbarAction.MODE,
-                    label = stringResource(if (paged) R.string.reader_page_turn_scroll else R.string.reader_page_turn_paged),
-                    icon = if (paged) CouiIcons.Outlined.LayoutSpliced else CouiIcons.Filled.BookOpen,
+                    value = ReaderToolbarAction.THEME,
+                    label = stringResource(R.string.reader_day_night),
+                    icon = if (palette.dark) LucideThin.Moon else LucideThin.Sun,
+                    selected = palette.dark,
+                ),
+                LabeledToolbarItem(
+                    value = ReaderToolbarAction.SETTINGS,
+                    label = stringResource(R.string.reader_settings),
+                    icon = CouiIcons.Outlined.Setting,
                 ),
             )
             Column(
@@ -1216,7 +1533,7 @@ fun ReaderScreen(
                     canSeek = if (paged) readerPages.size > 1 else blocks.size > 1,
                     canStepPrev = canStepPrevState,
                     canStepNext = canStepNextState,
-                    onSeekFraction = ::seekToFraction,
+                    onSeekFraction = { f -> seekToFraction(f) },
                     onSeekFinished = { lastSeek = -1 },
                     onStepPrev = { stepProgress(-1) },
                     onStepNext = { stepProgress(1) },
@@ -1228,29 +1545,56 @@ fun ReaderScreen(
                     items = toolbarItems,
                     onItemClick = { action ->
                         when (action) {
-                            ReaderToolbarAction.TOC -> showToc = true
-                            ReaderToolbarAction.BOOKMARK -> {
-                                val (currentBlock, inBlock) = captureReadingPosition()
-                                val now = reading.toggleBookmark(
-                                    ReadingMark(
-                                        novelId = work.id,
-                                        title = work.title,
-                                        blockIndex = currentBlock,
-                                        inBlockFraction = inBlock,
-                                        totalBlocks = blocks.size,
-                                        updatedAt = System.currentTimeMillis(),
-                                        bookmarked = bookmarked,
-                                    ),
-                                )
-                                bookmarked = now
-                                Toast.makeText(
-                                    context,
-                                    resources.getString(if (now) R.string.reader_bookmarked else R.string.reader_unbookmarked),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
+                            ReaderToolbarAction.TOC -> showTocSheet.value = true
+                            ReaderToolbarAction.BOOKMARK -> showBookmarkSheet.value = true
+                            ReaderToolbarAction.FAVORITE -> {
+                                val repo = engagement
+                                if (state.session == null || repo == null) {
+                                    Toast.makeText(
+                                        context,
+                                        resources.getString(R.string.bookmarks_need_login),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    val nextFav = !isFavorite
+                                    repo.toggleBookmark(
+                                        FavoriteEntry(
+                                            id = work.id,
+                                            title = work.title,
+                                            thumbUrl = work.coverUrl,
+                                            userName = work.userName,
+                                            userId = work.userId,
+                                            kind = "novel",
+                                            illustType = -1,
+                                            savedAt = System.currentTimeMillis(),
+                                        ),
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        resources.getString(
+                                            if (nextFav) R.string.detail_favorited else R.string.detail_unfavorited,
+                                        ),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
                             }
-                            ReaderToolbarAction.STYLE -> showStyle.value = true
-                            ReaderToolbarAction.MODE -> togglePagedMode()
+                            ReaderToolbarAction.THEME -> {
+                                if (!palette.dark) {
+                                    lastLightPaper = style.paperTheme
+                                    settings.setReaderPaperTheme(PaperTheme.DARK)
+                                } else {
+                                    val restore = if (
+                                        lastLightPaper == PaperTheme.DARK ||
+                                        (lastLightPaper == PaperTheme.SYSTEM && appDark)
+                                    ) {
+                                        PaperTheme.IVORY
+                                    } else {
+                                        lastLightPaper
+                                    }
+                                    settings.setReaderPaperTheme(restore)
+                                }
+                            }
+                            ReaderToolbarAction.SETTINGS -> showStyle.value = true
                         }
                     },
                     backdrop = contentBackdrop,
@@ -1261,40 +1605,150 @@ fun ReaderScreen(
         }
     }
 
-    val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(appDark) else null
+    val sheetDark = palette.dark
+    val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(sheetDark) else null
+    val halfSheetHeight = (LocalConfiguration.current.screenHeightDp.dp / 2f).coerceAtLeast(320.dp)
 
-    TypographySheet(
+    ReaderSettingsSheet(
         visible = showStyle,
+        sheetHeight = halfSheetHeight,
         style = style,
-        dark = appDark,
+        dark = sheetDark,
         windowBackdrop = windowBackdrop,
+        onPagedChange = { targetPaged ->
+            if (targetPaged != paged) togglePagedMode()
+        },
         onFontSize = { settings.setReaderFontSize(it) },
+        onFontFamily = { settings.setReaderFontFamily(it) },
         onWeight = { settings.setReaderWeight(it) },
         onIndent = { settings.setReaderIndent(it) },
+        onVolumeKeyPaging = { settings.setReaderVolumeKeyPaging(it) },
         onPaperTheme = { settings.setReaderPaperTheme(it) },
         onLineSpacing = { settings.setReaderLineSpacing(it) },
+        onParagraphSpacing = { settings.setReaderParagraphSpacing(it) },
+        onHorizontalMargin = { settings.setReaderHorizontalMargin(it) },
+        onVerticalMargin = { settings.setReaderVerticalMargin(it) },
         onReset = { settings.resetReaderStyle() },
     )
 
-    TocDialog(
-        visible = showToc,
+    TocSeriesHalfSheet(
+        visible = showTocSheet,
+        sheetHeight = halfSheetHeight,
+        workId = work.id,
         chapters = chapters,
-        dark = appDark,
-        material = dialogMaterial,
+        hasExplicitChapters = hasExplicitChapters,
+        plainHeadingFallback = plainHeadingFallback,
+        currentBlockIndex = captureCenterReadingPosition().first,
+        series = series,
+        api = api,
+        favorites = favorites,
+        listQuality = state.listQuality,
+        contentFilter = state.contentFilter,
+        dark = sheetDark,
         windowBackdrop = windowBackdrop,
+        onTogglePlainHeadingFallback = { plainHeadingFallback = !plainHeadingFallback },
         onSelectBlock = { idx ->
-            showToc = false
+            showTocSheet.value = false
             jumpToBlock(idx)
         },
-        onDismiss = { showToc = false },
+        onOpenEpisode = { epId ->
+            showTocSheet.value = false
+            onOpenEpisode(epId)
+        },
+        onOpenSeries = {
+            showTocSheet.value = false
+            series?.let { onOpenSeries(it.seriesId, work.id) }
+        },
+        onBatchDownload = { episodes ->
+            if (episodes.isEmpty()) return@TocSeriesHalfSheet
+            Toast.makeText(
+                context,
+                resources.getString(R.string.reader_series_download_started, episodes.size),
+                Toast.LENGTH_SHORT,
+            ).show()
+            scope.launch {
+                val sorted = episodes.sortedBy { it.order }
+                for (ep in sorted) {
+                    val detail = if (ep.id == work.id) work else runCatching { api.novel(ep.id) }.getOrNull()
+                    if (detail != null) {
+                        val epBlocks = NovelBlocks.build(detail.content, detail.embeddedImages)
+                        val body = NovelBlocks.toPlainText(epBlocks)
+                        val header = buildString {
+                            append(detail.title).append('\n')
+                            append(resources.getString(R.string.novel_export_author_line, detail.userName)).append('\n')
+                            append(PixivApi.NOVEL_PAGE_URL).append(detail.id).append("\n\n")
+                        }
+                        if (downloadManager != null) {
+                            downloadManager.enqueue(
+                                DownloadWorkRequest(
+                                    workId = detail.id,
+                                    kind = HistoryEntry.KIND_NOVEL,
+                                    illustType = 0,
+                                    title = detail.title,
+                                    userName = detail.userName,
+                                    userId = detail.userId,
+                                    thumbUrl = detail.coverUrl,
+                                    xRestrict = detail.xRestrict,
+                                    aiType = detail.aiType,
+                                    typeLabel = resources.getString(R.string.filter_novel),
+                                    items = listOf(DownloadPageTarget.TextFile(0, header + body)),
+                                    offlineNovel = detail,
+                                ),
+                            )
+                        } else {
+                            val name = ImageDownloader.safeName(
+                                "pixiv_novel_${detail.id}_${detail.title}.txt",
+                                "pixiv_novel_${detail.id}.txt",
+                            )
+                            runCatching { downloads.saveText(context, name, header + body) }
+                        }
+                    }
+                    if (ep.id != work.id) delay(250)
+                }
+            }
+        },
+    )
+
+    BookmarkHalfSheet(
+        visible = showBookmarkSheet,
+        sheetHeight = halfSheetHeight,
+        novelId = work.id,
+        novelTitle = displayedTitle.ifBlank { stringResource(R.string.untitled_work) },
+        blocks = blocks,
+        chapters = chapters,
+        bookmarks = savedBookmarks,
+        captureCenter = ::captureCenterReadingPosition,
+        currentFraction = progressState.value,
+        dark = sheetDark,
+        windowBackdrop = windowBackdrop,
+        onAddBookmark = { bookmark ->
+            reading.addBookmark(bookmark)
+            Toast.makeText(
+                context,
+                resources.getString(R.string.reader_bookmarked),
+                Toast.LENGTH_SHORT,
+            ).show()
+        },
+        onJumpToBookmark = { blockIdx ->
+            showBookmarkSheet.value = false
+            jumpToBlock(blockIdx)
+        },
+        onRemoveBookmark = { bookmarkId ->
+            reading.removeBookmark(work.id, bookmarkId)
+            Toast.makeText(
+                context,
+                resources.getString(R.string.reader_unbookmarked),
+                Toast.LENGTH_SHORT,
+            ).show()
+        },
     )
 
     pendingExternalUrl?.let { extUrl ->
         ExternalLinkConfirmDialog(
             visible = true,
             url = extUrl,
-            dark = appDark,
-            colors = CouiPageDefaults.themeColors(),
+            dark = sheetDark,
+            colors = CouiPageDefaults.themeColors(sheetDark),
             material = dialogMaterial,
             backdrop = windowBackdrop,
             onDismiss = { pendingExternalUrl = null },
@@ -1334,7 +1788,13 @@ private fun ChapterHeading(
     fontSize: Int,
     ink: Color,
     accent: Color,
+    fontFamily: FontFamily = FontFamily.Default,
+    highlightQuery: String = "",
+    highlightColor: Color = accent.copy(alpha = 0.28f),
 ) {
+    val annotated = remember(title, highlightQuery, highlightColor) {
+        applySearchHighlight(AnnotatedString(title), highlightQuery, highlightColor)
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -1350,11 +1810,12 @@ private fun ChapterHeading(
         )
         Spacer(Modifier.width(10.dp))
         BasicText(
-            text = title,
+            text = annotated,
             style = TextStyle(
                 color = ink,
                 fontSize = (fontSize + 4).sp,
                 fontWeight = FontWeight.Bold,
+                fontFamily = fontFamily,
                 lineHeight = ((fontSize + 4) * 1.4f).sp,
             ),
         )
@@ -1372,12 +1833,25 @@ private fun ParagraphText(
     measurer: TextMeasurer,
     onJumpPage: (Int) -> Unit,
     onJumpUri: (String) -> Unit,
+    showRuby: Boolean = true,
+    highlightQuery: String = "",
+    highlightColor: Color = accent.copy(alpha = 0.28f),
 ) {
     val resources = LocalResources.current
     val density = LocalDensity.current
     val latestJumpPage by rememberUpdatedState(onJumpPage)
     val latestJumpUri by rememberUpdatedState(onJumpUri)
-    val rendered = remember(paragraph, indentPrefix, fontSizeSp, baseWeight, bodyStyle, accent) {
+    val rendered = remember(
+        paragraph,
+        indentPrefix,
+        fontSizeSp,
+        baseWeight,
+        bodyStyle,
+        accent,
+        showRuby,
+        highlightQuery,
+        highlightColor,
+    ) {
         buildRenderedParagraph(
             paragraph = paragraph,
             indentPrefix = indentPrefix,
@@ -1390,6 +1864,9 @@ private fun ParagraphText(
             measurer = measurer,
             onJumpPage = { p -> latestJumpPage(p) },
             onJumpUri = { url -> latestJumpUri(url) },
+            showRuby = showRuby,
+            highlightQuery = highlightQuery,
+            highlightColor = highlightColor,
         )
     }
     BasicText(
@@ -1422,6 +1899,9 @@ private fun EmbeddedImage(
     active: Boolean,
     accent: Color,
     subtle: Color,
+    pagedHeightDp: Dp? = null,
+    contentScale: ContentScale = ContentScale.FillWidth,
+    onIntrinsicAspectRatio: ((Float) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     if (image == null) {
@@ -1434,11 +1914,16 @@ private fun EmbeddedImage(
         return
     }
     val shape = CouiShape(14.dp, 3f)
+    val heightModifier = if (pagedHeightDp != null) {
+        Modifier.height(pagedHeightDp)
+    } else {
+        Modifier.heightIn(min = 180.dp)
+    }
     Box(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
-            .heightIn(min = 180.dp)
+            .then(heightModifier)
             .then(if (active) Modifier.border(2.dp, accent, shape) else Modifier)
             .clip(shape)
             .clickable(onClick = onClick),
@@ -1447,68 +1932,10 @@ private fun EmbeddedImage(
         RetryableImage(
             url = image.displayUrl,
             contentDescription = null,
-            contentScale = ContentScale.FillWidth,
-            modifier = Modifier.fillMaxWidth(),
+            contentScale = contentScale,
+            onIntrinsicAspectRatio = onIntrinsicAspectRatio,
+            modifier = Modifier.fillMaxSize(),
         )
-    }
-}
-
-@Composable
-private fun SeriesFooterCard(
-    seriesTitle: String,
-    order: Int,
-    prevId: String?,
-    prevTitle: String?,
-    nextId: String?,
-    nextTitle: String?,
-    onOpenEpisode: (String) -> Unit,
-    onOpenSeries: () -> Unit,
-) {
-    val colors = CouiPageDefaults.themeColors()
-    Spacer(Modifier.height(16.dp))
-    Group(title = seriesTitle.ifBlank { stringResource(R.string.detail_series) }) {
-        Column(Modifier.padding(16.dp)) {
-            if (order > 0) {
-                Text(
-                    text = stringResource(R.string.detail_series_order, order),
-                    kind = CouiTextKind.ItemSummary,
-                    color = colors.summary,
-                )
-                Spacer(Modifier.height(10.dp))
-            }
-            if (nextId != null) {
-                PrimaryButton(
-                    text = if (!nextTitle.isNullOrBlank()) {
-                        "${stringResource(R.string.reader_next_episode)} · $nextTitle"
-                    } else {
-                        stringResource(R.string.reader_next_episode)
-                    },
-                    onClick = { onOpenEpisode(nextId) },
-                )
-                Spacer(Modifier.height(10.dp))
-            } else {
-                Text(
-                    text = stringResource(R.string.reader_series_end),
-                    kind = CouiTextKind.ItemSummary,
-                    color = colors.summary,
-                )
-                Spacer(Modifier.height(10.dp))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (prevId != null) {
-                    SecondaryButton(
-                        text = stringResource(R.string.reader_prev_episode),
-                        onClick = { onOpenEpisode(prevId) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                SecondaryButton(
-                    text = stringResource(R.string.series_view),
-                    onClick = onOpenSeries,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
     }
 }
 
@@ -1520,28 +1947,95 @@ private fun ReaderTopBar(
     dark: Boolean,
     ink: Color,
     exporting: Boolean,
-    hasSeries: Boolean,
-    hasPrevEpisode: Boolean,
-    hasNextEpisode: Boolean,
+    novelLanguage: NovelLanguage,
+    scriptMode: ChineseScriptMode,
+    showRuby: Boolean,
+    searchActive: Boolean,
+    searchQuery: String,
+    searchHitIndex: Int,
+    searchHitCount: Int,
     onBack: () -> Unit,
-    onPrevEpisode: () -> Unit,
-    onNextEpisode: () -> Unit,
-    onOpenSeries: () -> Unit,
+    onStartSearch: () -> Unit,
+    onCloseSearch: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onPrevSearchHit: () -> Unit,
+    onNextSearchHit: () -> Unit,
+    onSelectScriptMode: (ChineseScriptMode) -> Unit,
+    onToggleRuby: () -> Unit,
+    onViewWorkDetail: () -> Unit,
     onExport: () -> Unit,
+    onShare: () -> Unit,
+    onOpenBrowser: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val searchLabel = stringResource(R.string.reader_search)
+    val scriptConvertLabel = stringResource(R.string.reader_script_convert)
+    val originalLabel = stringResource(R.string.reader_script_original)
+    val simplifiedLabel = stringResource(R.string.reader_script_simplified)
+    val traditionalLabel = stringResource(R.string.reader_script_traditional)
+    val showRubyLabel = stringResource(R.string.reader_show_ruby)
+    val workDetailLabel = stringResource(R.string.reader_view_work_detail)
     val exportLabel = if (exporting) "…" else stringResource(R.string.reader_export)
-    val prevLabel = stringResource(R.string.reader_prev_episode)
-    val nextLabel = stringResource(R.string.reader_next_episode)
-    val seriesLabel = stringResource(R.string.series_title)
-    val menuItems = remember(exportLabel, hasSeries, hasPrevEpisode, hasNextEpisode, prevLabel, nextLabel, seriesLabel) {
+    val shareLabel = stringResource(R.string.detail_action_share)
+    val openBrowserLabel = stringResource(R.string.reader_open_browser)
+
+    val menuItems = remember(
+        searchLabel,
+        novelLanguage,
+        scriptConvertLabel,
+        originalLabel,
+        simplifiedLabel,
+        traditionalLabel,
+        scriptMode,
+        showRubyLabel,
+        showRuby,
+        workDetailLabel,
+        exportLabel,
+        shareLabel,
+        openBrowserLabel,
+    ) {
         buildList {
-            add(CouiMenuItem(value = 0, text = exportLabel))
-            if (hasPrevEpisode) add(CouiMenuItem(value = 1, text = prevLabel))
-            if (hasNextEpisode) add(CouiMenuItem(value = 2, text = nextLabel))
-            if (hasSeries) add(CouiMenuItem(value = 3, text = seriesLabel))
+            add(CouiMenuItem(value = 0, text = searchLabel))
+            when (novelLanguage) {
+                NovelLanguage.CHINESE -> add(
+                    CouiMenuItem(
+                        value = 1,
+                        text = scriptConvertLabel,
+                        children = listOf(
+                            CouiMenuItem(
+                                value = 10,
+                                text = originalLabel,
+                                selected = scriptMode == ChineseScriptMode.ORIGINAL,
+                            ),
+                            CouiMenuItem(
+                                value = 11,
+                                text = simplifiedLabel,
+                                selected = scriptMode == ChineseScriptMode.SIMPLIFIED,
+                            ),
+                            CouiMenuItem(
+                                value = 12,
+                                text = traditionalLabel,
+                                selected = scriptMode == ChineseScriptMode.TRADITIONAL,
+                            ),
+                        ),
+                    ),
+                )
+                NovelLanguage.JAPANESE -> add(
+                    CouiMenuItem(
+                        value = 13,
+                        text = showRubyLabel,
+                        selected = showRuby,
+                    ),
+                )
+                NovelLanguage.OTHER -> Unit
+            }
+            add(CouiMenuItem(value = 2, text = workDetailLabel))
+            add(CouiMenuItem(value = 3, text = exportLabel))
+            add(CouiMenuItem(value = 4, text = shareLabel))
+            add(CouiMenuItem(value = 5, text = openBrowserLabel))
         }
     }
+
     TopAppBarSurface(
         modifier = Modifier.fillMaxWidth(),
         backdrop = backdrop,
@@ -1549,72 +2043,192 @@ private fun ReaderTopBar(
         gradientColor = paperColor,
         dark = dark,
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CircleTopBarButton(
-                icon = CouiIcons.Filled.Back,
-                contentDescription = stringResource(R.string.action_back),
-                onClick = onBack,
-                backdrop = backdrop,
-                dark = dark,
-                blurRadius = 20f,
-            )
-            Spacer(Modifier.width(8.dp))
-            GlowSurface(
-                backdrop = backdrop,
-                dark = dark,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(38.dp),
-                shape = CouiCapsuleShape,
-                whiteMaterial = true,
-                interactive = false,
-                foregroundComposition = true,
+        if (searchActive) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                BasicText(
-                    text = title,
-                    style = TextStyle(
-                        color = if (dark) Color.White else ink,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 14.dp),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Box {
                 CircleTopBarButton(
-                    icon = CouiIcons.Filled.More,
-                    contentDescription = stringResource(R.string.action_more),
-                    onClick = { menuExpanded = true },
+                    icon = LucideThin.X,
+                    contentDescription = stringResource(R.string.action_cancel),
+                    onClick = onCloseSearch,
                     backdrop = backdrop,
                     dark = dark,
                     blurRadius = 20f,
                 )
-                Menu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    modifier = Modifier.widthIn(min = 168.dp),
-                    offset = DpOffset(0.dp, 8.dp),
-                    style = CouiMenuDefaults.style(dark = dark),
-                    items = menuItems,
-                    onItemClick = { item ->
-                        menuExpanded = false
-                        when (item.value) {
-                            0 -> onExport()
-                            1 -> onPrevEpisode()
-                            2 -> onNextEpisode()
-                            3 -> onOpenSeries()
+                Spacer(Modifier.width(8.dp))
+                GlowSurface(
+                    backdrop = backdrop,
+                    dark = dark,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp),
+                    shape = CouiCapsuleShape,
+                    search = true,
+                    blurRadius = 20f,
+                    whiteMaterial = !dark,
+                    toolbarMaterial = dark,
+                    interactive = false,
+                    foregroundComposition = true,
+                ) {
+                    val focusRequester = remember { FocusRequester() }
+                    LaunchedEffect(Unit) {
+                        focusRequester.requestFocus()
+                    }
+                    val primaryText = if (dark) Color.White else ink
+                    val hintText = primaryText.copy(alpha = 0.45f)
+                    Row(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Image(
+                            imageVector = LucideThin.Search,
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(hintText),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                BasicText(
+                                    text = stringResource(R.string.reader_search_hint),
+                                    style = TextStyle(color = hintText, fontSize = 14.sp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = onSearchQueryChange,
+                                singleLine = true,
+                                textStyle = TextStyle(color = primaryText, fontSize = 14.sp),
+                                cursorBrush = SolidColor(CouiTheme.colorSchemeFor(dark).accent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester),
+                            )
                         }
-                    },
+                        if (searchQuery.isNotBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            BasicText(
+                                text = if (searchHitCount > 0) {
+                                    stringResource(R.string.reader_search_count, searchHitIndex + 1, searchHitCount)
+                                } else {
+                                    stringResource(R.string.reader_search_empty)
+                                },
+                                style = TextStyle(color = hintText, fontSize = 12.sp),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+                CircleTopBarButton(
+                    icon = LucideThin.ChevronUp,
+                    contentDescription = stringResource(R.string.reader_progress_prev_step),
+                    onClick = onPrevSearchHit,
+                    backdrop = backdrop,
+                    dark = dark,
+                    enabled = searchHitCount > 0,
+                    size = 36.dp,
+                    blurRadius = 20f,
                 )
+                Spacer(Modifier.width(4.dp))
+                CircleTopBarButton(
+                    icon = LucideThin.ChevronDown,
+                    contentDescription = stringResource(R.string.reader_progress_next_step),
+                    onClick = onNextSearchHit,
+                    backdrop = backdrop,
+                    dark = dark,
+                    enabled = searchHitCount > 0,
+                    size = 36.dp,
+                    blurRadius = 20f,
+                )
+            }
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircleTopBarButton(
+                    icon = CouiIcons.Filled.Back,
+                    contentDescription = stringResource(R.string.action_back),
+                    onClick = onBack,
+                    backdrop = backdrop,
+                    dark = dark,
+                    blurRadius = 20f,
+                )
+                Spacer(Modifier.width(8.dp))
+                GlowSurface(
+                    backdrop = backdrop,
+                    dark = dark,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp),
+                    shape = CouiCapsuleShape,
+                    blurRadius = 20f,
+                    whiteMaterial = !dark,
+                    toolbarMaterial = dark,
+                    interactive = false,
+                    foregroundComposition = true,
+                ) {
+                    BasicText(
+                        text = title,
+                        style = TextStyle(
+                            color = if (dark) Color.White else ink,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box {
+                    CircleTopBarButton(
+                        icon = CouiIcons.Filled.More,
+                        contentDescription = stringResource(R.string.action_more),
+                        onClick = { menuExpanded = true },
+                        backdrop = backdrop,
+                        dark = dark,
+                        blurRadius = 20f,
+                    )
+                    Menu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        showSelectionCheckmark = true,
+                        modifier = Modifier.widthIn(min = 180.dp),
+                        offset = DpOffset(0.dp, 8.dp),
+                        style = CouiMenuDefaults.style(dark = dark),
+                        items = menuItems,
+                        onItemClick = { item ->
+                            menuExpanded = false
+                            when (item.value) {
+                                0 -> onStartSearch()
+                                10 -> onSelectScriptMode(ChineseScriptMode.ORIGINAL)
+                                11 -> onSelectScriptMode(ChineseScriptMode.SIMPLIFIED)
+                                12 -> onSelectScriptMode(ChineseScriptMode.TRADITIONAL)
+                                13 -> onToggleRuby()
+                                2 -> onViewWorkDetail()
+                                3 -> onExport()
+                                4 -> onShare()
+                                5 -> onOpenBrowser()
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -1636,6 +2250,10 @@ private fun ReaderBottomProgressBar(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val latestOnSeekFraction by rememberUpdatedState(onSeekFraction)
+    val latestOnSeekFinished by rememberUpdatedState(onSeekFinished)
+    val latestOnStepPrev by rememberUpdatedState(onStepPrev)
+    val latestOnStepNext by rememberUpdatedState(onStepNext)
     val haptics = LocalHapticFeedback.current
     val sliderAccent = CouiTheme.colorSchemeFor(dark).controlAccent
     val sliderColors = remember(sliderAccent, dark, canSeek) {
@@ -1643,13 +2261,31 @@ private fun ReaderBottomProgressBar(
     }
     var dragging by remember { mutableStateOf(false) }
     var draftFraction by remember { mutableFloatStateOf(0f) }
+    var lastStableFraction by remember { mutableFloatStateOf(0f) }
+    var bubbleAnchorToThumb by remember { mutableStateOf(false) }
+    var stepBubbleNonce by remember { mutableIntStateOf(0) }
+    var stepBubbleVisible by remember { mutableStateOf(false) }
     var capsuleWidthPx by remember { mutableIntStateOf(0) }
     var bubbleWidthPx by remember { mutableIntStateOf(0) }
     var bubbleHeightPx by remember { mutableIntStateOf(0) }
 
+    LaunchedEffect(stepBubbleNonce) {
+        if (stepBubbleNonce > 0) {
+            stepBubbleVisible = true
+            delay(1100)
+            stepBubbleVisible = false
+        }
+    }
+
     val displayFraction = (if (dragging) draftFraction else progress.value).coerceIn(0f, 1f)
-    val percentInt = (displayFraction * 100f).roundToInt().coerceIn(0, 100)
-    val trackPadPx = with(density) { 14.dp.toPx() }
+    val bubbleFraction = if (!dragging && !stepBubbleVisible && bubbleAnchorToThumb) {
+        lastStableFraction.coerceIn(0f, 1f)
+    } else {
+        displayFraction
+    }
+    val percentInt = (bubbleFraction * 100f).roundToInt().coerceIn(0, 100)
+    // Match 44.dp capsule cap radius (22.dp) so 0%/100% thumb + radial shadow stay concentric with capsule ends.
+    val trackPadPx = with(density) { 22.dp.toPx() }
     val bubbleGapPx = with(density) { 10.dp.roundToPx() }
     val fallbackBubbleH = with(density) { 32.dp.roundToPx() }
 
@@ -1663,7 +2299,9 @@ private fun ReaderBottomProgressBar(
             contentDescription = stringResource(R.string.reader_progress_prev_step),
             onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onStepPrev()
+                bubbleAnchorToThumb = false
+                stepBubbleNonce++
+                latestOnStepPrev()
             },
             backdrop = backdrop,
             dark = dark,
@@ -1699,32 +2337,48 @@ private fun ReaderBottomProgressBar(
                     dark = dark,
                     enabled = canSeek,
                     onDragStateChange = { isDragging ->
-                        if (isDragging && !dragging) {
-                            draftFraction = progress.value.coerceIn(0f, 1f)
+                        if (isDragging) {
+                            stepBubbleVisible = false
+                            bubbleAnchorToThumb = true
+                            if (!dragging) {
+                                val current = progress.value.coerceIn(0f, 1f)
+                                draftFraction = current
+                                lastStableFraction = current
+                            }
+                        } else {
+                            lastStableFraction = draftFraction.coerceIn(0f, 1f)
                         }
                         dragging = isDragging
                     },
                     onValueChange = { nextFraction ->
                         draftFraction = nextFraction
-                        onSeekFraction(nextFraction)
+                        lastStableFraction = nextFraction
+                        latestOnSeekFraction(nextFraction)
                     },
                     onValueChangeFinished = {
+                        lastStableFraction = draftFraction.coerceIn(0f, 1f)
                         dragging = false
-                        onSeekFinished()
+                        latestOnSeekFinished()
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
 
             val usablePx = (capsuleWidthPx - 2f * trackPadPx).coerceAtLeast(1f)
-            val thumbCenterX = trackPadPx + displayFraction * usablePx
-            val bubbleX = (thumbCenterX - bubbleWidthPx / 2f)
-                .roundToInt()
-                .coerceIn(0, (capsuleWidthPx - bubbleWidthPx).coerceAtLeast(0))
+            val thumbCenterX = trackPadPx + bubbleFraction * usablePx
+            val bubbleX = if (dragging || (!stepBubbleVisible && bubbleAnchorToThumb)) {
+                (thumbCenterX - bubbleWidthPx / 2f)
+                    .roundToInt()
+                    .coerceIn(0, (capsuleWidthPx - bubbleWidthPx).coerceAtLeast(0))
+            } else {
+                ((capsuleWidthPx - bubbleWidthPx) / 2f)
+                    .roundToInt()
+                    .coerceAtLeast(0)
+            }
             val bubbleYOffset = (if (bubbleHeightPx > 0) bubbleHeightPx else fallbackBubbleH) + bubbleGapPx
 
             androidx.compose.animation.AnimatedVisibility(
-                visible = dragging,
+                visible = dragging || stepBubbleVisible,
                 enter = scaleIn(tween(140), initialScale = 0f),
                 exit = scaleOut(tween(110), targetScale = 0f),
                 modifier = Modifier
@@ -1764,7 +2418,9 @@ private fun ReaderBottomProgressBar(
             contentDescription = stringResource(R.string.reader_progress_next_step),
             onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onStepNext()
+                bubbleAnchorToThumb = false
+                stepBubbleNonce++
+                latestOnStepNext()
             },
             backdrop = backdrop,
             dark = dark,
@@ -1813,7 +2469,8 @@ private fun SteppedProgressSlider(
         preset = SpotlightPreset.OpaqueMedium1,
         dark = dark,
     )
-    val trackPadPx = with(density) { 14.dp.toPx() }
+    // Match outer 44.dp capsule end cap radius (22.dp) for concentric thumb & track endpoints.
+    val trackPadPx = with(density) { 22.dp.toPx() }
 
     Canvas(
         modifier = modifier
@@ -1891,12 +2548,13 @@ private fun SteppedProgressSlider(
         val usable = (size.width - 2f * trackPadPx).coerceAtLeast(1f)
         val trackHeight = trackHeightDp.toPx()
         val cy = size.height / 2f
-        val radius = CornerRadius(trackHeight / 2f)
+        val halfTrack = trackHeight / 2f
+        val radius = CornerRadius(halfTrack)
 
         drawRoundRect(
             color = colors.inactiveTrack,
-            topLeft = Offset(trackPadPx, cy - trackHeight / 2f),
-            size = Size(usable, trackHeight),
+            topLeft = Offset(trackPadPx - halfTrack, cy - halfTrack),
+            size = Size(usable + trackHeight, trackHeight),
             cornerRadius = radius,
         )
 
@@ -1905,8 +2563,8 @@ private fun SteppedProgressSlider(
         if (activeWidth > 0f) {
             drawRoundRect(
                 color = colors.activeTrack,
-                topLeft = Offset(trackPadPx, cy - trackHeight / 2f),
-                size = Size(activeWidth, trackHeight),
+                topLeft = Offset(trackPadPx - halfTrack, cy - halfTrack),
+                size = Size(activeWidth + trackHeight, trackHeight),
                 cornerRadius = radius,
             )
         }
@@ -1915,10 +2573,18 @@ private fun SteppedProgressSlider(
 
         val thumbRadius = thumbRadiusDp.toPx()
         val thumbCenter = Offset(trackPadPx + activeWidth, cy)
+        val shadowRadius = thumbRadius + 3.dp.toPx()
         drawCircle(
-            color = colors.thumbShadow,
-            radius = thumbRadius + 2.dp.toPx(),
-            center = thumbCenter + Offset(0f, 1.5.dp.toPx()),
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.55f to colors.thumbShadow,
+                    1f to Color.Transparent,
+                ),
+                center = thumbCenter,
+                radius = shadowRadius,
+            ),
+            radius = shadowRadius,
+            center = thumbCenter,
         )
         drawCircle(
             color = colors.thumb,
@@ -1982,19 +2648,26 @@ internal fun computeSteppedScrollBlock(
 private val SwatchShape = CachedCouiShape(14.dp, 3f)
 
 @Composable
-private fun TypographySheet(
+private fun ReaderSettingsSheet(
     visible: MutableState<Boolean>,
+    sheetHeight: Dp,
     style: ReaderStyle,
     dark: Boolean,
     windowBackdrop: CouiBackdrop?,
+    onPagedChange: (Boolean) -> Unit,
     onFontSize: (Int) -> Unit,
+    onFontFamily: (ReaderFontFamily) -> Unit,
     onWeight: (Int) -> Unit,
     onIndent: (Boolean) -> Unit,
+    onVolumeKeyPaging: (Boolean) -> Unit,
     onPaperTheme: (PaperTheme) -> Unit,
     onLineSpacing: (Float) -> Unit,
+    onParagraphSpacing: (Int) -> Unit,
+    onHorizontalMargin: (Int) -> Unit,
+    onVerticalMargin: (Int) -> Unit,
     onReset: () -> Unit,
 ) {
-    val colors = CouiPageDefaults.themeColors()
+    val colors = CouiPageDefaults.themeColors(dark)
     val haptics = LocalHapticFeedback.current
     val checkIcon = LucideThin.Check
     val restartIcon = LucideThin.RotateCcw
@@ -2008,8 +2681,9 @@ private fun TypographySheet(
     BottomSheet(
         visible = visible,
         dark = dark,
-        sheetHeight = null,
+        sheetHeight = sheetHeight,
         showDragHandle = true,
+        colors = CouiSheetDefaults.colors(dark),
         backdrop = windowBackdrop,
         material = sheetMaterial,
         leadingButton = CouiSheetButton(
@@ -2026,7 +2700,7 @@ private fun TypographySheet(
         ),
         titleContent = {
             Text(
-                text = stringResource(R.string.reader_style_title),
+                text = stringResource(R.string.reader_settings),
                 kind = CouiTextKind.SheetTitle,
             )
         },
@@ -2073,8 +2747,25 @@ private fun TypographySheet(
             }
         }
         Spacer(Modifier.height(14.dp))
-        Group {
+        Group(colors = colors) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+                Text(
+                    text = stringResource(R.string.reader_mode_title),
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.summary,
+                )
+                Spacer(Modifier.height(8.dp))
+                SegmentedControl(
+                    modifier = Modifier.fillMaxWidth(),
+                    labels = listOf(
+                        stringResource(R.string.reader_mode_scroll),
+                        stringResource(R.string.reader_mode_paged),
+                    ),
+                    selectedIndex = if (style.paged) 1 else 0,
+                    onSelected = { idx -> onPagedChange(idx == 1) },
+                    small = true,
+                )
+                Spacer(Modifier.height(14.dp))
                 Text(
                     text = stringResource(R.string.reader_font_size, style.fontSize),
                     kind = CouiTextKind.ItemSummary,
@@ -2099,6 +2790,7 @@ private fun TypographySheet(
                         modifier = Modifier.weight(1f),
                         value = style.fontSize.toFloat(),
                         onValueChange = { onFontSize(it.roundToInt()) },
+                        dark = dark,
                         valueRange = 13f..23f,
                         steps = 9,
                     )
@@ -2113,6 +2805,29 @@ private fun TypographySheet(
                     )
                 }
                 Spacer(Modifier.height(14.dp))
+                Text(
+                    text = stringResource(R.string.reader_font_family),
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.summary,
+                )
+                Spacer(Modifier.height(8.dp))
+                val fontFamilies = listOf(
+                    ReaderFontFamily.SYSTEM,
+                    ReaderFontFamily.SERIF,
+                    ReaderFontFamily.SANS_SERIF,
+                )
+                SegmentedControl(
+                    modifier = Modifier.fillMaxWidth(),
+                    labels = listOf(
+                        stringResource(R.string.reader_font_system),
+                        stringResource(R.string.reader_font_serif),
+                        stringResource(R.string.reader_font_sans_serif),
+                    ),
+                    selectedIndex = fontFamilies.indexOf(style.fontFamily).coerceAtLeast(0),
+                    onSelected = { onFontFamily(fontFamilies[it]) },
+                    small = true,
+                )
+                Spacer(Modifier.height(14.dp))
                 val spacings = listOf(1.6f, 1.9f, 2.2f)
                 val spacingIndex = spacings.indices.minByOrNull { abs(spacings[it] - style.lineSpacing) } ?: 1
                 Text(
@@ -2126,6 +2841,27 @@ private fun TypographySheet(
                     labels = listOf("1.6×", "1.9×", "2.2×"),
                     selectedIndex = spacingIndex,
                     onSelected = { onLineSpacing(spacings[it]) },
+                    small = true,
+                )
+                Spacer(Modifier.height(14.dp))
+                val paragraphSpacings = listOf(8, 14, 22)
+                val paragraphSpacingIndex = paragraphSpacings.indices
+                    .minByOrNull { abs(paragraphSpacings[it] - style.paragraphSpacing) } ?: 1
+                Text(
+                    text = stringResource(R.string.reader_paragraph_spacing),
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.summary,
+                )
+                Spacer(Modifier.height(8.dp))
+                SegmentedControl(
+                    modifier = Modifier.fillMaxWidth(),
+                    labels = listOf(
+                        stringResource(R.string.reader_spacing_compact),
+                        stringResource(R.string.reader_spacing_standard),
+                        stringResource(R.string.reader_spacing_loose),
+                    ),
+                    selectedIndex = paragraphSpacingIndex,
+                    onSelected = { onParagraphSpacing(paragraphSpacings[it]) },
                     small = true,
                 )
                 Spacer(Modifier.height(14.dp))
@@ -2151,11 +2887,52 @@ private fun TypographySheet(
             }
         }
         Spacer(Modifier.height(12.dp))
-        Group {
+        Group(title = stringResource(R.string.reader_page_margins), colors = colors) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Text(
+                    text = stringResource(R.string.reader_margin_horizontal, style.horizontalMargin),
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.summary,
+                )
+                Spacer(Modifier.height(4.dp))
+                Slider(
+                    modifier = Modifier.fillMaxWidth(),
+                    value = style.horizontalMargin.toFloat(),
+                    onValueChange = { onHorizontalMargin(it.roundToInt()) },
+                    dark = dark,
+                    valueRange = 10f..40f,
+                    steps = 29,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.reader_margin_vertical, style.verticalMargin),
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.summary,
+                )
+                Spacer(Modifier.height(4.dp))
+                Slider(
+                    modifier = Modifier.fillMaxWidth(),
+                    value = style.verticalMargin.toFloat(),
+                    onValueChange = { onVerticalMargin(it.roundToInt()) },
+                    dark = dark,
+                    valueRange = 4f..40f,
+                    steps = 35,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Group(colors = colors) {
             SwitchSettingItem(
                 title = stringResource(R.string.reader_indent),
                 checked = style.indent,
                 onCheckedChange = onIndent,
+            )
+            Divider()
+            SwitchSettingItem(
+                title = stringResource(R.string.reader_volume_key_paging),
+                summary = stringResource(R.string.reader_volume_key_paging_summary),
+                checked = style.volumeKeyPaging,
+                onCheckedChange = onVolumeKeyPaging,
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -2298,62 +3075,722 @@ private fun FontStepButton(
 }
 
 @Composable
-private fun TocDialog(
-    visible: Boolean,
-    chapters: List<Pair<Int, String>>,
+private fun TocSeriesHalfSheet(
+    visible: MutableState<Boolean>,
+    sheetHeight: Dp,
+    workId: String,
+    chapters: List<NovelChapterEntry>,
+    hasExplicitChapters: Boolean,
+    plainHeadingFallback: Boolean,
+    currentBlockIndex: Int,
+    series: moe.huiguang.pixiv.data.model.SeriesNav?,
+    api: PixivApi,
+    favorites: FavoriteStore?,
+    listQuality: ImageQuality,
+    contentFilter: ContentFilter,
     dark: Boolean,
-    material: com.itos.coui.dialog.CouiDialogMaterial?,
     windowBackdrop: CouiBackdrop?,
+    onTogglePlainHeadingFallback: () -> Unit,
     onSelectBlock: (Int) -> Unit,
-    onDismiss: () -> Unit,
+    onOpenEpisode: (String) -> Unit,
+    onOpenSeries: () -> Unit,
+    onBatchDownload: (List<SeriesLink>) -> Unit,
 ) {
-    val colors = CouiPageDefaults.themeColors()
-    Dialog(
-        visible = visible,
-        onDismissRequest = onDismiss,
-        dark = dark,
-        material = material,
-        backdrop = windowBackdrop,
-        title = stringResource(R.string.reader_toc),
-        confirmAction = CouiDialogAction(stringResource(R.string.action_cancel), onClick = onDismiss),
-    ) {
-        Column(
-            Modifier
-                .heightIn(max = 360.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            chapters.forEachIndexed { index, (blockIdx, title) ->
-                Item(onClick = { onSelectBlock(blockIdx) }) {
-                    Text(
-                        text = title,
-                        kind = CouiTextKind.ItemTitle,
-                        color = colors.title,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+    val colors = CouiPageDefaults.themeColors(dark)
+    val scope = rememberCoroutineScope()
+    val hasChapters = chapters.isNotEmpty()
+    val hasSeries = series != null
+    val sheetMaterial = if (CouiDialogDefaults.isMaterialSupported() && windowBackdrop != null) {
+        CouiSheetDefaults.material(dark)
+    } else {
+        null
+    }
+    var selectedTab by rememberSaveable(workId, hasChapters, hasSeries) {
+        mutableIntStateOf(if (hasChapters) 0 else 1)
+    }
+    val showingSeries = !hasChapters || (hasSeries && selectedTab == 1)
+    var tocDescending by rememberSaveable(workId) { mutableStateOf(false) }
+    var seriesDescending by rememberSaveable(workId) { mutableStateOf(false) }
+    var tocMenuExpanded by remember { mutableStateOf(false) }
+    var seriesMenuExpanded by remember { mutableStateOf(false) }
+
+    var seriesEpisodes by remember(workId, series?.seriesId) { mutableStateOf<List<SeriesLink>>(emptyList()) }
+    var seriesLoading by remember(workId, series?.seriesId) { mutableStateOf(false) }
+    var seriesMeta by remember(workId, series?.seriesId) { mutableStateOf<NovelSeries?>(null) }
+    val followedSeriesSet by favorites?.followedSeries?.collectAsState()
+        ?: remember { mutableStateOf(emptySet()) }
+    var remoteWatched by remember(workId, series?.seriesId) { mutableStateOf<Boolean?>(null) }
+    val seriesFollowed = remoteWatched ?: (series?.seriesId?.let { it in followedSeriesSet } == true)
+
+    LaunchedEffect(visible.value, showingSeries, series?.seriesId) {
+        val nav = series ?: return@LaunchedEffect
+        if (!visible.value || !showingSeries) return@LaunchedEffect
+        if (seriesMeta == null) {
+            val meta = runCatching { api.novelSeries(nav.seriesId) }.getOrNull()
+            if (meta != null) {
+                seriesMeta = meta
+                remoteWatched = meta.isWatched || (nav.seriesId in followedSeriesSet)
+                if (meta.isWatched) favorites?.setSeriesFollowed(nav.seriesId, true)
+            }
+        }
+        if (seriesEpisodes.isEmpty() && !seriesLoading) {
+            seriesLoading = true
+            val content = runCatching { api.novelSeriesContent(nav.seriesId) }.getOrNull()
+            seriesEpisodes = if (!content?.episodes.isNullOrEmpty()) {
+                content.episodes
+            } else {
+                runCatching {
+                    api.seriesEpisodes(
+                        seriesId = nav.seriesId,
+                        startId = workId,
+                        isNovel = true,
+                        cap = 30,
                     )
+                }.getOrDefault(emptyList())
+            }
+            seriesLoading = false
+        }
+    }
+
+    val activeChapterBlock = remember(chapters, currentBlockIndex) {
+        chapters.lastOrNull { it.blockIndex <= currentBlockIndex }?.blockIndex
+    }
+    val displayedChapters = remember(chapters, tocDescending) {
+        if (tocDescending) chapters.asReversed() else chapters
+    }
+    val displayedEpisodes = remember(seriesEpisodes, seriesDescending) {
+        if (seriesDescending) seriesEpisodes.asReversed() else seriesEpisodes
+    }
+
+    val tocScrollState = rememberScrollState()
+    var tocViewportH by remember { mutableIntStateOf(0) }
+    var tocContainerTopY by remember { mutableFloatStateOf(0f) }
+    val chapterOffsetMap = remember { mutableStateMapOf<Int, Int>() }
+    val seriesListState = rememberLazyListState()
+
+    fun scrollTocToCurrent(animate: Boolean) {
+        val targetBlock = activeChapterBlock ?: return
+        val desired = when (targetBlock) {
+            displayedChapters.firstOrNull()?.blockIndex -> 0
+            displayedChapters.lastOrNull()?.blockIndex -> tocScrollState.maxValue
+            else -> {
+                val y = chapterOffsetMap[targetBlock] ?: return
+                (y - (tocViewportH * 0.30f).roundToInt()).coerceIn(0, tocScrollState.maxValue)
+            }
+        }
+        scope.launch {
+            if (animate) tocScrollState.animateScrollTo(desired) else tocScrollState.scrollTo(desired)
+        }
+    }
+
+    suspend fun scrollSeriesToCurrent(animate: Boolean) {
+        val epIdx = displayedEpisodes.indexOfFirst { it.id == workId }
+        if (epIdx < 0) return
+        val headerOffset = if (seriesMeta?.title?.isNotBlank() == true || series?.title?.isNotBlank() == true) 1 else 0
+        val totalItems = displayedEpisodes.size + headerOffset
+        val targetIdx = epIdx + headerOffset
+        val (scrollIdx, scrollOffset) = when (epIdx) {
+            0 -> 0 to 0
+            displayedEpisodes.lastIndex -> {
+                val info = seriesListState.layoutInfo
+                val vpH = info.viewportSize.height
+                val estItemH = info.visibleItemsInfo.firstOrNull()?.size ?: 220
+                if (vpH > 0) {
+                    (totalItems - 1).coerceAtLeast(0) to 0
+                } else {
+                    targetIdx to 0
                 }
-                if (index < chapters.lastIndex) Divider()
+            }
+            else -> (targetIdx - 1).coerceAtLeast(0) to 0
+        }
+        if (animate) {
+            seriesListState.animateScrollToItem(scrollIdx, scrollOffset)
+        } else {
+            seriesListState.scrollToItem(scrollIdx, scrollOffset)
+        }
+    }
+
+    LaunchedEffect(visible.value, showingSeries, activeChapterBlock, tocDescending, displayedChapters.size) {
+        if (!visible.value || showingSeries || activeChapterBlock == null) return@LaunchedEffect
+        val ready = withTimeoutOrNull(800L) {
+            snapshotFlow { chapterOffsetMap[activeChapterBlock] to tocViewportH }
+                .first { (y, h) -> y != null && h > 0 }
+        } ?: return@LaunchedEffect
+        val targetY = ready.first ?: return@LaunchedEffect
+        val viewH = ready.second
+        val desired = when (activeChapterBlock) {
+            displayedChapters.firstOrNull()?.blockIndex -> 0
+            displayedChapters.lastOrNull()?.blockIndex -> tocScrollState.maxValue
+            else -> (targetY - (viewH * 0.30f).roundToInt()).coerceIn(0, tocScrollState.maxValue)
+        }
+        tocScrollState.scrollTo(desired)
+    }
+
+    LaunchedEffect(visible.value, showingSeries, workId, displayedEpisodes.size, seriesDescending) {
+        if (!visible.value || !showingSeries || displayedEpisodes.isEmpty()) return@LaunchedEffect
+        withTimeoutOrNull(800L) {
+            snapshotFlow { seriesListState.layoutInfo.viewportSize.height }.first { it > 0 }
+        } ?: return@LaunchedEffect
+        scrollSeriesToCurrent(animate = false)
+    }
+
+    val sortLabel = stringResource(
+        if (showingSeries) {
+            if (seriesDescending) R.string.reader_sort_asc else R.string.reader_sort_desc
+        } else {
+            if (tocDescending) R.string.reader_sort_asc else R.string.reader_sort_desc
+        },
+    )
+    val locateChapterLabel = stringResource(R.string.reader_toc_locate_current)
+    val fallbackLabel = stringResource(R.string.reader_toc_plain_heading_fallback)
+    val tocMenuItems = remember(sortLabel, locateChapterLabel, hasExplicitChapters, plainHeadingFallback, fallbackLabel) {
+        buildList {
+            add(CouiMenuItem(value = 0, text = sortLabel))
+            add(CouiMenuItem(value = 1, text = locateChapterLabel))
+            if (!hasExplicitChapters) {
+                add(CouiMenuItem(value = 2, text = fallbackLabel, checked = plainHeadingFallback))
+            }
+        }
+    }
+
+    val watchLabel = stringResource(
+        if (seriesFollowed) R.string.reader_series_unwatch else R.string.reader_series_watch,
+    )
+    val locateEpLabel = stringResource(R.string.reader_series_locate_current)
+    val batchDownloadLabel = stringResource(R.string.reader_series_batch_download)
+    val viewSeriesLabel = stringResource(R.string.reader_series_view_detail)
+    val seriesMenuItems = remember(sortLabel, watchLabel, locateEpLabel, batchDownloadLabel, viewSeriesLabel, seriesEpisodes.isNotEmpty()) {
+        listOf(
+            CouiMenuItem(value = 0, text = sortLabel),
+            CouiMenuItem(value = 1, text = watchLabel),
+            CouiMenuItem(value = 2, text = locateEpLabel, enabled = seriesEpisodes.isNotEmpty()),
+            CouiMenuItem(value = 3, text = batchDownloadLabel, enabled = seriesEpisodes.isNotEmpty()),
+            CouiMenuItem(value = 4, text = viewSeriesLabel),
+        )
+    }
+
+    BottomSheet(
+        visible = visible,
+        dark = dark,
+        sheetHeight = sheetHeight,
+        showDragHandle = true,
+        scrollableContent = false,
+        colors = CouiSheetDefaults.colors(dark),
+        backdrop = windowBackdrop,
+        material = sheetMaterial,
+        leadingButton = CouiSheetButton(
+            onClick = { visible.value = false },
+            enabled = visible.value,
+            icon = {
+                Image(
+                    imageVector = LucideThin.X,
+                    contentDescription = stringResource(R.string.action_cancel),
+                    colorFilter = ColorFilter.tint(LocalCouiContentColor.current),
+                    modifier = Modifier.size(20.dp),
+                )
+            },
+        ),
+        titleContent = {
+            if (hasChapters && hasSeries) {
+                SegmentedControl(
+                    labels = listOf(
+                        stringResource(R.string.reader_toc),
+                        stringResource(R.string.detail_series),
+                    ),
+                    selectedIndex = selectedTab.coerceIn(0, 1),
+                    onSelected = { selectedTab = it },
+                    small = false,
+                    modifier = Modifier.widthIn(min = 168.dp, max = 216.dp),
+                )
+            } else {
+                Text(
+                    text = stringResource(if (!hasChapters && hasSeries) R.string.detail_series else R.string.reader_toc),
+                    kind = CouiTextKind.SheetTitle,
+                )
+            }
+        },
+        trailingButton = if (hasChapters || hasSeries) {
+            CouiSheetButton(
+                onClick = {
+                    if (showingSeries) seriesMenuExpanded = true else tocMenuExpanded = true
+                },
+                enabled = visible.value,
+                icon = {
+                    Image(
+                        imageVector = CouiIcons.Filled.More,
+                        contentDescription = stringResource(R.string.action_more),
+                        colorFilter = ColorFilter.tint(LocalCouiContentColor.current),
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+                popupContent = {
+                    if (showingSeries) {
+                        Menu(
+                            expanded = seriesMenuExpanded,
+                            onDismissRequest = { seriesMenuExpanded = false },
+                            modifier = Modifier.widthIn(min = 180.dp),
+                            offset = DpOffset(0.dp, 8.dp),
+                            style = CouiMenuDefaults.style(dark = dark),
+                            items = seriesMenuItems,
+                            onItemClick = { item ->
+                                seriesMenuExpanded = false
+                                when (item.value) {
+                                    0 -> seriesDescending = !seriesDescending
+                                    1 -> {
+                                        val nav = series ?: return@Menu
+                                        val target = !seriesFollowed
+                                        remoteWatched = target
+                                        favorites?.setSeriesFollowed(nav.seriesId, target)
+                                        scope.launch {
+                                            runCatching { api.watchNovelSeries(nav.seriesId, target) }
+                                        }
+                                    }
+                                    2 -> scope.launch { scrollSeriesToCurrent(animate = true) }
+                                    3 -> onBatchDownload(seriesEpisodes)
+                                    4 -> onOpenSeries()
+                                }
+                            },
+                        )
+                    } else {
+                        Menu(
+                            expanded = tocMenuExpanded,
+                            onDismissRequest = { tocMenuExpanded = false },
+                            modifier = Modifier.widthIn(min = 180.dp),
+                            offset = DpOffset(0.dp, 8.dp),
+                            style = CouiMenuDefaults.style(dark = dark),
+                            items = tocMenuItems,
+                            onItemClick = { item ->
+                                tocMenuExpanded = false
+                                when (item.value) {
+                                    0 -> tocDescending = !tocDescending
+                                    1 -> scrollTocToCurrent(animate = true)
+                                    2 -> onTogglePlainHeadingFallback()
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+        } else {
+            null
+        },
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            if (!showingSeries) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .onSizeChanged { tocViewportH = it.height }
+                        .onGloballyPositioned { tocContainerTopY = it.positionInRoot().y }
+                        .verticalScroll(tocScrollState)
+                        .padding(top = 4.dp, bottom = 16.dp),
+                ) {
+                    Group {
+                        displayedChapters.forEachIndexed { index, entry ->
+                            val isCurrent = entry.blockIndex == activeChapterBlock
+                            val isRead = activeChapterBlock != null && entry.blockIndex < activeChapterBlock
+                            val titleColor = when {
+                                isCurrent -> colors.accent
+                                isRead -> colors.summary
+                                else -> colors.title
+                            }
+                            Item(
+                                onClick = { onSelectBlock(entry.blockIndex) },
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    val yInScroll = (coords.positionInRoot().y - tocContainerTopY + tocScrollState.value).roundToInt()
+                                    chapterOffsetMap[entry.blockIndex] = yInScroll
+                                },
+                            ) {
+                                Text(
+                                    text = entry.title,
+                                    kind = CouiTextKind.ItemTitle,
+                                    color = titleColor,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (index < displayedChapters.lastIndex) Divider()
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = seriesListState,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    val nav = series
+                    val headerTitle = seriesMeta?.title?.ifBlank { nav?.title ?: "" } ?: nav?.title.orEmpty()
+                    if (headerTitle.isNotBlank()) {
+                        item(key = "series-header") {
+                            Text(
+                                text = headerTitle,
+                                kind = CouiTextKind.GroupTitle,
+                                color = colors.summary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(
+                                    horizontal = CouiPageDefaults.horizontalMargin + 4.dp,
+                                    vertical = 6.dp,
+                                ),
+                            )
+                        }
+                    }
+                    when {
+                        seriesLoading && seriesEpisodes.isEmpty() -> item(key = "series-loading") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 32.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.reader_series_loading),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.summary,
+                                )
+                            }
+                        }
+                        displayedEpisodes.isEmpty() -> item(key = "series-empty") {
+                            val prevEp = nav?.prev?.takeIf { it.available }
+                            val nextEp = nav?.next?.takeIf { it.available }
+                            Column {
+                                if (prevEp != null) {
+                                    WorkRow(
+                                        thumbUrl = prevEp.thumbUrl,
+                                        title = prevEp.title.ifBlank { prevEp.id },
+                                        author = prevEp.userName,
+                                        meta = stringResource(R.string.detail_series_order, prevEp.order),
+                                        surface = true,
+                                        listQuality = listQuality,
+                                        contentFilter = contentFilter,
+                                        onClick = { onOpenEpisode(prevEp.id) },
+                                    )
+                                }
+                                if (nextEp != null) {
+                                    WorkRow(
+                                        thumbUrl = nextEp.thumbUrl,
+                                        title = nextEp.title.ifBlank { nextEp.id },
+                                        author = nextEp.userName,
+                                        meta = stringResource(R.string.detail_series_order, nextEp.order),
+                                        surface = true,
+                                        listQuality = listQuality,
+                                        contentFilter = contentFilter,
+                                        onClick = { onOpenEpisode(nextEp.id) },
+                                    )
+                                }
+                                if (prevEp == null && nextEp == null) {
+                                    Group {
+                                        Item {
+                                            Text(
+                                                text = stringResource(R.string.reader_series_empty),
+                                                kind = CouiTextKind.ItemSummary,
+                                                color = colors.summary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        else -> items(displayedEpisodes, key = { it.id }) { ep ->
+                            val isCurrent = ep.id == workId
+                            val orderLabel = stringResource(R.string.detail_series_order, ep.order)
+                            val metaText = if (isCurrent) {
+                                "$orderLabel · ${stringResource(R.string.reader_current_episode)}"
+                            } else {
+                                orderLabel
+                            }
+                            WorkRow(
+                                thumbUrl = ep.thumbUrl,
+                                title = ep.title.ifBlank { ep.id },
+                                author = ep.userName,
+                                meta = metaText,
+                                highlighted = isCurrent,
+                                surface = true,
+                                listQuality = listQuality,
+                                contentFilter = contentFilter,
+                                onClick = {
+                                    if (isCurrent) visible.value = false
+                                    else onOpenEpisode(ep.id)
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
+@Composable
+private fun BookmarkHalfSheet(
+    visible: MutableState<Boolean>,
+    sheetHeight: Dp,
+    novelId: String,
+    novelTitle: String,
+    blocks: List<NovelBlock>,
+    chapters: List<NovelChapterEntry>,
+    bookmarks: List<ReaderBookmark>,
+    captureCenter: () -> Pair<Int, Float>,
+    currentFraction: Float,
+    dark: Boolean,
+    windowBackdrop: CouiBackdrop?,
+    onAddBookmark: (ReaderBookmark) -> Unit,
+    onJumpToBookmark: (Int) -> Unit,
+    onRemoveBookmark: (String) -> Unit,
+) {
+    val colors = CouiPageDefaults.themeColors(dark)
+    val sheetMaterial = if (CouiDialogDefaults.isMaterialSupported() && windowBackdrop != null) {
+        CouiSheetDefaults.material(dark)
+    } else {
+        null
+    }
+    val dateFormatter = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+
+    fun excerptAt(blockIdx: Int): String {
+        val block = blocks.getOrNull(blockIdx)
+        val raw = when (block) {
+            is NovelBlock.Chapter -> block.title
+            is NovelBlock.Paragraph -> block.text
+            is NovelBlock.Image -> "🖼"
+            is NovelBlock.PageBreak, null -> ""
+        }.replace('\n', ' ').trim()
+        return if (raw.length > 56) raw.take(56) + "…" else raw
+    }
+
+    fun percentFor(blockIdx: Int, sub: Float): Int {
+        val frac = if (blocks.size <= 1) {
+            0f
+        } else {
+            ((blockIdx + sub.coerceIn(0f, 0.999f)) / (blocks.size - 1)).coerceIn(0f, 1f)
+        }
+        return (frac * 100f).roundToInt().coerceIn(0, 100)
+    }
+
+    BottomSheet(
+        visible = visible,
+        dark = dark,
+        sheetHeight = sheetHeight,
+        showDragHandle = true,
+        colors = CouiSheetDefaults.colors(dark),
+        backdrop = windowBackdrop,
+        material = sheetMaterial,
+        leadingButton = CouiSheetButton(
+            onClick = { visible.value = false },
+            enabled = visible.value,
+            icon = {
+                Image(
+                    imageVector = LucideThin.X,
+                    contentDescription = stringResource(R.string.action_cancel),
+                    colorFilter = ColorFilter.tint(LocalCouiContentColor.current),
+                    modifier = Modifier.size(20.dp),
+                )
+            },
+        ),
+        titleContent = {
+            Text(
+                text = stringResource(R.string.reader_bookmark),
+                kind = CouiTextKind.SheetTitle,
+            )
+        },
+    ) {
+        val sheetSurfaceBackdrop = rememberCouiSheetSurfaceBackdrop()
+        Spacer(Modifier.height(4.dp))
+        Group(title = stringResource(R.string.reader_bookmark_current), colors = colors) {
+            val (curBlock, curSub) = remember(visible.value, currentFraction, blocks) {
+                captureCenter()
+            }
+            val curChapterTitle = chapters.lastOrNull { it.blockIndex <= curBlock }?.title.orEmpty()
+            val curExcerpt = excerptAt(curBlock)
+            val curPercent = percentFor(curBlock, curSub)
+            val saveBookmark = {
+                val now = System.currentTimeMillis()
+                onAddBookmark(
+                    ReaderBookmark(
+                        id = "${novelId}_$now",
+                        novelId = novelId,
+                        novelTitle = novelTitle,
+                        blockIndex = curBlock,
+                        inBlockFraction = curSub,
+                        totalBlocks = blocks.size,
+                        chapterTitle = curChapterTitle,
+                        excerpt = curExcerpt,
+                        createdAt = now,
+                    ),
+                )
+            }
+            Item(
+                onClick = saveBookmark,
+                trailing = {
+                    Spacer(Modifier.width(8.dp))
+                    CircleTopBarButton(
+                        icon = LucideThin.Bookmark,
+                        contentDescription = stringResource(R.string.reader_bookmark_save_here),
+                        onClick = saveBookmark,
+                        backdrop = sheetSurfaceBackdrop,
+                        dark = dark,
+                        size = 36.dp,
+                        iconSize = 18.dp,
+                        whiteMaterial = !dark,
+                        iconTint = colors.accent,
+                    )
+                },
+                summary = {
+                    val infoLine = listOfNotNull(
+                        curChapterTitle.takeIf { it.isNotBlank() },
+                        novelTitle.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    Column {
+                        if (infoLine.isNotEmpty()) {
+                            Text(
+                                text = infoLine,
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (curExcerpt.isNotEmpty()) {
+                            Text(
+                                text = curExcerpt,
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.reader_bookmark_save_here),
+                        kind = CouiTextKind.ItemTitle,
+                        color = colors.accent,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "$curPercent%",
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.accent,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Group(title = stringResource(R.string.reader_bookmark_saved_label), colors = colors) {
+            if (bookmarks.isNotEmpty()) {
+                bookmarks.forEachIndexed { index, bm ->
+                    val bmPercent = (bm.fraction * 100f).roundToInt().coerceIn(0, 100)
+                    val bmChapter = bm.chapterTitle.ifBlank {
+                        chapters.lastOrNull { it.blockIndex <= bm.blockIndex }?.title.orEmpty()
+                    }
+                    val bmTitle = bm.novelTitle.ifBlank { novelTitle }
+                    val bmExcerpt = bm.excerpt.ifBlank { excerptAt(bm.blockIndex) }
+                    val headerText = listOfNotNull(
+                        bmChapter.takeIf { it.isNotBlank() },
+                        bmTitle.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    val summaryText = bmExcerpt.ifBlank {
+                        dateFormatter.format(Date(bm.createdAt))
+                    }
+                    Item(
+                        onClick = { onJumpToBookmark(bm.blockIndex) },
+                        trailing = {
+                            Spacer(Modifier.width(8.dp))
+                            CircleTopBarButton(
+                                icon = LucideThin.X,
+                                contentDescription = stringResource(R.string.reader_bookmark_remove),
+                                onClick = { onRemoveBookmark(bm.id) },
+                                backdrop = sheetSurfaceBackdrop,
+                                dark = dark,
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                                whiteMaterial = !dark,
+                                iconTint = colors.summary,
+                            )
+                        },
+                        summary = {
+                            Text(
+                                text = summaryText,
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = headerText,
+                                kind = CouiTextKind.ItemTitle,
+                                color = colors.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "$bmPercent%",
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.accent,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (index < bookmarks.lastIndex) Divider()
+                }
+            } else {
+                Item {
+                    Text(
+                        text = stringResource(R.string.reader_bookmark_empty),
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.summary,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
 private sealed interface PageSlice {
     data class Heading(val title: String, val author: String) : PageSlice
-    data class Chapter(val title: String) : PageSlice
+    data class Chapter(val blockIndex: Int, val title: String) : PageSlice
     data class Paragraph(
+        val blockIndex: Int,
         val text: AnnotatedString,
         val inlineContent: Map<String, InlineTextContent>,
     ) : PageSlice
-    data class Image(val blockIndex: Int, val image: NovelImage?) : PageSlice
+    data class Image(val blockIndex: Int, val image: NovelImage?, val heightPx: Int) : PageSlice
     data object PageBreak : PageSlice
-    data object SeriesFooter : PageSlice
 }
 
 private data class ReaderPage(
     val firstBlockIndex: Int,
     val slices: List<PageSlice>,
-)
+) {
+    val centerBlockIndex: Int
+        get() {
+            val contentBlocks = slices.mapNotNull { slice ->
+                when (slice) {
+                    is PageSlice.Chapter -> slice.blockIndex
+                    is PageSlice.Paragraph -> slice.blockIndex
+                    is PageSlice.Image -> slice.blockIndex
+                    is PageSlice.Heading, PageSlice.PageBreak -> null
+                }
+            }
+            return if (contentBlocks.isEmpty()) firstBlockIndex else contentBlocks[contentBlocks.size / 2]
+        }
+}
 
 private fun paginateNovelBlocks(
     blocks: List<NovelBlock>,
@@ -2361,22 +3798,27 @@ private fun paginateNovelBlocks(
     author: String,
     fontSize: Int,
     baseWeight: Int,
+    fontFamily: FontFamily,
     indent: Boolean,
     hasExplicitAuthorIndent: Boolean,
     bodyStyle: TextStyle,
     accent: Color,
     jumpPageFormatter: (Int) -> String,
-    hasSeriesFooter: Boolean,
+    paragraphGapDp: Int,
+    showRuby: Boolean,
+    imageRatios: Map<String, Float>,
     widthPx: Int,
     heightPx: Int,
     density: androidx.compose.ui.unit.Density,
     measurer: TextMeasurer,
     onJumpPage: (Int) -> Unit,
     onJumpUri: (String) -> Unit,
+    highlightQuery: String = "",
+    highlightColor: Color = accent.copy(alpha = 0.28f),
 ): List<ReaderPage> {
     if (widthPx <= 0 || heightPx <= 0) return emptyList()
     val maxWidth = widthPx.coerceAtLeast(1)
-    val gapPx = with(density) { 12.dp.roundToPx() }
+    val gapPx = with(density) { paragraphGapDp.dp.roundToPx() }
     val footerReservePx = with(density) { 26.dp.roundToPx() }
     val pageLimit = (heightPx - footerReservePx).coerceAtLeast(120)
     val pages = mutableListOf<ReaderPage>()
@@ -2408,12 +3850,17 @@ private fun paginateNovelBlocks(
         style = TextStyle(
             fontSize = (fontSize + 6).sp,
             fontWeight = FontWeight.Bold,
+            fontFamily = fontFamily,
             lineHeight = (fontSize + 14).sp,
         ),
         constraints = Constraints(maxWidth = maxWidth),
     )
     val headingHeight = headingResult.size.height + with(density) { 36.dp.roundToPx() }
     appendSlice(PageSlice.Heading(title, author), headingHeight, 0)
+
+    val imgPadYPx = with(density) { 12.dp.roundToPx() }
+    val minImgContentH = with(density) { 72.dp.roundToPx() }
+    val maxImgContentH = (pageLimit - imgPadYPx).coerceAtLeast(minImgContentH)
 
     blocks.forEachIndexed { index, block ->
         when (block) {
@@ -2427,17 +3874,23 @@ private fun paginateNovelBlocks(
                     style = TextStyle(
                         fontSize = (fontSize + 4).sp,
                         fontWeight = FontWeight.Bold,
+                        fontFamily = fontFamily,
                         lineHeight = ((fontSize + 4) * 1.4f).sp,
                     ),
                     constraints = Constraints(maxWidth = (maxWidth - with(density) { 14.dp.roundToPx() }).coerceAtLeast(1)),
                 )
                 val h = res.size.height + with(density) { 20.dp.roundToPx() }
-                appendSlice(PageSlice.Chapter(block.title), h, index)
+                appendSlice(PageSlice.Chapter(index, block.title), h, index)
             }
 
             is NovelBlock.Image -> {
-                val h = with(density) { 220.dp.roundToPx() }
-                appendSlice(PageSlice.Image(index, block.image), h, index)
+                val ratio = block.image?.imageId?.let { imageRatios[it] } ?: imageRatios[block.imageId]
+                val contentH = if (ratio != null && ratio > 0f) {
+                    (maxWidth / ratio).roundToInt().coerceIn(minImgContentH, maxImgContentH)
+                } else {
+                    (maxWidth * 0.62f).roundToInt().coerceIn(minImgContentH, maxImgContentH)
+                }
+                appendSlice(PageSlice.Image(index, block.image, contentH), contentH + imgPadYPx, index)
             }
 
             is NovelBlock.Paragraph -> {
@@ -2458,6 +3911,9 @@ private fun paginateNovelBlocks(
                     measurer = measurer,
                     onJumpPage = onJumpPage,
                     onJumpUri = onJumpUri,
+                    showRuby = showRuby,
+                    highlightQuery = highlightQuery,
+                    highlightColor = highlightColor,
                 )
                 if (rendered.text.isEmpty()) return@forEachIndexed
                 val layout = measurer.measure(
@@ -2484,7 +3940,7 @@ private fun paginateNovelBlocks(
                     val charEnd = layout.getLineEnd(lineEnd, visibleEnd = false).coerceAtLeast(charStart)
                     val chunk = rendered.text.subSequence(charStart, charEnd)
                     val chunkHeight = (layout.getLineBottom(lineEnd) - startTop).roundToInt().coerceAtLeast(1)
-                    appendSlice(PageSlice.Paragraph(chunk, rendered.inlineContent), chunkHeight, index)
+                    appendSlice(PageSlice.Paragraph(index, chunk, rendered.inlineContent), chunkHeight, index)
                     lineStart = lineEnd + 1
                     if (lineStart < layout.lineCount) flushPage(index)
                 }
@@ -2492,10 +3948,6 @@ private fun paginateNovelBlocks(
         }
     }
 
-    if (hasSeriesFooter) {
-        val footerHeight = with(density) { 180.dp.roundToPx() }
-        appendSlice(PageSlice.SeriesFooter, footerHeight, blocks.lastIndex.coerceAtLeast(0))
-    }
     flushPage(blocks.size)
     return pages
 }

@@ -675,12 +675,12 @@ fun DetailScreen(
                     val primaryVisible = targetPrimaryMode != DetailPrimaryMode.HIDDEN
                     val displayPrimaryMode = if (primaryVisible) targetPrimaryMode else lastExpandedMode
 
-                    val nearRelatedEnd by remember(gridState, relatedWorks, relatedNextIds) {
+                    val nearRelatedEnd by remember(gridState, relatedNextIds) {
                         derivedStateOf {
                             val info = gridState.layoutInfo
                             info.totalItemsCount > 0 &&
                                 relatedNextIds.isNotEmpty() &&
-                                (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 6
+                                (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 10
                         }
                     }
                     LaunchedEffect(nearRelatedEnd, relatedNextIds.size, relatedLoading, relatedLoadingMore) {

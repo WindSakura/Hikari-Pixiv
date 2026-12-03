@@ -55,6 +55,44 @@ class ViewerGeometryTest {
     }
 
     @Test
+    fun `nextDoubleTapZoomScale cycles normal to mid to max then back to normal`() {
+        val stage1 = nextDoubleTapZoomScale(1f)
+        assertEquals(2.0f, stage1, 0.01f)
+
+        val stage2 = nextDoubleTapZoomScale(stage1)
+        assertEquals(3.5f, stage2, 0.01f)
+
+        val reset = nextDoubleTapZoomScale(stage2)
+        assertEquals(1f, reset, 0.01f)
+    }
+
+    @Test
+    fun `doubleTapTargetOffset refines focus from stage1 to stage2`() {
+        val container = IntSize(1000, 2000)
+        val image = IntSize(1000, 2000)
+
+        val stage1Offset = doubleTapTargetOffset(
+            tap = Offset(500f, 1000f),
+            targetScale = 2.0f,
+            container = container,
+            image = image,
+        )
+        assertEquals(0f, stage1Offset.x, 0.5f)
+        assertEquals(0f, stage1Offset.y, 0.5f)
+
+        val stage2Offset = doubleTapTargetOffset(
+            tap = Offset(350f, 700f),
+            targetScale = 3.5f,
+            container = container,
+            image = image,
+            currentScale = 2.0f,
+            currentOffset = stage1Offset,
+        )
+        assertEquals(112.5f, stage2Offset.x, 0.5f)
+        assertEquals(225f, stage2Offset.y, 0.5f)
+    }
+
+    @Test
     fun `pickCenteredVerticalPage picks item closest to viewport center`() {
         val selected = pickCenteredVerticalPage(
             viewportStart = 0,

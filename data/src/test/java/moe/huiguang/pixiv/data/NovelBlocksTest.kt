@@ -2,6 +2,7 @@ package moe.huiguang.pixiv.data
 
 import moe.huiguang.pixiv.data.model.NovelBlock
 import moe.huiguang.pixiv.data.model.NovelBlocks
+import moe.huiguang.pixiv.data.model.NovelChapterEntry
 import moe.huiguang.pixiv.data.model.NovelImage
 import moe.huiguang.pixiv.data.model.NovelSpan
 import org.junit.Assert.assertEquals
@@ -188,5 +189,69 @@ class NovelBlocksTest {
             ),
             richSpans,
         )
+    }
+
+    @Test
+    fun `resolveChapters adds prologue only when substantive content precedes first chapter`() {
+        val withPrologue = NovelBlocks.build(
+            "[newpage]\n  \n序言正文第一句。\n[chapter:第一章 启程]\n正文章节。",
+            emptyMap(),
+        )
+        assertEquals(
+            listOf(
+                NovelChapterEntry(blockIndex = 0, title = "序章", isPrologue = true),
+                NovelChapterEntry(blockIndex = 2, title = "第一章 启程"),
+            ),
+            NovelBlocks.resolveChapters(withPrologue, prologueLabel = "序章"),
+        )
+
+        val onlyPageBreakBeforeChapter = NovelBlocks.build(
+            "[newpage]\n[chapter:第一章 启程]\n正文章节。",
+            emptyMap(),
+        )
+        assertEquals(
+            listOf(NovelChapterEntry(blockIndex = 1, title = "第一章 启程")),
+            NovelBlocks.resolveChapters(onlyPageBreakBeforeChapter, prologueLabel = "序章"),
+        )
+    }
+
+    @Test
+    fun `resolveChapters falls back to plain-text headings when enabled and ignores dialogue`() {
+        val raw = listOf(
+            "引子段落",
+            "第一章 初遇",
+            "「第二章 开始吧。」她说道。",
+            "第二章   极品美母",
+            "正文内容，提到了关键词。",
+        ).joinToString("\n")
+        val blocks = NovelBlocks.build(raw, emptyMap())
+
+        val resolved = NovelBlocks.resolveChapters(blocks, prologueLabel = "序章", enablePlainHeadingFallback = true)
+        assertEquals(
+            listOf(
+                NovelChapterEntry(blockIndex = 0, title = "序章", isPrologue = true),
+                NovelChapterEntry(blockIndex = 1, title = "第一章 初遇"),
+                NovelChapterEntry(blockIndex = 3, title = "第二章   极品美母"),
+            ),
+            resolved,
+        )
+
+        assertTrue(NovelBlocks.resolveChapters(blocks, prologueLabel = "序章", enablePlainHeadingFallback = false).isEmpty())
+    }
+
+    @Test
+    fun `search finds case-insensitive matches across chapters and paragraphs with snippets`() {
+        val blocks = NovelBlocks.build(
+            "[chapter:Night Signal]\nFirst alpha line.\nSecond ALPHA and alpha echo.",
+            emptyMap(),
+        )
+        val hits = NovelBlocks.search(blocks, "alpha")
+        assertEquals(3, hits.size)
+        assertEquals(1, hits[0].blockIndex)
+        assertEquals(6, hits[0].start)
+        assertEquals(11, hits[0].end)
+        assertEquals(2, hits[1].blockIndex)
+        assertEquals(2, hits[2].blockIndex)
+        assertTrue(NovelBlocks.search(blocks, "   ").isEmpty())
     }
 }

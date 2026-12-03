@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -95,6 +96,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
@@ -254,6 +256,7 @@ fun HomeTopBar(
             }
         },
         backdrop = backdrop,
+        staticBackdrop = staticBackdrop,
         leftHanded = leftHanded,
     )
 }
@@ -291,8 +294,11 @@ fun HomeScreen(
     val loadMoreErrors by vm.loadMoreErrors.collectAsState()
     val endReached by vm.endReached.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
+    val pendingRefreshFeed by vm.pendingRefreshFeed.collectAsState()
     val recommendedHeadCutoff by vm.recommendedHeadCutoff.collectAsState()
     val followingHeadCutoff by vm.followingHeadCutoff.collectAsState()
+    val recommendedBatches by vm.recommendedBatches.collectAsState()
+    val followingBatches by vm.followingBatches.collectAsState()
 
     val gridStates = tabState.gridStates
     val section = tabState.section
@@ -301,15 +307,29 @@ fun HomeScreen(
     val followingFilter = tabState.followingFilter
     val activeGrid = gridStates[section]
 
+    val recommendScrolledAway by remember(gridStates) {
+        derivedStateOf {
+            val g = gridStates[0]
+            g.firstVisibleItemIndex > 1 || (g.firstVisibleItemIndex == 1 && g.firstVisibleItemScrollOffset > 24)
+        }
+    }
+    LaunchedEffect(recommendScrolledAway) {
+        vm.setRecommendScrolledAway(recommendScrolledAway)
+    }
+
+    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val scrollToTopColumns = rememberAdaptiveGridColumns().coerceAtLeast(1)
+    var handledScrollToTopTick by rememberSaveable { mutableIntStateOf(scrollToTopTick) }
     LaunchedEffect(scrollToTopTick) {
-        if (scrollToTopTick > 0) {
+        if (scrollToTopTick > handledScrollToTopTick) {
+            handledScrollToTopTick = scrollToTopTick
             try {
                 smoothScrollStaggeredGridToTop(
                     gridState = activeGrid,
                     densityPx = density.density,
                     columns = scrollToTopColumns,
+                    firstGridItemIndex = 1,
                 )
             } finally {
                 onScrollToTopFinished()
@@ -318,8 +338,11 @@ fun HomeScreen(
     }
 
     LaunchedEffect(section, rankingTab, state) {
-        if (section == 1 && rankingTab != 0 && state is HomeUiState.Content) {
-            vm.ensureRankingTab(rankingTab)
+        if (section == 1 && state is HomeUiState.Content) {
+            vm.ensurePixivisionLoaded()
+            if (rankingTab != 0) {
+                vm.ensureRankingTab(rankingTab)
+            }
         }
     }
 
@@ -490,6 +513,8 @@ fun HomeScreen(
                             rankingBuckets[rankingTab],
                             recommendedHeadCutoff,
                             followingHeadCutoff,
+                            recommendedBatches,
+                            followingBatches,
                             contentFilter,
                         ) {
                             val raw = when (selected) {
@@ -499,12 +524,14 @@ fun HomeScreen(
                                     novels = current.feed.novelFollowing,
                                     filter = followingFilter,
                                     headCutoff = followingHeadCutoff,
+                                    batches = followingBatches,
                                 )
                                 else -> filterHomeWorkStream(
                                     artworks = current.feed.recommended,
                                     novels = current.feed.novelRecommended,
                                     filter = recommendedFilter,
                                     headCutoff = recommendedHeadCutoff,
+                                    batches = recommendedBatches,
                                 )
                             }
                             raw.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }
@@ -536,10 +563,10 @@ fun HomeScreen(
                                     if (list.isEmpty()) return@collectLatest
                                     // Wait briefly through peak fling velocity so stale HTTP/decode
                                     // requests don't saturate OkHttp/Coil ahead of scrolled-past rows.
-                                    delay(65L)
+                                    delay(100L)
                                     if (enqueuedUrls.size > 240) enqueuedUrls.clear()
-                                    val start = (lastIndex + 1).coerceAtLeast(0)
-                                    val end = (lastIndex + 9).coerceAtMost(list.size)
+                                    val start = lastIndex.coerceAtLeast(0)
+                                    val end = (lastIndex + 7).coerceAtMost(list.size)
                                     if (start >= end) return@collectLatest
                                     val loader = appContext.imageLoader
                                     val maxDecode = waterfallMaxDecodeSizePx(waterfallQuality)
@@ -565,7 +592,7 @@ fun HomeScreen(
                                 val info = gridState.layoutInfo
                                 val total = info.totalItemsCount
                                 val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-                                total > 0 && lastVisible >= total - 8
+                                total > 0 && lastVisible >= total - 16
                             }
                                 .distinctUntilChanged()
                                 .filter { it }
@@ -584,12 +611,18 @@ fun HomeScreen(
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = fixedGridTopPadding,
+                                top = (fixedGridTopPadding - 13.dp).coerceAtLeast(0.dp),
                                 bottom = navBottom + 104.dp,
                             ),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalItemSpacing = 12.dp,
                         ) {
+                            // Keep a permanent index-0 anchor so LazyVerticalStaggeredGrid never anchors
+                            // onto empty/footer items and always reports stable top scroll bounds.
+                            item(span = StaggeredGridItemSpan.FullLine, key = "home-top-anchor-$selected-$activeCategory") {
+                                Spacer(Modifier.fillMaxWidth().height(1.dp))
+                            }
+
                             if (sessionId == null || current.feed.isFallback) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "login-hint") {
                                     CenteredReadableBox {
@@ -752,6 +785,36 @@ fun HomeScreen(
                                 ),
                             )
                         }
+                    } else if (pendingRefreshFeed != null && section == 0) {
+                        GlowSurface(
+                            backdrop = refreshBackdrop,
+                            dark = dark,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = statusTop + 64.dp + 8.dp)
+                                .height(34.dp),
+                            shape = CouiCapsuleShape,
+                            cornerWeight = 1f,
+                            whiteMaterial = true,
+                            staticSurface = true,
+                            foregroundComposition = true,
+                            onClick = {
+                                scope.launch {
+                                    gridStates[0].scrollToItem(0)
+                                    vm.applyPendingRefresh()
+                                }
+                            },
+                        ) {
+                            BasicText(
+                                text = stringResource(R.string.home_new_recommendations),
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                style = TextStyle(
+                                    color = colors.accent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -770,11 +833,13 @@ private fun HomeOverlayHeader(
     categoryItems: List<CouiMenuItem<Int>>,
     onCategorySelected: (Int) -> Unit,
     backdrop: CouiBackdrop,
+    staticBackdrop: CouiBackdrop,
     leftHanded: Boolean,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val density = LocalDensity.current
     val isLandscapeSplit = rememberIsLandscapeSplit()
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val collapseProgressState = animateFloatAsState(
         targetValue = if (collapsed) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
@@ -811,6 +876,7 @@ private fun HomeOverlayHeader(
     Box(Modifier.fillMaxWidth()) {
         HomeTopBarSurface(
             backdrop = backdrop,
+            staticBackdrop = staticBackdrop,
             alphaProvider = { collapseProgressState.value.coerceIn(0f, 1f) },
             gradientColor = colors.background,
             statusTop = statusTop,
@@ -824,27 +890,44 @@ private fun HomeOverlayHeader(
             Modifier
                 .fillMaxWidth()
                 .layout { measurable, constraints ->
-                    val p = collapseProgressState.value.coerceIn(0f, 1f)
-                    val startPx = (defaultSidePadPx + (collapsedStartPx - defaultSidePadPx) * p).toInt()
-                    val endPx = (defaultSidePadPx + (collapsedEndPx - defaultSidePadPx) * p).toInt()
-                    val availableW = (constraints.maxWidth - startPx - endPx).coerceAtLeast(0)
-                    val placeable = if (isLandscapeSplit) {
-                        measurable.measure(constraints.copy(minWidth = 0, maxWidth = availableW))
+                    if (isLandscapeSplit) {
+                        val collapsedAvailableW = (constraints.maxWidth - collapsedStartPx - collapsedEndPx).coerceAtLeast(0)
+                        val placeable = measurable.measure(
+                            constraints.copy(minWidth = 0, maxWidth = collapsedAvailableW),
+                        )
+                        val collapsedOffsetX = if (leftHanded) {
+                            collapsedStartPx
+                        } else {
+                            collapsedStartPx + collapsedAvailableW - placeable.width
+                        }
+                        layout(constraints.maxWidth, switcherBaseTopPx + placeable.height) {
+                            placeable.placeRelative(collapsedOffsetX, switcherBaseTopPx)
+                        }
                     } else {
+                        val p = collapseProgressState.value.coerceIn(0f, 1f)
+                        val startPx = (defaultSidePadPx + (collapsedStartPx - defaultSidePadPx) * p).toInt()
+                        val endPx = (defaultSidePadPx + (collapsedEndPx - defaultSidePadPx) * p).toInt()
+                        val availableW = (constraints.maxWidth - startPx - endPx).coerceAtLeast(0)
                         val childW = availableW.coerceAtMost(switcherMaxWidthPx)
-                        measurable.measure(constraints.copy(minWidth = childW, maxWidth = childW))
-                    }
-                    val offsetX = when {
-                        !isLandscapeSplit -> startPx + (availableW - placeable.width) / 2
-                        leftHanded -> startPx
-                        else -> startPx + availableW - placeable.width
-                    }
-                    layout(constraints.maxWidth, switcherBaseTopPx + placeable.height) {
-                        placeable.placeRelative(offsetX, switcherBaseTopPx)
+                        val placeable = measurable.measure(constraints.copy(minWidth = childW, maxWidth = childW))
+                        val offsetX = startPx + (availableW - placeable.width) / 2
+                        layout(constraints.maxWidth, switcherBaseTopPx + placeable.height) {
+                            placeable.placeRelative(offsetX, switcherBaseTopPx)
+                        }
                     }
                 }
                 .graphicsLayer {
-                    translationY = switcherShiftYPx * collapseProgressState.value.coerceIn(0f, 1f)
+                    val p = collapseProgressState.value.coerceIn(0f, 1f)
+                    if (isLandscapeSplit) {
+                        val sign = if (isRtl) -1f else 1f
+                        val shiftPx = if (leftHanded) {
+                            defaultSidePadPx - collapsedStartPx
+                        } else {
+                            collapsedEndPx - defaultSidePadPx
+                        }
+                        translationX = sign * shiftPx * (1f - p)
+                    }
+                    translationY = switcherShiftYPx * p
                 },
         ) {
             CategorySegmentedControl(
@@ -860,6 +943,7 @@ private fun HomeOverlayHeader(
 @Composable
 private fun HomeTopBarSurface(
     backdrop: CouiBackdrop,
+    staticBackdrop: CouiBackdrop,
     alphaProvider: () -> Float,
     gradientColor: Color,
     statusTop: Dp,
@@ -908,9 +992,10 @@ private fun HomeTopBarSurface(
                     icon = CouiIcons.Filled.More,
                     contentDescription = stringResource(R.string.search_menu_category_header),
                     onClick = { menuOpen = true },
-                    backdrop = backdrop,
+                    backdrop = staticBackdrop,
                     dark = dark,
                     blurRadius = 20f,
+                    staticSurface = true,
                 )
                 Menu(
                     expanded = menuOpen,
@@ -1098,23 +1183,36 @@ internal fun filterHomeWorkStream(
     novels: List<SearchItem>,
     filter: Int,
     headCutoff: Int = artworks.size,
+    batches: List<Pair<Int, Int>> = emptyList(),
 ): List<SearchItem> {
     val mask = filter.takeIf { (it and (HOME_FILTER_ILLUST or HOME_FILTER_MANGA or HOME_FILTER_NOVEL)) != 0 }
         ?: DEFAULT_HOME_WORK_FILTER
     val showIllust = (mask and HOME_FILTER_ILLUST) != 0
     val showManga = (mask and HOME_FILTER_MANGA) != 0
     val showNovel = (mask and HOME_FILTER_NOVEL) != 0
-    val split = headCutoff.coerceIn(0, artworks.size)
     val matchesArtwork: (SearchItem) -> Boolean = { item ->
         (showIllust && item.category == SearchCategory.ILLUST) ||
             (showManga && item.category == SearchCategory.MANGA)
     }
-    val filteredArtworks = when {
-        showIllust && showManga -> artworks
-        showIllust || showManga -> artworks.filter(matchesArtwork)
-        else -> emptyList()
+    if (!showIllust && !showManga) {
+        return if (showNovel) novels else emptyList()
     }
-    if (!showNovel) return filteredArtworks
+    if (!showNovel) {
+        return if (showIllust && showManga) artworks else artworks.filter(matchesArtwork)
+    }
+    if (novels.isEmpty()) {
+        return if (showIllust && showManga) artworks else artworks.filter(matchesArtwork)
+    }
+    if (batches.isNotEmpty()) {
+        return interleaveHomeWorkBatches(
+            artworks = artworks,
+            novels = novels,
+            batches = batches,
+            matchesArtwork = if (showIllust && showManga) null else matchesArtwork,
+        )
+    }
+    val split = headCutoff.coerceIn(0, artworks.size)
+    val filteredArtworks = if (showIllust && showManga) artworks else artworks.filter(matchesArtwork)
     if (filteredArtworks.isEmpty()) return novels
     val filteredHeadCutoff = if (showIllust && showManga) {
         split
@@ -1122,6 +1220,55 @@ internal fun filterHomeWorkStream(
         artworks.take(split).count(matchesArtwork)
     }
     return interleaveHomeWorks(filteredArtworks, novels, filteredHeadCutoff)
+}
+
+private fun appendInterleavedChunk(
+    out: MutableList<SearchItem>,
+    artworks: List<SearchItem>,
+    novels: List<SearchItem>,
+) {
+    var nIdx = 0
+    for (i in artworks.indices) {
+        out.add(artworks[i])
+        if ((i + 1) % 3 == 0 && nIdx < novels.size) {
+            out.add(novels[nIdx++])
+        }
+    }
+    while (nIdx < novels.size) {
+        out.add(novels[nIdx++])
+    }
+}
+
+private fun interleaveHomeWorkBatches(
+    artworks: List<SearchItem>,
+    novels: List<SearchItem>,
+    batches: List<Pair<Int, Int>>,
+    matchesArtwork: ((SearchItem) -> Boolean)?,
+): List<SearchItem> {
+    val out = ArrayList<SearchItem>(artworks.size + novels.size)
+    var artCursor = 0
+    var novelCursor = 0
+    for ((rawArtCount, rawNovelCount) in batches) {
+        val artEnd = (artCursor + rawArtCount).coerceIn(artCursor, artworks.size)
+        val novelEnd = (novelCursor + rawNovelCount).coerceIn(novelCursor, novels.size)
+        val slice = artworks.subList(artCursor, artEnd)
+        appendInterleavedChunk(
+            out = out,
+            artworks = if (matchesArtwork == null) slice else slice.filter(matchesArtwork),
+            novels = novels.subList(novelCursor, novelEnd),
+        )
+        artCursor = artEnd
+        novelCursor = novelEnd
+    }
+    if (artCursor < artworks.size || novelCursor < novels.size) {
+        val slice = artworks.subList(artCursor, artworks.size)
+        appendInterleavedChunk(
+            out = out,
+            artworks = if (matchesArtwork == null) slice else slice.filter(matchesArtwork),
+            novels = novels.subList(novelCursor, novels.size),
+        )
+    }
+    return out
 }
 
 private fun interleaveHomeWorks(

@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -133,8 +134,12 @@ fun ProfileTab(
     }
 
     val effectDark = isDarkBackdrop(colors.background)
+    var handledScrollToTopTick by rememberSaveable { mutableIntStateOf(scrollToTopTick) }
     LaunchedEffect(scrollToTopTick) {
-        if (scrollToTopTick > 0) scroll.animateScrollTo(0)
+        if (scrollToTopTick > handledScrollToTopTick) {
+            handledScrollToTopTick = scrollToTopTick
+            scroll.animateScrollTo(0)
+        }
     }
     val statusTop = androidx.compose.foundation.layout.WindowInsets.statusBars
         .asPaddingValues().calculateTopPadding()

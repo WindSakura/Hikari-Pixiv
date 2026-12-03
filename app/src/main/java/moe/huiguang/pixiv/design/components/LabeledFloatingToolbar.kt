@@ -86,9 +86,9 @@ data class LabeledToolbarItem<T : Any>(
     }
 }
 
-private val LabeledToolbarHeight = 44.dp
-private val LabeledToolbarItemMinWidth = 68.dp
-private val LabeledToolbarIconSize = 18.dp
+private val LabeledToolbarHeight = 56.dp
+private val LabeledToolbarItemMinWidth = 64.dp
+private val LabeledToolbarIconSize = 20.dp
 
 /**
  * 阅读器底部浮动操作栏：官方 `FloatingToolbar` 的项目特化版，用
@@ -239,9 +239,9 @@ fun <T : Any> LabeledFloatingToolbar(
                         modifier = Modifier
                             .then(if (fillWidth) Modifier.weight(1f) else Modifier.widthIn(min = LabeledToolbarItemMinWidth))
                             .fillMaxHeight()
-                            .padding(vertical = 2.dp)
+                            .padding(vertical = 4.dp)
                             .then(clickModifier)
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Column(
@@ -263,13 +263,13 @@ fun <T : Any> LabeledFloatingToolbar(
                                     modifier = Modifier.size(LabeledToolbarIconSize),
                                 )
                             }
-                            Spacer(Modifier.height(1.dp))
+                            Spacer(Modifier.height(2.dp))
                             BasicText(
                                 text = item.label,
                                 style = TextStyle(
                                     color = fgColor,
                                     fontSize = 10.sp,
-                                    lineHeight = 11.sp,
+                                    lineHeight = 12.sp,
                                     fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
                                 ),
                                 maxLines = 1,
