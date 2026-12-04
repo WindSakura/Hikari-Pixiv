@@ -43,7 +43,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
-import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -59,8 +58,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -103,6 +104,9 @@ import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiColor
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBarSurface
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.media.DownloadManager
@@ -211,6 +215,7 @@ fun DetailScreen(
     var relatedNextIds by remember(workId) { mutableStateOf<List<String>>(emptyList()) }
     var relatedLoading by remember(workId) { mutableStateOf(false) }
     var relatedLoadingMore by remember(workId) { mutableStateOf(false) }
+    var relatedMoreError by remember(workId) { mutableStateOf(false) }
     var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
     var externalLinkDialogVisible by remember { mutableStateOf(false) }
 
@@ -391,13 +396,19 @@ fun DetailScreen(
 
     LaunchedEffect(workId, reloadKey) {
         relatedLoading = true
-        runCatching { api.relatedIllustsInit(workId, limit = 18) }
-            .onSuccess { page ->
-                val seen = HashSet<String>().apply { add(workId) }
-                relatedWorks = page.items.filter { seen.add(it.id) }
-                relatedNextIds = page.nextIds.filter { it !in seen }
-            }
-        relatedLoading = false
+        relatedMoreError = false
+        try {
+            val page = api.relatedIllustsInit(workId, limit = 18)
+            val seen = HashSet<String>().apply { add(workId) }
+            relatedWorks = page.items.filter { seen.add(it.id) }
+            relatedNextIds = page.nextIds.filter { it !in seen }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            // Keep existing related works if reload fails.
+        } finally {
+            relatedLoading = false
+        }
     }
 
     fun toggleFollow() {
@@ -669,32 +680,51 @@ fun DetailScreen(
                         scrollTopActive && settingsState.bottomBarScrollToTop -> DetailPrimaryMode.SCROLL_TOP
                         else -> DetailPrimaryMode.HIDDEN
                     }
-                    if (targetPrimaryMode != DetailPrimaryMode.HIDDEN) {
-                        lastExpandedMode = targetPrimaryMode
+                    LaunchedEffect(targetPrimaryMode) {
+                        if (targetPrimaryMode != DetailPrimaryMode.HIDDEN) {
+                            lastExpandedMode = targetPrimaryMode
+                        }
                     }
                     val primaryVisible = targetPrimaryMode != DetailPrimaryMode.HIDDEN
                     val displayPrimaryMode = if (primaryVisible) targetPrimaryMode else lastExpandedMode
 
-                    val nearRelatedEnd by remember(gridState, relatedNextIds) {
-                        derivedStateOf {
-                            val info = gridState.layoutInfo
-                            info.totalItemsCount > 0 &&
-                                relatedNextIds.isNotEmpty() &&
-                                (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 10
+                    val latestRelatedLoading by rememberUpdatedState(relatedLoading)
+                    val latestRelatedLoadingMore by rememberUpdatedState(relatedLoadingMore)
+                    val latestRelatedMoreError by rememberUpdatedState(relatedMoreError)
+                    val latestRelatedNextIds by rememberUpdatedState(relatedNextIds)
+                    val latestRelatedWorks by rememberUpdatedState(relatedWorks)
+                    LaunchedEffect(gridState, workId) {
+                        snapshotFlow {
+                            val ids = latestRelatedNextIds
+                            if (latestRelatedLoading || latestRelatedLoadingMore || latestRelatedMoreError || ids.isEmpty()) {
+                                false
+                            } else {
+                                val info = gridState.layoutInfo
+                                val total = info.totalItemsCount
+                                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                                total > 0 && lastVisible >= (total - 10).coerceAtLeast(0)
+                            }
                         }
-                    }
-                    LaunchedEffect(nearRelatedEnd, relatedNextIds.size, relatedLoading, relatedLoadingMore) {
-                        if (nearRelatedEnd && !relatedLoading && !relatedLoadingMore && relatedNextIds.isNotEmpty()) {
-                            val batch = relatedNextIds.take(18)
-                            relatedLoadingMore = true
-                            runCatching { api.relatedIllustsByIds(batch) }
-                                .onSuccess { fresh ->
-                                    val known = relatedWorks.mapTo(HashSet()) { it.id }.apply { add(workId) }
-                                    relatedWorks = relatedWorks + fresh.filter { known.add(it.id) }
-                                    relatedNextIds = relatedNextIds.drop(batch.size)
+                            .distinctUntilChanged()
+                            .filter { it }
+                            .collect {
+                                val batch = latestRelatedNextIds.take(18)
+                                if (batch.isEmpty()) return@collect
+                                relatedLoadingMore = true
+                                relatedMoreError = false
+                                try {
+                                    val fresh = api.relatedIllustsByIds(batch)
+                                    val known = latestRelatedWorks.mapTo(HashSet()) { it.id }.apply { add(workId) }
+                                    relatedWorks = latestRelatedWorks + fresh.filter { known.add(it.id) }
+                                    relatedNextIds = latestRelatedNextIds.drop(batch.size)
+                                } catch (c: CancellationException) {
+                                    throw c
+                                } catch (_: Throwable) {
+                                    relatedMoreError = true
+                                } finally {
+                                    relatedLoadingMore = false
                                 }
-                            relatedLoadingMore = false
-                        }
+                            }
                     }
 
                     Box(
@@ -711,9 +741,8 @@ fun DetailScreen(
                         LazyVerticalStaggeredGrid(
                             columns = StaggeredGridCells.Fixed(rightPaneColumns),
                             state = gridState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .overscroll(overscroll),
+                            overscrollEffect = overscroll,
+                            modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
                                 start = if (isExpanded) 0.dp else 16.dp,
                                 end = if (isExpanded) 0.dp else 16.dp,
@@ -957,20 +986,30 @@ fun DetailScreen(
                                         },
                                     )
                                 }
-                                if (relatedLoadingMore) {
-                                    item(span = StaggeredGridItemSpan.FullLine, key = "related-loading-more") {
-                                        Box(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 16.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.search_loading),
-                                                kind = CouiTextKind.ItemSummary,
-                                                color = colors.summary,
-                                            )
-                                        }
+                                item(span = StaggeredGridItemSpan.FullLine, key = "related-footer") {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(44.dp)
+                                            .then(
+                                                if (relatedMoreError) {
+                                                    Modifier.clickable { relatedMoreError = false }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                relatedMoreError -> stringResource(R.string.action_retry)
+                                                relatedLoadingMore -> stringResource(R.string.search_loading)
+                                                relatedNextIds.isEmpty() && visibleRelatedWorks.isNotEmpty() -> stringResource(R.string.search_end)
+                                                else -> ""
+                                            },
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = if (relatedMoreError) colors.accent else colors.summary,
+                                        )
                                     }
                                 }
                             }

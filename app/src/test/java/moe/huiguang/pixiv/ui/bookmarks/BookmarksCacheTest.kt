@@ -1,0 +1,62 @@
+package moe.huiguang.pixiv.ui.bookmarks
+
+import moe.huiguang.pixiv.data.model.BookmarkItem
+import moe.huiguang.pixiv.data.model.HistoryEntry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class BookmarksCacheTest {
+
+    private fun bookmark(id: String, kind: String = HistoryEntry.KIND_ILLUST) = BookmarkItem(
+        id = id,
+        kind = kind,
+        title = "Title $id",
+        thumbUrl = "https://i.pximg.net/$id.jpg",
+        userName = "Author",
+        pageCount = 1,
+        textCount = if (kind == HistoryEntry.KIND_NOVEL) 1000 else 0,
+        isAdult = false,
+        bookmarkId = "bm-$id",
+    )
+
+    @Test
+    fun `cache preserves paginated items across re-entry and prunes unbookmarked items`() {
+        val cache = BookmarksCache(capacity = 4)
+        val initial = (1..3).map { bookmark("i$it") } + bookmark("n1", HistoryEntry.KIND_NOVEL)
+        cache.put(
+            sessionUserId = "u1",
+            targetUserId = "u1",
+            privateOnly = false,
+            entry = BookmarksCache.Entry(
+                items = initial,
+                offset = 48,
+                ended = false,
+                syncedAddRevision = 2L,
+            ),
+        )
+
+        val restored = cache.get(sessionUserId = "u1", targetUserId = "u1", privateOnly = false)
+        assertNotNull(restored)
+        assertEquals(4, restored!!.items.size)
+        assertEquals(48, restored.offset)
+
+        cache.removeWork(sessionUserId = "u1", kind = HistoryEntry.KIND_ILLUST, workId = "i2")
+        val afterRemove = cache.get(sessionUserId = "u1", targetUserId = "u1", privateOnly = false)!!
+        assertEquals(listOf("i1", "i3", "n1"), afterRemove.items.map { it.id })
+        assertEquals(48, afterRemove.offset)
+
+        cache.clear()
+        assertNull(cache.get(sessionUserId = "u1", targetUserId = "u1", privateOnly = false))
+    }
+
+    @Test
+    fun `mergeHead prepends new items without duplicating existing tail pages`() {
+        val existing = listOf(bookmark("3"), bookmark("2"), bookmark("1"))
+        val freshHead = listOf(bookmark("5"), bookmark("4"), bookmark("3"), bookmark("2"))
+        val (merged, addedCount) = BookmarksCache.mergeHead(existing, freshHead)
+        assertEquals(2, addedCount)
+        assertEquals(listOf("5", "4", "3", "2", "1"), merged.map { it.id })
+    }
+}

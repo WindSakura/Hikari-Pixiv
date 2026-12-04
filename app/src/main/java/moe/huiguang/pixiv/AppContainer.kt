@@ -24,6 +24,7 @@ import moe.huiguang.pixiv.data.store.HomeFeedCache
 import moe.huiguang.pixiv.data.store.ReadingStore
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.data.store.SharedPreferencesStore
+import moe.huiguang.pixiv.ui.bookmarks.BookmarksCache
 import moe.huiguang.pixiv.ui.detail.ArtworkCache
 import moe.huiguang.pixiv.ui.novel.NovelCache
 import moe.huiguang.pixiv.ui.profile.SelfProfileCache
@@ -82,6 +83,9 @@ class AppContainer(context: Context) {
     /** Cached profile card for the signed-in account. */
     val selfProfileCache: SelfProfileCache = SelfProfileCache()
 
+    /** Cached cloud bookmark feeds across navigation back/forth. */
+    val bookmarksCache: BookmarksCache = BookmarksCache()
+
     /** On-device favourites fallback/cache. */
     val favorites: FavoriteStore = FavoriteStore(SharedPreferencesStore(mainPrefs))
 
@@ -115,6 +119,7 @@ class AppContainer(context: Context) {
 
     /** Drops in-memory/disk caches but keeps session, settings, history and favourites. */
     fun clearCaches() {
+        bookmarksCache.clear()
         searchCache.clear()
         homeFeedCache.clear()
         imageLoader.memoryCache?.clear()
@@ -130,6 +135,7 @@ class AppContainer(context: Context) {
         api.clearCsrfCache()
         api.clearSeriesCache()
         selfProfileCache.clear()
+        bookmarksCache.clear()
         artworkCache.clear()
         novelCache.clear()
         searchCache.clear()

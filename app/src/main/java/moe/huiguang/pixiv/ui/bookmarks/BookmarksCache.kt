@@ -1,0 +1,72 @@
+package moe.huiguang.pixiv.ui.bookmarks
+
+import moe.huiguang.pixiv.data.model.BookmarkItem
+import moe.huiguang.pixiv.data.model.HistoryEntry
+
+/**
+ * Process-level LRU cache for user bookmark pages (public/private & visited author bookmarks).
+ *
+ * Keeps paginated items alive across [moe.huiguang.pixiv.nav.PageActivity] boundaries so
+ * re-entering Bookmarks or returning from Detail renders immediately without refetching from offset 0.
+ */
+class BookmarksCache(private val capacity: Int = 8) {
+
+    data class Key(
+        val sessionUserId: String,
+        val targetUserId: String,
+        val privateOnly: Boolean,
+    )
+
+    data class Entry(
+        val items: List<BookmarkItem>,
+        val offset: Int,
+        val ended: Boolean,
+        val syncedAddRevision: Long = 0L,
+    )
+
+    private val entries = object : LinkedHashMap<Key, Entry>(capacity, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Entry>?): Boolean =
+            size > capacity
+    }
+
+    @Synchronized
+    fun get(sessionUserId: String, targetUserId: String, privateOnly: Boolean): Entry? =
+        entries[Key(sessionUserId, targetUserId, privateOnly)]
+
+    @Synchronized
+    fun put(
+        sessionUserId: String,
+        targetUserId: String,
+        privateOnly: Boolean,
+        entry: Entry,
+    ) {
+        entries[Key(sessionUserId, targetUserId, privateOnly)] = entry
+    }
+
+    @Synchronized
+    fun removeWork(sessionUserId: String, kind: String, workId: String) {
+        val targetKind = if (kind == HistoryEntry.KIND_NOVEL) HistoryEntry.KIND_NOVEL else HistoryEntry.KIND_ILLUST
+        for ((key, entry) in entries.entries) {
+            if (key.sessionUserId != sessionUserId || key.targetUserId != sessionUserId) continue
+            val filtered = entry.items.filterNot { it.kind == targetKind && it.id == workId }
+            if (filtered.size != entry.items.size) {
+                entries[key] = entry.copy(items = filtered)
+            }
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+
+    companion object {
+        /** Prepends newly added page-0 items onto cached pages without resetting existing pagination. */
+        fun mergeHead(existing: List<BookmarkItem>, freshHead: List<BookmarkItem>): Pair<List<BookmarkItem>, Int> {
+            if (freshHead.isEmpty()) return existing to 0
+            val existingKeys = existing.mapTo(HashSet(existing.size)) { "${it.kind}-${it.id}" }
+            val prepended = freshHead.filter { existingKeys.add("${it.kind}-${it.id}") }
+            return if (prepended.isEmpty()) existing to 0 else (prepended + existing) to prepended.size
+        }
+    }
+}

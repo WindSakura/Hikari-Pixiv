@@ -75,6 +75,9 @@ class EngagementRepository(
     private val _bookmarkedNovels = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val bookmarkedNovels: StateFlow<Map<String, Boolean>> = _bookmarkedNovels.asStateFlow()
 
+    private val _bookmarkAddRevision = MutableStateFlow(0L)
+    val bookmarkAddRevision: StateFlow<Long> = _bookmarkAddRevision.asStateFlow()
+
     private val _events = MutableSharedFlow<EngagementEvent>(extraBufferCapacity = 32)
     val events: SharedFlow<EngagementEvent> = _events.asSharedFlow()
 
@@ -174,6 +177,7 @@ class EngagementRepository(
         _followedAuthors.value = emptyMap()
         _bookmarkedIllusts.value = emptyMap()
         _bookmarkedNovels.value = emptyMap()
+        _bookmarkAddRevision.value = 0L
         bookmarkIds.clear()
         activeKeys.clear()
         api.clearCsrfCache()
@@ -271,6 +275,9 @@ class EngagementRepository(
         if (!superseded) {
             activeKeys.remove(task.key)
             if (succeeded) {
+                if ((task.kind == EngagementKind.ILLUST || task.kind == EngagementKind.NOVEL) && task.targetState) {
+                    _bookmarkAddRevision.update { it + 1L }
+                }
                 _events.tryEmit(EngagementEvent.Succeeded(task.kind, task.id, task.targetState))
             } else {
                 rollback(task)

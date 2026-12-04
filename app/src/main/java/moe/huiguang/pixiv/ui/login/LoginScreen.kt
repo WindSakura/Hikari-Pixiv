@@ -39,8 +39,10 @@ import com.itos.coui.topappbar.TopAppBarButton
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.store.AppLanguage
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.ui.common.BackButton
+import java.util.Locale
 
 /**
  * Sign-in through Pixiv's own page.
@@ -65,10 +67,13 @@ fun LoginScreen(
     val windowBackdrop = rememberCouiWindowBackdrop()
     val scope = rememberCoroutineScope()
     var verifying by remember { mutableStateOf(false) }
+    var autoVerifying by remember { mutableStateOf(false) }
     var loginSucceeded by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     var webView by remember { mutableStateOf<WebView?>(null) }
+    var lastAutoCheckedUrl by remember { mutableStateOf<String?>(null) }
 
+    val loginUrl = remember { buildLoginUrl(settingsStore.current.language) }
     val noCookie = stringResource(R.string.login_no_cookie)
     val noSession = stringResource(R.string.login_no_session)
     val verifyingText = stringResource(R.string.login_verifying)
@@ -88,18 +93,28 @@ fun LoginScreen(
         }
     }
 
-    fun submit() {
+    fun submit(silentIfGuest: Boolean = false) {
+        if (verifying || autoVerifying || loginSucceeded) return
         val cookie = CookieManager.getInstance().getCookie(SITE)
         if (cookie.isNullOrBlank() || !cookie.contains("PHPSESSID")) {
-            problem = noCookie
+            if (!silentIfGuest) {
+                problem = noCookie
+            }
             return
         }
-        verifying = true
+        if (silentIfGuest) {
+            autoVerifying = true
+        } else {
+            verifying = true
+        }
         scope.launch {
             val userId = runCatching { api.currentUserId(cookie) }.getOrNull()
+            autoVerifying = false
             verifying = false
             if (userId.isNullOrBlank()) {
-                problem = noSession
+                if (!silentIfGuest) {
+                    problem = noSession
+                }
             } else {
                 loginSucceeded = true
                 settingsStore.saveSession(cookie, userId)
@@ -113,8 +128,17 @@ fun LoginScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            clearWebViewSession()
-            webView?.destroy()
+            if (loginSucceeded) {
+                clearWebViewSession()
+            } else {
+                // Keep non-authenticated challenge/trust cookies across retries so
+                // backing out and re-entering does not reset to a cold session.
+                runCatching { CookieManager.getInstance().flush() }
+            }
+            runCatching {
+                webView?.stopLoading()
+                webView?.destroy()
+            }
         }
     }
 
@@ -124,7 +148,7 @@ fun LoginScreen(
                 title = { BasicText(text = stringResource(R.string.login_title), style = LocalCouiTextStyle.current) },
                 navigationIcon = { BackButton(onClick = onBack) },
                 actions = {
-                    TopAppBarButton(onClick = { submit() }, text = true) {
+                    TopAppBarButton(onClick = { submit(silentIfGuest = false) }, text = true) {
                         Text(
                             text = stringResource(R.string.login_done),
                             kind = CouiTextKind.ItemTitle,
@@ -146,12 +170,15 @@ fun LoginScreen(
                     )
                     this.settings.javaScriptEnabled = true
                     this.settings.domStorageEnabled = true
+                    @Suppress("DEPRECATION")
+                    this.settings.databaseEnabled = true
                     this.settings.allowContentAccess = false
                     this.settings.allowFileAccess = false
                     this.settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     this.settings.safeBrowsingEnabled = true
                     this.settings.useWideViewPort = true
                     this.settings.loadWithOverviewMode = true
+                    this.settings.userAgentString = sanitizeWebViewUserAgent(this.settings.userAgentString)
                     CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webViewClient = object : WebViewClient() {
@@ -172,9 +199,22 @@ fun LoginScreen(
 
                         override fun onPageFinished(view: WebView, url: String?) {
                             webView = view
+                            if (
+                                !loginSucceeded &&
+                                !verifying &&
+                                !autoVerifying &&
+                                url != lastAutoCheckedUrl &&
+                                isPostLoginLandingUrl(url)
+                            ) {
+                                val cookie = CookieManager.getInstance().getCookie(SITE)
+                                if (!cookie.isNullOrBlank() && cookie.contains("PHPSESSID=")) {
+                                    lastAutoCheckedUrl = url
+                                    submit(silentIfGuest = true)
+                                }
+                            }
                         }
                     }
-                    loadUrl(LOGIN_URL)
+                    loadUrl(loginUrl, mapOf("Referer" to "$SITE/"))
                 }.also { webView = it }
             },
         )
@@ -204,18 +244,63 @@ fun LoginScreen(
 
 private const val SITE = "https://www.pixiv.net"
 
-private const val LOGIN_URL =
-    "https://accounts.pixiv.net/login?lang=zh&source=pc&view_type=page&ref=wwwtop_accounts_index"
+private val WEBVIEW_VERSION_TOKEN_REGEX = Regex("""\bVersion/\d+(?:\.\d+)?\s+""")
 
-internal fun isAllowedLoginUrl(uri: Uri?): Boolean {
-    if (uri == null || uri.scheme?.lowercase() != "https") return false
-    val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+/**
+ * Strips WebView-identifying `; wv` and `Version/x.y` markers while keeping the
+ * underlying device, OS, and Chromium version intact so UA matches engine traits.
+ */
+internal fun sanitizeWebViewUserAgent(rawUa: String): String =
+    rawUa
+        .replace("; wv)", ")")
+        .replace("; wv;", ";")
+        .replace(WEBVIEW_VERSION_TOKEN_REGEX, "")
+        .trim()
+
+internal fun buildLoginUrl(
+    language: AppLanguage,
+    systemLocale: Locale = Locale.getDefault(),
+): String {
+    val resolved = if (language == AppLanguage.SYSTEM) {
+        SettingsStore.systemDefaultLanguage(systemLocale)
+    } else {
+        language
+    }
+    val langParam = when (resolved) {
+        AppLanguage.SIMPLIFIED_CHINESE -> "zh"
+        AppLanguage.TRADITIONAL_CHINESE_HK -> "zh_tw"
+        AppLanguage.JAPANESE -> "ja"
+        AppLanguage.ENGLISH -> "en"
+        AppLanguage.SYSTEM -> "zh"
+    }
+    return "https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F&lang=$langParam&source=touch&view_type=page"
+}
+
+internal fun isAllowedLoginUrl(uri: Uri?): Boolean =
+    isAllowedLoginHost(uri?.scheme, uri?.host)
+
+internal fun isAllowedLoginHost(scheme: String?, rawHost: String?): Boolean {
+    if (scheme?.lowercase() != "https") return false
+    val host = rawHost?.lowercase()?.trimEnd('.') ?: return false
+    if (host.isEmpty()) return false
     return host == "pixiv.net" || host.endsWith(".pixiv.net") ||
         host == "pixiv.org" || host.endsWith(".pixiv.org") ||
-        host == "accounts.google.com" ||
+        host == "google.com" || host.endsWith(".google.com") ||
         host == "gstatic.com" || host.endsWith(".gstatic.com") ||
         host == "recaptcha.net" || host.endsWith(".recaptcha.net") ||
-        host == "challenges.cloudflare.com" ||
-        host == "appleid.apple.com" ||
+        host == "cloudflare.com" || host.endsWith(".cloudflare.com") ||
+        host == "appleid.apple.com" || host == "idmsa.apple.com" ||
         host == "api.twitter.com" || host == "twitter.com" || host == "x.com"
+}
+
+/**
+ * Detects redirects back onto main Pixiv pages after completing sign-in on
+ * `accounts.pixiv.net` so we can verify the session without requiring an extra tap.
+ */
+internal fun isPostLoginLandingUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+    if (uri.scheme?.lowercase() != "https") return false
+    val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+    return host == "www.pixiv.net" || host == "pixiv.net" || host == "touch.pixiv.net"
 }

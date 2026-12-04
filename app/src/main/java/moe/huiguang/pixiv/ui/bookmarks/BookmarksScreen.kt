@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
-import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
@@ -81,6 +80,9 @@ import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.data.model.BookmarkItem
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.repo.EngagementEvent
+import moe.huiguang.pixiv.data.repo.EngagementKind
+import moe.huiguang.pixiv.data.repo.EngagementRepository
 import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.FavoriteStore
 import moe.huiguang.pixiv.data.store.ImageQuality
@@ -125,6 +127,7 @@ private data class BookmarkFeedState(
     val offset: Int = 0,
     val ended: Boolean = false,
     val loadingMore: Boolean = false,
+    val syncedAddRevision: Long = 0L,
 )
 
 /**
@@ -140,6 +143,8 @@ fun BookmarksScreen(
     onBack: () -> Unit,
     onOpen: (String, String) -> Unit,
     targetUserId: String? = null,
+    bookmarksCache: BookmarksCache? = null,
+    engagement: EngagementRepository? = null,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -167,12 +172,31 @@ fun BookmarksScreen(
             .collect { savedVisibility = it }
     }
 
+    val session = state.session
+    val sessionUid = session?.userId.orEmpty()
+    val effectiveUid = targetUserId ?: session?.userId
+    val addRevision by engagement?.bookmarkAddRevision?.collectAsState() ?: remember { mutableStateOf(0L) }
+    val bookmarkedIllusts by engagement?.bookmarkedIllusts?.collectAsState() ?: remember { mutableStateOf(emptyMap()) }
+    val bookmarkedNovels by engagement?.bookmarkedNovels?.collectAsState() ?: remember { mutableStateOf(emptyMap()) }
+
+    fun cachedOrEmpty(privateOnly: Boolean): BookmarkFeedState {
+        val uid = effectiveUid ?: return BookmarkFeedState()
+        if (session == null) return BookmarkFeedState()
+        val cached = bookmarksCache?.get(sessionUid, uid, privateOnly) ?: return BookmarkFeedState()
+        return BookmarkFeedState(
+            items = cached.items,
+            offset = cached.offset,
+            ended = cached.ended,
+            syncedAddRevision = cached.syncedAddRevision,
+        )
+    }
+
     var filterMask by rememberSaveable { mutableIntStateOf(BOOKMARK_FILTER_ALL) }
     val activeFilterMask = filterMask.takeIf { (it and BOOKMARK_FILTER_ALL) != 0 } ?: BOOKMARK_FILTER_ALL
     var isWaterfall by rememberSaveable { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
-    var publicFeed by remember(targetUserId) { mutableStateOf(BookmarkFeedState()) }
-    var privateFeed by remember(targetUserId) { mutableStateOf(BookmarkFeedState()) }
+    var publicFeed by remember(effectiveUid, sessionUid) { mutableStateOf(cachedOrEmpty(privateOnly = false)) }
+    var privateFeed by remember(effectiveUid, sessionUid) { mutableStateOf(cachedOrEmpty(privateOnly = true)) }
     var resumeTick by remember { mutableIntStateOf(0) }
     val swipeController = remember { SwipeRevealState() }
     val listStates = List(pageCount) { index ->
@@ -205,8 +229,27 @@ fun BookmarksScreen(
         swipeController.close()
     }
 
-    val session = state.session
-    val effectiveUid = targetUserId ?: session?.userId
+    fun persistFeed(privateOnly: Boolean, feed: BookmarkFeedState) {
+        val uid = effectiveUid ?: return
+        val items = feed.items ?: return
+        if (session == null) return
+        bookmarksCache?.put(
+            sessionUserId = sessionUid,
+            targetUserId = uid,
+            privateOnly = privateOnly,
+            entry = BookmarksCache.Entry(
+                items = items,
+                offset = feed.offset,
+                ended = feed.ended,
+                syncedAddRevision = feed.syncedAddRevision,
+            ),
+        )
+    }
+
+    fun updateFeed(privateOnly: Boolean, feed: BookmarkFeedState) {
+        if (privateOnly) privateFeed = feed else publicFeed = feed
+        persistFeed(privateOnly, feed)
+    }
 
     suspend fun fetchInitial(privateOnly: Boolean, force: Boolean) {
         if (session == null) return
@@ -215,6 +258,7 @@ fun BookmarksScreen(
         if (!force && (current.items != null || current.error != null)) return
         if (privateOnly) privateFeed = current.copy(error = null)
         else publicFeed = current.copy(error = null)
+        val revisionAtFetch = addRevision
         runCatching { api.bookmarks(uid, limit = 48, offset = 0, privateOnly = privateOnly) }
             .onSuccess { firstPage ->
                 val unique = firstPage.distinctBy { "${it.kind}-${it.id}" }
@@ -224,8 +268,9 @@ fun BookmarksScreen(
                     offset = 48,
                     ended = unique.isEmpty(),
                     loadingMore = false,
+                    syncedAddRevision = revisionAtFetch,
                 )
-                if (privateOnly) privateFeed = updated else publicFeed = updated
+                updateFeed(privateOnly, updated)
             }
             .onFailure { err ->
                 if (err is CancellationException) throw err
@@ -237,16 +282,61 @@ fun BookmarksScreen(
             }
     }
 
-    // Load initial page only when needed; toggling visibility tabs never re-fetches loaded feeds.
+    suspend fun mergeNewHeadBookmarks(targetRevision: Long) {
+        if (session == null || isOtherUser) return
+        val uid = effectiveUid ?: return
+        val existing = publicFeed.items ?: return
+        runCatching { api.bookmarks(uid, limit = 48, offset = 0, privateOnly = false) }
+            .onSuccess { freshPage ->
+                val latest = publicFeed
+                val currentItems = latest.items ?: existing
+                val (merged, addedCount) = BookmarksCache.mergeHead(currentItems, freshPage)
+                updateFeed(
+                    privateOnly = false,
+                    feed = latest.copy(
+                        items = merged,
+                        offset = latest.offset + addedCount,
+                        syncedAddRevision = targetRevision,
+                    ),
+                )
+            }
+            .onFailure { err ->
+                if (err is CancellationException) throw err
+            }
+    }
+
+    // Keep cached feeds synchronized when the user removes a bookmark inside Detail/Novel.
+    LaunchedEffect(engagement, sessionUid, isOtherUser) {
+        val repo = engagement ?: return@LaunchedEffect
+        if (isOtherUser) return@LaunchedEffect
+        repo.events.collect { event ->
+            if (event !is EngagementEvent.Succeeded || event.active) return@collect
+            if (event.kind != EngagementKind.ILLUST && event.kind != EngagementKind.NOVEL) return@collect
+            val targetKind = if (event.kind == EngagementKind.NOVEL) HistoryEntry.KIND_NOVEL else HistoryEntry.KIND_ILLUST
+            bookmarksCache?.removeWork(sessionUid, targetKind, event.id)
+            publicFeed.items?.let { cur ->
+                val filtered = cur.filterNot { it.kind == targetKind && it.id == event.id }
+                if (filtered.size != cur.size) updateFeed(false, publicFeed.copy(items = filtered))
+            }
+            privateFeed.items?.let { cur ->
+                val filtered = cur.filterNot { it.kind == targetKind && it.id == event.id }
+                if (filtered.size != cur.size) updateFeed(true, privateFeed.copy(items = filtered))
+            }
+        }
+    }
+
+    // Load initial page only when needed; returning with cached pages avoids full reload.
     LaunchedEffect(effectiveUid, session?.userId, activeVisibility) {
         val privateOnly = !isOtherUser && activeVisibility == 1
         fetchInitial(privateOnly = privateOnly, force = false)
+        if (!isOtherUser && !privateOnly && publicFeed.items != null && addRevision > publicFeed.syncedAddRevision) {
+            mergeNewHeadBookmarks(addRevision)
+        }
     }
 
     LaunchedEffect(resumeTick) {
-        if (resumeTick > 0) {
-            val privateOnly = !isOtherUser && activeVisibility == 1
-            fetchInitial(privateOnly = privateOnly, force = true)
+        if (resumeTick > 0 && !isOtherUser && addRevision > publicFeed.syncedAddRevision && publicFeed.items != null) {
+            mergeNewHeadBookmarks(addRevision)
         }
     }
 
@@ -271,13 +361,13 @@ fun BookmarksScreen(
                         ended = nextPage.isEmpty() || fresh.isEmpty(),
                         loadingMore = false,
                     )
-                    if (privateOnly) privateFeed = updated else publicFeed = updated
+                    updateFeed(privateOnly, updated)
                 }
                 .onFailure { err ->
                     if (err is CancellationException) throw err
                     val latest = if (privateOnly) privateFeed else publicFeed
                     val updated = latest.copy(loadingMore = false, ended = true)
-                    if (privateOnly) privateFeed = updated else publicFeed = updated
+                    updateFeed(privateOnly, updated)
                 }
         }
     }
@@ -291,11 +381,7 @@ fun BookmarksScreen(
         if (sourceIndex < 0) return
 
         val remainingSource = sourceList.filterNot { it.kind == item.kind && it.id == item.id }
-        if (fromPrivate) {
-            privateFeed = sourceState.copy(items = remainingSource)
-        } else {
-            publicFeed = sourceState.copy(items = remainingSource)
-        }
+        updateFeed(fromPrivate, sourceState.copy(items = remainingSource))
 
         val targetState = if (makePrivate) privateFeed else publicFeed
         val targetItems = targetState.items
@@ -303,11 +389,7 @@ fun BookmarksScreen(
             targetItems.none { it.kind == item.kind && it.id == item.id }
         if (prependedToTarget) {
             val nextTarget = listOf(item) + targetItems.orEmpty()
-            if (makePrivate) {
-                privateFeed = targetState.copy(items = nextTarget)
-            } else {
-                publicFeed = targetState.copy(items = nextTarget)
-            }
+            updateFeed(makePrivate, targetState.copy(items = nextTarget))
         }
 
         scope.launch {
@@ -334,20 +416,12 @@ fun BookmarksScreen(
                     val restored = currentItems.toMutableList().apply {
                         add(sourceIndex.coerceIn(0, size), item)
                     }
-                    if (fromPrivate) {
-                        privateFeed = latestSource.copy(items = restored)
-                    } else {
-                        publicFeed = latestSource.copy(items = restored)
-                    }
+                    updateFeed(fromPrivate, latestSource.copy(items = restored))
                 }
                 if (prependedToTarget) {
                     val latestTarget = if (makePrivate) privateFeed else publicFeed
                     val revertedTarget = latestTarget.items?.filterNot { it.kind == item.kind && it.id == item.id }
-                    if (makePrivate) {
-                        privateFeed = latestTarget.copy(items = revertedTarget)
-                    } else {
-                        publicFeed = latestTarget.copy(items = revertedTarget)
-                    }
+                    updateFeed(makePrivate, latestTarget.copy(items = revertedTarget))
                 }
                 Toast.makeText(context, resources.getString(R.string.action_failed), Toast.LENGTH_SHORT).show()
             }
@@ -437,9 +511,16 @@ fun BookmarksScreen(
             ) { selectedVisibility ->
                 val isPrivate = !isOtherUser && selectedVisibility == 1
                 val feed = if (isPrivate) privateFeed else publicFeed
-                val visibleItems = remember(feed.items, activeFilterMask, state.contentFilter) {
-                    feed.items?.filter {
-                        matchesBookmarkFilter(it, activeFilterMask) && !state.contentFilter.shouldHide(it.xRestrict, it.aiType)
+                val visibleItems = remember(feed.items, activeFilterMask, state.contentFilter, bookmarkedIllusts, bookmarkedNovels, isOtherUser) {
+                    feed.items?.filter { item ->
+                        val removedInSession = !isOtherUser && if (item.kind == HistoryEntry.KIND_NOVEL) {
+                            bookmarkedNovels[item.id] == false
+                        } else {
+                            bookmarkedIllusts[item.id] == false
+                        }
+                        !removedInSession &&
+                            matchesBookmarkFilter(item, activeFilterMask) &&
+                            !state.contentFilter.shouldHide(item.xRestrict, item.aiType)
                     }
                 }
                 BookmarksContent(
@@ -706,9 +787,8 @@ private fun BookmarksContent(
             LazyVerticalStaggeredGrid(
                 columns = StaggeredGridCells.Fixed(columns),
                 state = gridState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .overscroll(overscroll),
+                overscrollEffect = overscroll,
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
@@ -784,9 +864,8 @@ private fun BookmarksContent(
 
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .overscroll(overscroll),
+                overscrollEffect = overscroll,
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = topPadding,
                     bottom = bottomPadding,

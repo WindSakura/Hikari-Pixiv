@@ -2,6 +2,7 @@ package moe.huiguang.pixiv.data.search
 
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
@@ -64,10 +65,25 @@ object ExternalPixivLinkParser {
         '。', '，', '；', '：', '！', '？', '）', '】', '」', '』', '、',
     )
 
-    /** Parses a direct URL passed via `ACTION_VIEW` (only `http` / `https` accepted). */
+    /** Parses a direct URL passed via `ACTION_VIEW` (`http`, `https`, or `pixiv` custom scheme). */
     fun parseUrl(raw: String?): ExternalPixivTarget? {
         val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (text.startsWith("pixiv://", ignoreCase = true)) {
+            return parsePixivScheme(text)
+        }
         return parseHttpUrl(text, jumpDepth = 0)
+    }
+
+    /** Returns true when [raw] points to an official Pixiv or Pixivision landing page without a deep target. */
+    fun isOfficialLandingUrl(raw: String?): Boolean {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        if (text.startsWith("pixiv://", ignoreCase = true)) return false
+        val url = text.toHttpUrlOrNull() ?: return false
+        val scheme = url.scheme.lowercase()
+        if (scheme != "http" && scheme != "https") return false
+        if (url.username.isNotEmpty() || url.password.isNotEmpty()) return false
+        val host = url.host.lowercase().trimEnd('.')
+        return host in PIXIV_HOSTS || host in PIXIVISION_HOSTS
     }
 
     /**
@@ -162,6 +178,55 @@ object ExternalPixivLinkParser {
         }
 
         return null
+    }
+
+    private fun parsePixivScheme(raw: String): ExternalPixivTarget? {
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("pixiv", ignoreCase = true)) return null
+        val host = uri.host?.lowercase()?.trimEnd('.') ?: return null
+        val segments = uri.path.orEmpty()
+            .split('/')
+            .filter { it.isNotEmpty() }
+            .map { seg -> runCatching { URLDecoder.decode(seg, StandardCharsets.UTF_8.name()) }.getOrDefault(seg) }
+        return when (host) {
+            "illusts", "artworks", "i" -> {
+                val id = segments.firstOrNull()?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
+                ExternalPixivTarget.Work("illust", id)
+            }
+
+            "novels", "novel" -> when {
+                segments.firstOrNull()?.equals("series", ignoreCase = true) == true -> {
+                    val seriesId = segments.getOrNull(1)?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
+                    ExternalPixivTarget.NovelSeries(seriesId)
+                }
+
+                else -> {
+                    val id = segments.firstOrNull()?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
+                    ExternalPixivTarget.Work("novel", id)
+                }
+            }
+
+            "users", "u", "author" -> {
+                val uid = segments.firstOrNull()?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
+                if (segments.getOrNull(1)?.equals("bookmarks", ignoreCase = true) == true) {
+                    ExternalPixivTarget.UserBookmarks(uid)
+                } else {
+                    ExternalPixivTarget.User(uid)
+                }
+            }
+
+            "tags" -> {
+                val tag = segments.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+                ExternalPixivTarget.Tag(tag)
+            }
+
+            "pixivision" -> {
+                val id = segments.firstOrNull()?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
+                ExternalPixivTarget.Pixivision(id)
+            }
+
+            else -> null
+        }
     }
 
     private fun parsePixivHost(url: HttpUrl, rawSegments: List<String>): ExternalPixivTarget? {

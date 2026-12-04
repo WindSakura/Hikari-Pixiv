@@ -257,6 +257,8 @@ fun PageContent(
                 onOpen = { kind, id ->
                     onOpen(Route.Detail(if (kind == HistoryEntry.KIND_NOVEL) "novel" else "illust", id))
                 },
+                bookmarksCache = container.bookmarksCache,
+                engagement = container.engagement,
             )
 
             is Route.UserBookmarks -> BookmarksScreen(
@@ -268,6 +270,8 @@ fun PageContent(
                     onOpen(Route.Detail(if (kind == HistoryEntry.KIND_NOVEL) "novel" else "illust", id))
                 },
                 targetUserId = route.uid,
+                bookmarksCache = container.bookmarksCache,
+                engagement = container.engagement,
             )
 
             Route.About -> AboutScreen(

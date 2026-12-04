@@ -73,6 +73,15 @@ class ExternalLinkActivity : ComponentActivity() {
 
         val target = parseIncomingIntent(incoming)
         if (target == null) {
+            if (incoming?.action == Intent.ACTION_VIEW &&
+                ExternalPixivLinkParser.isOfficialLandingUrl(incoming.dataString)
+            ) {
+                val main = Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                startActivity(main)
+                finish()
+                return
+            }
             Toast.makeText(
                 this,
                 getString(R.string.external_link_unsupported),

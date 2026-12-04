@@ -6,9 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,7 +57,10 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -81,7 +82,9 @@ import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.text.rememberCouiTextStyle
 import com.itos.coui.theme.CouiTheme
+import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.topappbar.TopAppBarSurface
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.PixivisionDetail
@@ -186,13 +189,27 @@ fun PixivisionScreen(
             }
     }
 
-    val headerCollapsePx = with(density) { 180.dp.roundToPx() }
-    val showBarTitle by remember(isExpanded, headerCollapsePx) {
+    val topBarBottomPx = with(density) { (statusTop + 52.dp).toPx() }
+    val gridTopPaddingPx = with(density) { (statusTop + 68.dp).toPx() }
+    var titleOffsetInHeaderPx by remember(articleId, isExpanded) { mutableFloatStateOf(-1f) }
+    var titleHeightPx by remember(articleId, isExpanded) { mutableFloatStateOf(0f) }
+    val titleProgress by remember(isExpanded, topBarBottomPx, gridTopPaddingPx) {
         derivedStateOf {
-            if (isExpanded) {
-                headerScroll.value > headerCollapsePx || gridState.firstVisibleItemIndex > 0
+            if (state !is PixivisionUiState.Content || titleOffsetInHeaderPx < 0f || titleHeightPx <= 0f) {
+                0f
+            } else if (isExpanded) {
+                val titleScreenTopPx = titleOffsetInHeaderPx - headerScroll.value
+                val fadeStartY = topBarBottomPx + titleHeightPx * 0.2f
+                ((fadeStartY - titleScreenTopPx) / titleHeightPx).coerceIn(0f, 1f)
             } else {
-                gridState.firstVisibleItemIndex > 1
+                val headerItem = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "header-section" }
+                if (headerItem == null) {
+                    if (gridState.firstVisibleItemIndex > 0) 1f else 0f
+                } else {
+                    val titleScreenTopPx = gridTopPaddingPx + headerItem.offset.y + titleOffsetInHeaderPx
+                    val fadeStartY = topBarBottomPx + titleHeightPx * 0.2f
+                    ((fadeStartY - titleScreenTopPx) / titleHeightPx).coerceIn(0f, 1f)
+                }
             }
         }
     }
@@ -331,16 +348,21 @@ fun PixivisionScreen(
                                     accentColor = colors.accent,
                                     colors = colors,
                                     staticBackdrop = staticBackdrop,
+                                    titleProgress = titleProgress,
+                                    onTitlePositioned = { topInParent, heightPx ->
+                                        titleOffsetInHeaderPx = topInParent
+                                        titleHeightPx = heightPx
+                                    },
                                     onSearchTag = onSearchTag,
                                 )
                             }
                             LazyVerticalStaggeredGrid(
                                 columns = StaggeredGridCells.Fixed(2),
                                 state = gridState,
+                                overscrollEffect = overscroll,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxHeight()
-                                    .overscroll(overscroll),
+                                    .fillMaxHeight(),
                                 contentPadding = PaddingValues(
                                     start = 12.dp,
                                     end = 20.dp,
@@ -379,9 +401,8 @@ fun PixivisionScreen(
                         LazyVerticalStaggeredGrid(
                             columns = StaggeredGridCells.Fixed(if (isTablet) 2 else 1),
                             state = gridState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .overscroll(overscroll),
+                            overscrollEffect = overscroll,
+                            modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,
@@ -402,6 +423,11 @@ fun PixivisionScreen(
                                             accentColor = colors.accent,
                                             colors = colors,
                                             staticBackdrop = staticBackdrop,
+                                            titleProgress = titleProgress,
+                                            onTitlePositioned = { topInParent, heightPx ->
+                                                titleOffsetInHeaderPx = topInParent
+                                                titleHeightPx = heightPx
+                                            },
                                             onSearchTag = onSearchTag,
                                         )
                                     }
@@ -439,7 +465,7 @@ fun PixivisionScreen(
 
         PixivisionTopBar(
             title = barTitle,
-            showTitle = showBarTitle,
+            titleProgress = titleProgress,
             backdrop = backdrop,
             onBack = onBack,
             onOpenInBrowser = {
@@ -460,6 +486,8 @@ private fun PixivisionHeaderSection(
     accentColor: androidx.compose.ui.graphics.Color,
     colors: com.itos.coui.layout.CouiPageColors,
     staticBackdrop: CouiBackdrop,
+    titleProgress: Float,
+    onTitlePositioned: (topInParentPx: Float, heightPx: Float) -> Unit,
     onSearchTag: (String) -> Unit,
 ) {
     // 1. 特辑封面
@@ -513,6 +541,16 @@ private fun PixivisionHeaderSection(
             fontWeight = FontWeight.Bold,
             lineHeight = 30.sp,
         ),
+        modifier = Modifier
+            .onPlaced { coords ->
+                if (coords.isAttached) {
+                    onTitlePositioned(coords.positionInParent().y, coords.size.height.toFloat())
+                }
+            }
+            .graphicsLayer {
+                val p = titleProgress.coerceIn(0f, 1f)
+                alpha = (1f - p * 0.7f).coerceIn(0.3f, 1f)
+            },
     )
 
     // 4. 标签
@@ -670,27 +708,36 @@ private fun PixivisionWorkCard(
 @Composable
 private fun PixivisionTopBar(
     title: String,
-    showTitle: Boolean,
+    titleProgress: Float,
     backdrop: CouiBackdrop,
     onBack: () -> Unit,
     onOpenInBrowser: () -> Unit,
     onCopyLink: () -> Unit,
 ) {
     val colors = CouiPageDefaults.themeColors()
+    val barColors = CouiTopAppBarDefaults.colors(dark = CouiTheme.isDark)
+    val baseTitleStyle = rememberCouiTextStyle(CouiTextKind.TopBar)
     val effectDark = CouiTheme.isDark
+    val density = LocalDensity.current
+    val topRisePx = with(density) { 12.dp.toPx() }
+    val resolvedProgress = titleProgress.coerceIn(0f, 1f)
     var menuExpanded by remember { mutableStateOf(false) }
 
     TopAppBarSurface(
         modifier = Modifier.fillMaxWidth(),
         backdrop = backdrop,
+        fadeHeight = 72.dp,
+        bottomExtension = 8.dp,
         backgroundAlpha = 1f,
         gradientColor = colors.background,
+        dark = effectDark,
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .height(52.dp)
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CircleTopBarButton(
@@ -701,28 +748,19 @@ private fun PixivisionTopBar(
                 dark = effectDark,
                 blurRadius = 20f,
             )
-            AnimatedVisibility(
-                visible = showTitle,
-                enter = fadeIn(),
-                exit = fadeOut(),
+            BasicText(
+                text = title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = baseTitleStyle.copy(color = barColors.titleColor),
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 12.dp),
-            ) {
-                BasicText(
-                    text = title,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        color = colors.title,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                )
-            }
-            if (!showTitle) {
-                Spacer(Modifier.weight(1f))
-            }
+                    .padding(horizontal = 12.dp)
+                    .graphicsLayer {
+                        alpha = resolvedProgress
+                        translationY = (1f - resolvedProgress) * topRisePx
+                    },
+            )
             Box {
                 CircleTopBarButton(
                     icon = CouiIcons.Filled.More,

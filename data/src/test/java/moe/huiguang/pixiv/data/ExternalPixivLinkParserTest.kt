@@ -102,6 +102,22 @@ class ExternalPixivLinkParserTest {
             ExternalPixivTarget.ShortLink("https://pixiv.me/illustrator_demo"),
             ExternalPixivLinkParser.parseUrl("http://pixiv.me/illustrator_demo"),
         )
+        assertEquals(
+            ExternalPixivTarget.Work("illust", "150930584"),
+            ExternalPixivLinkParser.parseUrl("https://www.pixiv.net/zh/artworks/150930584"),
+        )
+        assertEquals(
+            ExternalPixivTarget.Work("illust", "150930584"),
+            ExternalPixivLinkParser.parseUrl("pixiv://illusts/150930584"),
+        )
+        assertEquals(
+            ExternalPixivTarget.Work("novel", "29404946"),
+            ExternalPixivLinkParser.parseUrl("pixiv://novels/29404946"),
+        )
+        assertEquals(
+            ExternalPixivTarget.User("3215185"),
+            ExternalPixivLinkParser.parseUrl("pixiv://users/3215185"),
+        )
     }
 
     @Test

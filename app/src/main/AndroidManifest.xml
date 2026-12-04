@@ -76,6 +76,8 @@
             android:name=".nav.ExternalAppLinkAlias"
             android:enabled="true"
             android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
             android:targetActivity=".nav.ExternalLinkActivity">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -86,25 +88,7 @@
                 <data android:host="www.pixiv.net" />
                 <data android:host="pixiv.net" />
                 <data android:host="touch.pixiv.net" />
-                <data android:pathPrefix="/artworks/" />
-                <data android:pathPrefix="/illusts/" />
-                <data android:pathPrefix="/i/" />
-                <data android:pathPrefix="/member_illust.php" />
-                <data android:pathPrefix="/novel/" />
-                <data android:pathPrefix="/users/" />
-                <data android:pathPrefix="/u/" />
-                <data android:pathPrefix="/member.php" />
-                <data android:pathPrefix="/bookmark.php" />
-                <data android:pathPrefix="/tags/" />
-                <data android:pathPrefix="/jump.php" />
-                <data android:pathPrefix="/en/artworks/" />
-                <data android:pathPrefix="/en/illusts/" />
-                <data android:pathPrefix="/en/i/" />
-                <data android:pathPrefix="/en/novel/" />
-                <data android:pathPrefix="/en/users/" />
-                <data android:pathPrefix="/en/u/" />
-                <data android:pathPrefix="/en/tags/" />
-                <data android:pathPrefix="/en/jump.php" />
+                <data android:pathPrefix="/" />
             </intent-filter>
 
             <intent-filter>
@@ -126,12 +110,14 @@
                 <data android:scheme="https" />
                 <data android:host="www.pixivision.net" />
                 <data android:host="pixivision.net" />
-                <data android:pathPrefix="/a/" />
-                <data android:pathPrefix="/zh/a/" />
-                <data android:pathPrefix="/zh-tw/a/" />
-                <data android:pathPrefix="/en/a/" />
-                <data android:pathPrefix="/ja/a/" />
-                <data android:pathPrefix="/ko/a/" />
+                <data android:pathPrefix="/" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pixiv" />
             </intent-filter>
         </activity-alias>
 

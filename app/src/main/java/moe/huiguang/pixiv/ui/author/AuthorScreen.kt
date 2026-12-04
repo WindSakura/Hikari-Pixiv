@@ -8,7 +8,6 @@ import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.rememberSplineBasedDecay
-import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
@@ -45,7 +44,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -104,7 +102,6 @@ import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
 import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.navigation.CouiNavigationItem
-import com.itos.coui.scroll.CouiOverscrollEffect
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -240,7 +237,9 @@ fun AuthorScreen(
             LazyStaggeredGridState()
         }
     }
-    val outerOverscroll = rememberCouiOverscrollEffect()
+    // Top-only overscroll for pulling down when the profile header is fully expanded;
+    // bottom overscroll is handled independently by each page's LazyVerticalStaggeredGrid.
+    val topOverscroll = rememberCouiOverscrollEffect()
     val portraitColumns = rememberAdaptiveGridColumns().coerceAtLeast(1)
 
     val cardIndication = rememberCardPressIndication(ArtworkCardOuterShape, dark)
@@ -407,23 +406,23 @@ fun AuthorScreen(
         return leftoverVelocity
     }
 
-    suspend fun triggerOverFling(velocityY: Float) {
-        if (abs(velocityY) < 1f) return
-        outerOverscroll.applyToFling(Velocity(0f, velocityY)) { vel ->
-            val step = (vel.y * 0.016f).coerceIn(-64f, 64f)
+    suspend fun triggerTopOverFling(velocityY: Float) {
+        if (velocityY <= 1f) return
+        topOverscroll.applyToFling(Velocity(0f, velocityY)) { vel ->
+            val step = (vel.y * 0.016f).coerceIn(0f, 64f)
             if (step != 0f) {
-                outerOverscroll.applyToScroll(Offset(0f, step), NestedScrollSource.SideEffect) { Offset.Zero }
+                topOverscroll.applyToScroll(Offset(0f, step), NestedScrollSource.SideEffect) { Offset.Zero }
             }
             Velocity.Zero
         }
     }
 
-    val pagerCoordinator = remember(userId, outerOverscroll, decaySpec) {
+    val pagerCoordinator = remember(userId, topOverscroll, decaySpec) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val grid = activeGrid()
-                if (outerOverscroll.isInProgress && source == NestedScrollSource.UserInput) {
-                    return outerOverscroll.applyToScroll(available, source) { rem ->
+                if (topOverscroll.isInProgress && source == NestedScrollSource.UserInput) {
+                    return topOverscroll.applyToScroll(available, source) { rem ->
                         val consumedY = -dispatchUnifiedDelta(-rem.y)
                         Offset(0f, consumedY)
                     }
@@ -431,13 +430,13 @@ fun AuthorScreen(
                 if (available.y < 0f && headerOffsetPx < maxHeaderOffsetPx) {
                     val consumed = consumeHeaderDelta(-available.y)
                     if (consumed != 0f) return Offset(0f, -consumed)
-                } else if (
-                    available.y > 0f &&
-                    headerOffsetPx > 0f &&
-                    !grid.canScrollBackward
-                ) {
-                    val consumed = consumeHeaderDelta(-available.y)
-                    if (consumed != 0f) return Offset(0f, -consumed)
+                } else if (available.y > 0f && !grid.canScrollBackward) {
+                    if (headerOffsetPx > 0f) {
+                        val consumed = consumeHeaderDelta(-available.y)
+                        if (consumed != 0f) return Offset(0f, -consumed)
+                    } else if (source == NestedScrollSource.UserInput) {
+                        return topOverscroll.applyToScroll(available, source) { Offset.Zero }
+                    }
                 }
                 return Offset.Zero
             }
@@ -447,14 +446,15 @@ fun AuthorScreen(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                val headerConsumed = if (available.y > 0f && headerOffsetPx > 0f) {
+                if (available.y <= 0f) return Offset.Zero
+                val headerConsumed = if (headerOffsetPx > 0f) {
                     -consumeHeaderDelta(-available.y)
                 } else {
                     0f
                 }
                 val leftoverY = available.y - headerConsumed
-                val overConsumed = if (leftoverY != 0f) {
-                    outerOverscroll.applyToScroll(Offset(0f, leftoverY), source) { Offset.Zero }
+                val overConsumed = if (leftoverY > 0f && headerOffsetPx <= 0f) {
+                    topOverscroll.applyToScroll(Offset(0f, leftoverY), source) { Offset.Zero }
                 } else {
                     Offset.Zero
                 }
@@ -462,8 +462,8 @@ fun AuthorScreen(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (outerOverscroll.isInProgress) {
-                    outerOverscroll.applyToFling(available) { rem ->
+                if (topOverscroll.isInProgress) {
+                    topOverscroll.applyToFling(available) { rem ->
                         var remY = rem.y
                         if (remY < 0f && headerOffsetPx < maxHeaderOffsetPx) {
                             remY = decayHeader(remY)
@@ -489,7 +489,7 @@ fun AuthorScreen(
                 if (available.y > 0f && headerOffsetPx > 0f && !activeGrid().canScrollBackward) {
                     val leftover = decayHeader(available.y)
                     if (leftover > 1f) {
-                        triggerOverFling(leftover)
+                        triggerTopOverFling(leftover)
                         return available
                     }
                     return Velocity(0f, available.y - leftover)
@@ -498,18 +498,16 @@ fun AuthorScreen(
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (available.y > 0f && headerOffsetPx > 0f) {
+                if (available.y <= 1f) return Velocity.Zero
+                if (headerOffsetPx > 0f) {
                     val leftover = decayHeader(available.y)
                     if (leftover > 1f) {
-                        triggerOverFling(leftover)
+                        triggerTopOverFling(leftover)
                     }
                     return available
                 }
-                if (abs(available.y) > 1f) {
-                    triggerOverFling(available.y)
-                    return available
-                }
-                return Velocity.Zero
+                triggerTopOverFling(available.y)
+                return available
             }
         }
     }
@@ -675,7 +673,7 @@ fun AuthorScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
-                        .overscroll(outerOverscroll),
+                        .overscroll(topOverscroll),
                     content = {
                         Column(
                             Modifier
@@ -684,7 +682,7 @@ fun AuthorScreen(
                                     state = headerScrollState,
                                     orientation = Orientation.Vertical,
                                     reverseDirection = true,
-                                    overscrollEffect = outerOverscroll,
+                                    overscrollEffect = null,
                                     flingBehavior = headerFling,
                                 )
                                 .padding(
@@ -745,31 +743,29 @@ fun AuthorScreen(
                                 .fillMaxSize()
                                 .nestedScroll(pagerCoordinator),
                         ) {
-                            CompositionLocalProvider(LocalOverscrollFactory provides null) {
-                                HorizontalPager(
-                                    state = pagerState,
-                                    beyondViewportPageCount = 2,
-                                    modifier = Modifier.fillMaxSize(),
-                                ) { pageFilter ->
-                                    val categoryState = uiState.categories[pageFilter]
-                                    AuthorWorksPage(
-                                        userId = userId,
-                                        pageFilter = pageFilter,
-                                        categoryState = categoryState,
-                                        gridState = gridStates[pageFilter],
-                                        navBottom = navBottom + 64.dp,
-                                        contentFilter = settingsState.contentFilter,
-                                        waterfallQuality = settingsState.waterfallQuality,
-                                        colors = colors,
-                                        dark = dark,
-                                        cardIndication = cardIndication,
-                                        titleStyle = cardTitleStyle,
-                                        summaryStyle = cardSummaryStyle,
-                                        accentSummaryStyle = cardAccentSummaryStyle,
-                                        onLoadMore = { vm.loadMore(pageFilter) },
-                                        onOpenWork = onOpenWork,
-                                    )
-                                }
+                            HorizontalPager(
+                                state = pagerState,
+                                beyondViewportPageCount = 2,
+                                modifier = Modifier.fillMaxSize(),
+                            ) { pageFilter ->
+                                val categoryState = uiState.categories[pageFilter]
+                                AuthorWorksPage(
+                                    userId = userId,
+                                    pageFilter = pageFilter,
+                                    categoryState = categoryState,
+                                    gridState = gridStates[pageFilter],
+                                    navBottom = navBottom + 64.dp,
+                                    contentFilter = settingsState.contentFilter,
+                                    waterfallQuality = settingsState.waterfallQuality,
+                                    colors = colors,
+                                    dark = dark,
+                                    cardIndication = cardIndication,
+                                    titleStyle = cardTitleStyle,
+                                    summaryStyle = cardSummaryStyle,
+                                    accentSummaryStyle = cardAccentSummaryStyle,
+                                    onLoadMore = { vm.loadMore(pageFilter) },
+                                    onOpenWork = onOpenWork,
+                                )
                             }
                         }
                     },
@@ -912,6 +908,7 @@ private fun AuthorWorksPage(
     horizontalContentPadding: Dp = 16.dp,
 ) {
     val appContext = LocalContext.current
+    val pageOverscroll = rememberCouiOverscrollEffect()
     val visibleWorks = remember(categoryState.items, contentFilter) {
         categoryState.items.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }
     }
@@ -968,7 +965,7 @@ private fun AuthorWorksPage(
                 val info = gridState.layoutInfo
                 val total = info.totalItemsCount
                 val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-                total > 1 && lastVisible >= total - 12
+                total > 1 && lastVisible >= (total - 16).coerceAtLeast(0)
             }
         }
             .distinctUntilChanged()
@@ -979,6 +976,7 @@ private fun AuthorWorksPage(
     LazyVerticalStaggeredGrid(
         columns = StaggeredGridCells.Fixed(columns),
         state = gridState,
+        overscrollEffect = pageOverscroll,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = horizontalContentPadding,
@@ -1043,7 +1041,7 @@ private fun AuthorWorksPage(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
+                    .height(44.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
