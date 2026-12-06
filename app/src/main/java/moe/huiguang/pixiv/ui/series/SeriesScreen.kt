@@ -18,11 +18,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.itos.coui.backdrop.couiBackdrop
@@ -30,14 +32,17 @@ import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.SeriesLink
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.design.CenteredReadableBox
+import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.SecondaryButton
 import moe.huiguang.pixiv.design.components.WorkRow
+import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.workMeta
 
@@ -55,7 +60,9 @@ fun SeriesScreen(
     onOpen: (SeriesLink) -> Unit,
 ) {
     val colors = CouiPageDefaults.themeColors()
+    val resources = LocalResources.current
     val backdrop = rememberCouiBackdrop()
+    val errorBackdrop = rememberCouiBackdrop()
     val overscroll = com.itos.coui.scroll.rememberCouiOverscrollEffect()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -63,41 +70,82 @@ fun SeriesScreen(
     var title by remember(seriesId) { mutableStateOf<String?>(null) }
     var episodes by remember(seriesId) { mutableStateOf<List<SeriesLink>>(emptyList()) }
     var loading by remember(seriesId) { mutableStateOf(true) }
+    var error by remember(seriesId) { mutableStateOf<String?>(null) }
     var loadingMore by remember(seriesId) { mutableStateOf(false) }
+    var loadMoreError by remember(seriesId) { mutableStateOf<String?>(null) }
     var ended by remember(seriesId) { mutableStateOf(false) }
+    var reloadKey by remember(seriesId) { mutableIntStateOf(0) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
-    LaunchedEffect(seriesId, startId) {
+    LaunchedEffect(seriesId, startId, reloadKey) {
         loading = true
-        if (isNovel) {
-            runCatching { api.novelSeries(seriesId)?.title }.getOrNull()?.let { title = it }
-            val content = runCatching { api.novelSeriesContent(seriesId) }.getOrNull()
-            if (!content?.episodes.isNullOrEmpty()) {
-                episodes = content.episodes
-            } else if (startId.isNotBlank()) {
-                // If the batch endpoint refuses (limit/region), fall back to the
-                // prev/next walk so the list still opens when a starting work ID is known.
-                episodes = runCatching {
-                    api.seriesEpisodes(
+        error = null
+        try {
+            if (isNovel) {
+                runCatching { api.novelSeries(seriesId)?.title }.getOrNull()?.let { title = it }
+                val content = api.novelSeriesContent(seriesId)
+                if (!content?.episodes.isNullOrEmpty()) {
+                    episodes = content.episodes
+                } else if (startId.isNotBlank()) {
+                    // If the batch endpoint refuses (limit/region), fall back to the
+                    // prev/next walk so the list still opens when a starting work ID is known.
+                    episodes = api.seriesEpisodes(
                         seriesId = seriesId,
                         startId = startId,
                         isNovel = true,
                         cap = 20,
                     )
-                }.getOrDefault(emptyList())
-            }
-        } else {
-            runCatching { api.illust(startId)?.series?.title }.getOrNull()?.let { title = it }
-            runCatching {
-                api.seriesEpisodes(
+                }
+            } else {
+                if (startId.isNotBlank()) {
+                    runCatching { api.illust(startId)?.series?.title }.getOrNull()?.let { title = it }
+                }
+                val loaded = api.seriesEpisodes(
                     seriesId = seriesId,
                     startId = startId,
                     isNovel = false,
                     onProgress = { partial -> episodes = partial },
                 )
-            }.onSuccess { episodes = it }
+                episodes = loaded
+                if (title.isNullOrBlank() && loaded.isNotEmpty()) {
+                    runCatching { api.illust(loaded.first().id)?.series?.title }.getOrNull()?.let { title = it }
+                }
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (err: Throwable) {
+            if (episodes.isEmpty()) {
+                error = formatUiError(err, resources)
+            }
         }
         loading = false
+    }
+
+    fun triggerLoadMore() {
+        if (loadingMore || episodes.isEmpty()) return
+        loadingMore = true
+        loadMoreError = null
+        scope.launch {
+            val last = episodes.last()
+            try {
+                val more = if (isNovel) {
+                    val contentMore = api.novelSeriesContent(
+                        seriesId = seriesId,
+                        limit = 30,
+                        lastOrder = last.order,
+                    )?.episodes.orEmpty().filter { ep -> episodes.none { it.id == ep.id } }
+                    contentMore.ifEmpty { api.seriesMore(last.id, true, 10) }
+                } else {
+                    api.seriesMore(last.id, false, 10)
+                }
+                if (more.isEmpty()) ended = true else episodes = episodes + more
+            } catch (c: CancellationException) {
+                throw c
+            } catch (err: Throwable) {
+                loadMoreError = formatUiError(err, resources)
+            }
+            loadingMore = false
+        }
     }
 
     Box(
@@ -108,24 +156,48 @@ fun SeriesScreen(
         Box(
             Modifier
                 .fillMaxSize()
+                .couiBackdrop(errorBackdrop)
+                .background(colors.background),
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
                 .couiBackdrop(backdrop)
                 .background(colors.background),
         ) {
             if (episodes.isEmpty()) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (loading) R.string.search_loading else R.string.series_empty,
-                        ),
-                        kind = CouiTextKind.ItemSummary,
-                        color = colors.summary,
-                    )
+                when {
+                    loading -> {
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(32.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.search_loading),
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                            )
+                        }
+                    }
+
+                    error != null -> {
+                        RetryErrorState(
+                            error = error,
+                            onRetry = { reloadKey++ },
+                            backdrop = errorBackdrop,
+                        )
+                    }
+
+                    else -> {
+                        RetryErrorState(
+                            error = stringResource(R.string.series_empty),
+                            onRetry = { reloadKey++ },
+                            backdrop = errorBackdrop,
+                        )
+                    }
                 }
             } else {
                 val rowKind = if (isNovel) HistoryEntry.KIND_NOVEL else HistoryEntry.KIND_ILLUST
@@ -177,40 +249,19 @@ fun SeriesScreen(
                                         kind = CouiTextKind.ItemSummary,
                                         color = colors.summary,
                                     )
+                                } else if (loadMoreError != null) {
+                                    RetryErrorState(
+                                        error = loadMoreError,
+                                        onRetry = ::triggerLoadMore,
+                                        backdrop = errorBackdrop,
+                                        fillScreen = false,
+                                    )
                                 } else {
                                     SecondaryButton(
                                         text = stringResource(
                                             if (loadingMore) R.string.search_loading else R.string.series_load_more,
                                         ),
-                                        onClick = {
-                                            if (!loadingMore) {
-                                                loadingMore = true
-                                                scope.launch {
-                                                    val last = episodes.last()
-                                                    val more = if (isNovel) {
-                                                        runCatching {
-                                                            api.novelSeriesContent(
-                                                                seriesId = seriesId,
-                                                                limit = 30,
-                                                                lastOrder = last.order,
-                                                            )?.episodes.orEmpty()
-                                                        }.getOrDefault(emptyList())
-                                                            .filter { ep -> episodes.none { it.id == ep.id } }
-                                                            .ifEmpty {
-                                                                runCatching {
-                                                                    api.seriesMore(last.id, true, 10)
-                                                                }.getOrDefault(emptyList())
-                                                            }
-                                                    } else {
-                                                        runCatching {
-                                                            api.seriesMore(last.id, false, 10)
-                                                        }.getOrDefault(emptyList())
-                                                    }
-                                                    if (more.isEmpty()) ended = true else episodes = episodes + more
-                                                    loadingMore = false
-                                                }
-                                            }
-                                        },
+                                        onClick = ::triggerLoadMore,
                                     )
                                 }
                             }

@@ -16,6 +16,7 @@ import moe.huiguang.pixiv.data.model.UserProfile
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.repo.EngagementRepository
 import moe.huiguang.pixiv.data.store.SettingsStore
+import moe.huiguang.pixiv.design.components.formatThrowableMarker
 
 private const val AUTHOR_PAGE_SIZE = 18
 
@@ -24,13 +25,14 @@ internal data class AuthorCategoryState(
     val items: List<SearchItem> = emptyList(),
     val loading: Boolean = false,
     val ended: Boolean = false,
+    val error: String? = null,
 )
 
 @Immutable
 internal data class AuthorUiState(
     val profile: UserProfile? = null,
     val bookmarksCount: Int? = null,
-    val error: Boolean = false,
+    val profileError: String? = null,
     val categories: List<AuthorCategoryState> = List(3) { AuthorCategoryState() },
 )
 
@@ -65,12 +67,32 @@ internal class AuthorViewModel(
         loadProfileAndBookmarks(recordHistory = false)
     }
 
-    fun loadMore(categoryIndex: Int) {
+    fun retryProfile() {
+        loadProfileAndBookmarks(recordHistory = _uiState.value.profile == null)
+    }
+
+    fun retryCategory(categoryIndex: Int) {
+        if (categoryIndex !in 0..2) return
+        updateCategory(categoryIndex) { it.copy(error = null) }
+        loadMore(categoryIndex, forceRetry = true)
+    }
+
+    fun retryAll() {
+        retryProfile()
+        for (i in 0..2) {
+            if (_uiState.value.categories[i].items.isEmpty() || _uiState.value.categories[i].error != null) {
+                retryCategory(i)
+            }
+        }
+    }
+
+    fun loadMore(categoryIndex: Int, forceRetry: Boolean = false) {
         if (categoryIndex !in 0..2) return
         val current = _uiState.value.categories[categoryIndex]
         if (loadingFlags[categoryIndex] || current.loading || current.ended) return
+        if (!forceRetry && current.error != null) return
         loadingFlags[categoryIndex] = true
-        updateCategory(categoryIndex) { it.copy(loading = true) }
+        updateCategory(categoryIndex) { it.copy(loading = true, error = null) }
 
         viewModelScope.launch {
             try {
@@ -88,15 +110,16 @@ internal class AuthorViewModel(
                         items = prev.items + fresh,
                         loading = false,
                         ended = reachedEnd,
+                        error = null,
                     )
                 }
             } catch (c: CancellationException) {
                 throw c
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
                 updateCategory(categoryIndex) { prev ->
                     prev.copy(
                         loading = false,
-                        ended = if (prev.items.isEmpty()) true else prev.ended,
+                        error = formatThrowableMarker(e),
                     )
                 }
             } finally {
@@ -106,29 +129,42 @@ internal class AuthorViewModel(
     }
 
     private fun loadProfileAndBookmarks(recordHistory: Boolean) {
+        _uiState.update { it.copy(profileError = null) }
         viewModelScope.launch {
-            val loaded = runCatching { api.user(userId) }.getOrNull()
-            if (loaded != null) {
-                engagement.syncFollow(userId, loaded.isFollowed)
-                if (recordHistory) {
-                    settings.addHistory(
-                        HistoryEntry(
-                            pid = loaded.id,
-                            kind = HistoryEntry.KIND_AUTHOR,
-                            title = loaded.name,
-                            thumbUrl = loaded.avatarUrl,
-                            at = System.currentTimeMillis(),
-                            userName = loaded.name,
-                            illustType = -1,
-                        ),
-                    )
+            runCatching { api.user(userId) }
+                .onSuccess { loaded ->
+                    if (loaded != null) {
+                        engagement.syncFollow(userId, loaded.isFollowed)
+                        if (recordHistory) {
+                            settings.addHistory(
+                                HistoryEntry(
+                                    pid = loaded.id,
+                                    kind = HistoryEntry.KIND_AUTHOR,
+                                    title = loaded.name,
+                                    thumbUrl = loaded.avatarUrl,
+                                    at = System.currentTimeMillis(),
+                                    userName = loaded.name,
+                                    illustType = -1,
+                                ),
+                            )
+                        }
+                        _uiState.update { it.copy(profile = loaded, profileError = null) }
+                    } else {
+                        _uiState.update { state ->
+                            if (state.profile == null) state.copy(profileError = "") else state
+                        }
+                    }
                 }
-                _uiState.update { it.copy(profile = loaded, error = false) }
-            } else {
-                _uiState.update { state ->
-                    if (state.profile == null) state.copy(error = true) else state
+                .onFailure { err ->
+                    if (err is CancellationException) throw err
+                    _uiState.update { state ->
+                        if (state.profile == null) {
+                            state.copy(profileError = formatThrowableMarker(err))
+                        } else {
+                            state
+                        }
+                    }
                 }
-            }
         }
         viewModelScope.launch {
             val total = runCatching { api.userBookmarksTotal(userId) }.getOrNull()

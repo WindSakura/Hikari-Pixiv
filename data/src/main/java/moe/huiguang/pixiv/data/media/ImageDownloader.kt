@@ -20,6 +20,7 @@ import moe.huiguang.pixiv.data.net.PixivException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URLDecoder
+import java.util.concurrent.TimeUnit
 
 /** Destination info for a completed save or download operation. */
 data class DownloadSavedFile(
@@ -64,7 +65,11 @@ class ImageDownloader(
         val coroutineCtx = currentCoroutineContext()
         coroutineCtx.ensureActive()
         val request = Request.Builder().url(url).get().build()
-        val call = client.newCall(request)
+        val downloadClient = client.newBuilder()
+            .readTimeout(90, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
+            .build()
+        val call = downloadClient.newCall(request)
         try {
             call.execute().use { response ->
                 coroutineCtx.ensureActive()

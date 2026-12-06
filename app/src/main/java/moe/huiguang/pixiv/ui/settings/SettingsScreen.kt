@@ -77,6 +77,9 @@ fun SettingsScreen(
     onOpenQualitySettings: () -> Unit = {},
     onOpenShareFormat: () -> Unit = {},
     onOpenDownloadSettings: () -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
+    onOpenLanguageSettings: () -> Unit = {},
+    onOpenAutomationSettings: () -> Unit = {},
     onLoggedOut: () -> Unit = { settings.logout() },
 ) {
     val dark = CouiTheme.isDark
@@ -93,9 +96,17 @@ fun SettingsScreen(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var awaitingOpenByDefaultReturn by remember { mutableStateOf(false) }
+    var externalLinksApproved by remember(state.externalAppLinksEnabled) {
+        mutableStateOf(
+            state.externalAppLinksEnabled && ExternalLinkIntegration.hasApprovedExternalLinks(context),
+        )
+    }
 
-    fun warnIfNoExternalLinksSelected() {
-        if (state.externalAppLinksEnabled && !ExternalLinkIntegration.hasApprovedExternalLinks(context)) {
+    fun refreshExternalLinksApproval(warnIfUnselected: Boolean = false) {
+        val approved = state.externalAppLinksEnabled &&
+            ExternalLinkIntegration.hasApprovedExternalLinks(context)
+        externalLinksApproved = approved
+        if (warnIfUnselected && state.externalAppLinksEnabled && !approved) {
             Toast.makeText(
                 context,
                 resources.getString(R.string.settings_open_by_default_unselected_toast),
@@ -106,26 +117,22 @@ fun SettingsScreen(
 
     DisposableEffect(lifecycleOwner, state.externalAppLinksEnabled) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && awaitingOpenByDefaultReturn) {
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val warn = awaitingOpenByDefaultReturn
                 awaitingOpenByDefaultReturn = false
-                warnIfNoExternalLinksSelected()
+                refreshExternalLinksApproval(warnIfUnselected = warn)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    fun applyLanguage(language: AppLanguage) {
-        settings.setLanguage(language)
-        // minSdk 34: per-app locales are a platform feature; Activities handle locale configChanges in place.
-        runCatching {
-            val manager = context.getSystemService(android.app.LocaleManager::class.java)
-            manager?.applicationLocales = if (language == AppLanguage.SYSTEM) {
-                android.os.LocaleList.getEmptyLocaleList()
-            } else {
-                android.os.LocaleList.forLanguageTags(language.tag)
-            }
-        }
+    val currentLanguageLabel = when (state.language) {
+        AppLanguage.SYSTEM -> stringResource(R.string.settings_language_system)
+        AppLanguage.SIMPLIFIED_CHINESE -> stringResource(R.string.settings_language_zh)
+        AppLanguage.TRADITIONAL_CHINESE_HK -> stringResource(R.string.settings_language_hk)
+        AppLanguage.ENGLISH -> stringResource(R.string.settings_language_en)
+        AppLanguage.JAPANESE -> stringResource(R.string.settings_language_ja)
     }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
@@ -207,36 +214,22 @@ fun SettingsScreen(
                     }
                 }
 
-                Group(title = stringResource(R.string.settings_language)) {
-                    Column(Modifier.selectableGroup()) {
-                        RadioSettingItem(
-                            title = stringResource(R.string.settings_language_system),
-                            selected = state.language == AppLanguage.SYSTEM,
-                            onSelect = { applyLanguage(AppLanguage.SYSTEM) },
-                        )
-                        Divider()
-                        RadioSettingItem(
-                            title = stringResource(R.string.settings_language_zh),
-                            selected = state.language == AppLanguage.SIMPLIFIED_CHINESE,
-                            onSelect = { applyLanguage(AppLanguage.SIMPLIFIED_CHINESE) },
-                        )
-                        Divider()
-                        RadioSettingItem(
-                            title = stringResource(R.string.settings_language_hk),
-                            selected = state.language == AppLanguage.TRADITIONAL_CHINESE_HK,
-                            onSelect = { applyLanguage(AppLanguage.TRADITIONAL_CHINESE_HK) },
-                        )
-                        Divider()
-                        RadioSettingItem(
-                            title = stringResource(R.string.settings_language_en),
-                            selected = state.language == AppLanguage.ENGLISH,
-                            onSelect = { applyLanguage(AppLanguage.ENGLISH) },
-                        )
-                        Divider()
-                        RadioSettingItem(
-                            title = stringResource(R.string.settings_language_ja),
-                            selected = state.language == AppLanguage.JAPANESE,
-                            onSelect = { applyLanguage(AppLanguage.JAPANESE) },
+                Group(title = stringResource(R.string.settings_app_language_group)) {
+                    Item(
+                        onClick = onOpenLanguageSettings,
+                        trailing = { NextChevron() },
+                        summary = {
+                            Text(
+                                text = currentLanguageLabel,
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_app_language),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
                         )
                     }
                 }
@@ -287,6 +280,31 @@ fun SettingsScreen(
                         onCheckedChange = { settings.setLeftHanded(it) },
                     )
                     Divider()
+                    SwitchSettingItem(
+                        title = stringResource(R.string.settings_following_author_works),
+                        summary = stringResource(R.string.settings_following_author_works_summary),
+                        checked = state.showFollowingAuthorWorks,
+                        onCheckedChange = { settings.setShowFollowingAuthorWorks(it) },
+                    )
+                    Divider()
+                    Item(
+                        onClick = onOpenAutomationSettings,
+                        trailing = { NextChevron() },
+                        summary = {
+                            Text(
+                                text = stringResource(R.string.settings_automation_summary),
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_automation),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
+                        )
+                    }
+                    Divider()
                     Item(
                         onClick = onOpenShareFormat,
                         trailing = { NextChevron() },
@@ -332,7 +350,9 @@ fun SettingsScreen(
                                 processTextEnabled = state.processTextEnabled,
                                 externalAppLinksEnabled = enabled,
                             )
-                            if (enabled && !ExternalLinkIntegration.hasApprovedExternalLinks(context)) {
+                            val approved = enabled && ExternalLinkIntegration.hasApprovedExternalLinks(context)
+                            externalLinksApproved = approved
+                            if (enabled && !approved) {
                                 Toast.makeText(
                                     context,
                                     resources.getString(R.string.settings_open_by_default_unselected_toast),
@@ -367,9 +387,15 @@ fun SettingsScreen(
                             trailing = { NextChevron() },
                             summary = {
                                 Text(
-                                    text = stringResource(R.string.settings_open_by_default_summary),
+                                    text = stringResource(
+                                        if (externalLinksApproved) {
+                                            R.string.settings_open_by_default_approved_summary
+                                        } else {
+                                            R.string.settings_open_by_default_summary
+                                        },
+                                    ),
                                     kind = CouiTextKind.ItemSummary,
-                                    color = colors.summary,
+                                    color = if (externalLinksApproved) colors.summary else colors.accent,
                                 )
                             },
                         ) {
@@ -422,6 +448,24 @@ fun SettingsScreen(
                     ) {
                         Text(
                             text = stringResource(R.string.settings_download_feature),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
+                        )
+                    }
+                    Divider()
+                    Item(
+                        onClick = onOpenNotificationSettings,
+                        trailing = { NextChevron() },
+                        summary = {
+                            Text(
+                                text = stringResource(R.string.settings_notifications_summary),
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_notifications),
                             kind = CouiTextKind.ItemTitle,
                             color = colors.title,
                         )

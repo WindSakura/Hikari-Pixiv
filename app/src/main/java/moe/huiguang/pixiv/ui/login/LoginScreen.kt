@@ -1,90 +1,134 @@
 package moe.huiguang.pixiv.ui.login
 
-import android.annotation.SuppressLint
-import android.net.Uri
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.webkit.CookieManager
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
 import android.webkit.WebStorage
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Toast
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsClient
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.net.toUri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.unit.dp
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.CouiDialogActionStyle
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.Dialog
+import com.itos.coui.dialog.InputDialog
 import com.itos.coui.dialog.LoadingDialog
-import com.itos.coui.layout.Scaffold
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Divider
+import com.itos.coui.layout.Group
+import com.itos.coui.layout.Item
 import com.itos.coui.menu.rememberCouiWindowBackdrop
+import com.itos.coui.scroll.couiVerticalScroll
+import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
-import com.itos.coui.theme.LocalCouiTextStyle
-import com.itos.coui.topappbar.TopAppBar
-import com.itos.coui.topappbar.TopAppBarButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import moe.huiguang.pixiv.OAuthCallbackRelay
 import moe.huiguang.pixiv.R
-import moe.huiguang.pixiv.data.net.PixivApi
-import moe.huiguang.pixiv.data.store.AppLanguage
+import moe.huiguang.pixiv.data.net.OAuthTokenResponse
+import moe.huiguang.pixiv.data.net.PixivOAuthClient
 import moe.huiguang.pixiv.data.store.SettingsStore
-import moe.huiguang.pixiv.ui.common.BackButton
-import java.util.Locale
+import moe.huiguang.pixiv.design.AdaptiveTokens
+import moe.huiguang.pixiv.design.components.NextChevron
+import moe.huiguang.pixiv.design.components.PrimaryButton
+import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 
 /**
- * Sign-in through Pixiv's own page.
- *
- * The app never sees the password: once the page has a session, the
- * `PHPSESSID` cookie is read from `CookieManager` and verified with
- * `/ajax/user/self` before it is persisted. An anonymous visitor also gets a
- * `PHPSESSID`, so the cookie alone proves nothing — that verification step is
- * the actual login test.
+ * Three-in-one OAuth2 sign-in screen:
+ * 1. Chrome Custom Tabs / System Browser OAuth2 PKCE (`app-api.pixiv.net` -> `pixiv://account/login`)
+ * 2. Manual authorization callback URL / code entry
+ * 3. Direct Pixiv Refresh Token entry
  */
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun LoginScreen(
-    api: PixivApi,
+    oauthClient: PixivOAuthClient,
+    oauthCallbackRelay: OAuthCallbackRelay,
     settingsStore: SettingsStore,
     onBack: () -> Unit,
     onLoggedIn: () -> Unit,
 ) {
     val dark = CouiTheme.isDark
+    val colors = CouiPageDefaults.themeColors()
+    val backdrop = rememberCouiBackdrop()
+    val staticBackdrop = rememberCouiBackdrop()
+    val windowBackdrop = rememberCouiWindowBackdrop()
+    val overscroll = rememberCouiOverscrollEffect()
+    val scroll = rememberScrollState()
     val context = LocalContext.current
     val resources = LocalResources.current
-    val windowBackdrop = rememberCouiWindowBackdrop()
     val scope = rememberCoroutineScope()
+
     var verifying by remember { mutableStateOf(false) }
-    var autoVerifying by remember { mutableStateOf(false) }
     var loginSucceeded by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
-    var webView by remember { mutableStateOf<WebView?>(null) }
-    var lastAutoCheckedUrl by remember { mutableStateOf<String?>(null) }
+    var showCallbackDialog by rememberSaveable { mutableStateOf(false) }
+    var showRefreshDialog by rememberSaveable { mutableStateOf(false) }
+    var activeVerifier by rememberSaveable {
+        mutableStateOf(settingsStore.peekPendingPkceVerifier())
+    }
 
-    val loginUrl = remember { buildLoginUrl(settingsStore.current.language) }
-    val noCookie = stringResource(R.string.login_no_cookie)
-    val noSession = stringResource(R.string.login_no_session)
+    val callbackDraft = rememberTextFieldState()
+    val refreshDraft = rememberTextFieldState()
+
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val verifyingText = stringResource(R.string.login_verifying)
+    val clearText = stringResource(R.string.action_clear)
+    val cancelText = stringResource(R.string.action_cancel)
+    val submitText = stringResource(R.string.login_submit)
+    val okText = stringResource(R.string.action_ok)
 
-    fun clearWebViewSession() {
+    DisposableEffect(oauthCallbackRelay) {
+        oauthCallbackRelay.loginScreenActive = true
+        onDispose {
+            oauthCallbackRelay.loginScreenActive = false
+        }
+    }
+
+    fun clearLegacyWebViewCookies() {
         runCatching {
-            webView?.apply {
-                clearCache(true)
-                clearHistory()
-                clearFormData()
-            }
             CookieManager.getInstance().apply {
                 removeAllCookies(null)
                 flush()
@@ -93,134 +137,337 @@ fun LoginScreen(
         }
     }
 
-    fun submit(silentIfGuest: Boolean = false) {
-        if (verifying || autoVerifying || loginSucceeded) return
-        val cookie = CookieManager.getInstance().getCookie(SITE)
-        if (cookie.isNullOrBlank() || !cookie.contains("PHPSESSID")) {
-            if (!silentIfGuest) {
-                problem = noCookie
-            }
+    fun completeLogin(tokens: OAuthTokenResponse) {
+        loginSucceeded = true
+        activeVerifier = null
+        settingsStore.saveOAuthSession(
+            accessToken = tokens.accessToken,
+            refreshToken = tokens.refreshToken,
+            expiresAtMillis = tokens.expiresAtMillis,
+            userId = tokens.userId,
+        )
+        clearLegacyWebViewCookies()
+        onLoggedIn()
+    }
+
+    fun preparePkceSession(): PkceAuthorizeSession {
+        val session = createPkceAuthorizeSession(existingVerifier = activeVerifier)
+        if (activeVerifier != session.codeVerifier) {
+            activeVerifier = session.codeVerifier
+            settingsStore.savePendingPkceVerifier(session.codeVerifier)
+        }
+        return session
+    }
+
+    fun resetAndPrepareFreshPkceSession(): PkceAuthorizeSession {
+        val session = createPkceAuthorizeSession(existingVerifier = null)
+        activeVerifier = session.codeVerifier
+        settingsStore.savePendingPkceVerifier(session.codeVerifier)
+        return session
+    }
+
+    fun exchangeAuthorizationCode(code: String) {
+        if (verifying || loginSucceeded) return
+        val verifier = resolvePkceVerifier(activeVerifier, settingsStore.peekPendingPkceVerifier())
+        if (verifier == null) {
+            problem = resources.getString(R.string.login_missing_verifier)
             return
         }
-        if (silentIfGuest) {
-            autoVerifying = true
-        } else {
-            verifying = true
-        }
+        verifying = true
         scope.launch {
-            val userId = runCatching { api.currentUserId(cookie) }.getOrNull()
-            autoVerifying = false
-            verifying = false
-            if (userId.isNullOrBlank()) {
-                if (!silentIfGuest) {
-                    problem = noSession
-                }
-            } else {
-                loginSucceeded = true
-                settingsStore.saveSession(cookie, userId)
-                // Keep the verified cookie only in Keystore-encrypted app storage,
-                // clearing any plaintext/SQLite copy held inside WebView.
-                clearWebViewSession()
-                onLoggedIn()
+            try {
+                val tokens = oauthClient.exchangeCode(code = code, codeVerifier = verifier)
+                verifying = false
+                completeLogin(tokens)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                verifying = false
+                problem = e.message?.takeIf { it.isNotBlank() }
+                    ?: resources.getString(R.string.login_failed_title)
             }
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            if (loginSucceeded) {
-                clearWebViewSession()
-            } else {
-                // Keep non-authenticated challenge/trust cookies across retries so
-                // backing out and re-entering does not reset to a cold session.
-                runCatching { CookieManager.getInstance().flush() }
-            }
-            runCatching {
-                webView?.stopLoading()
-                webView?.destroy()
+    fun submitCallbackInput(rawInput: String) {
+        val code = PixivOAuthClient.extractAuthCode(rawInput)
+        if (code == null) {
+            problem = resources.getString(R.string.login_callback_invalid)
+            return
+        }
+        exchangeAuthorizationCode(code)
+    }
+
+    fun submitRefreshTokenInput(rawInput: String) {
+        if (verifying || loginSucceeded) return
+        val token = PixivOAuthClient.normalizeRefreshToken(rawInput)
+        if (token == null) {
+            problem = resources.getString(R.string.login_refresh_invalid)
+            return
+        }
+        verifying = true
+        scope.launch {
+            try {
+                val tokens = oauthClient.refresh(token)
+                verifying = false
+                completeLogin(tokens)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                verifying = false
+                problem = e.message?.takeIf { it.isNotBlank() }
+                    ?: resources.getString(R.string.login_failed_title)
             }
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { BasicText(text = stringResource(R.string.login_title), style = LocalCouiTextStyle.current) },
-                navigationIcon = { BackButton(onClick = onBack) },
-                actions = {
-                    TopAppBarButton(onClick = { submit(silentIfGuest = false) }, text = true) {
-                        Text(
-                            text = stringResource(R.string.login_done),
-                            kind = CouiTextKind.ItemTitle,
-                        )
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        AndroidView(
-            modifier = Modifier
+    fun launchBrowserAuthorize() {
+        val session = resetAndPrepareFreshPkceSession()
+        val launched = openAuthorizeInBrowser(
+            context = context,
+            authorizeUrl = session.authorizeUrl,
+            dark = dark,
+            toolbarColor = colors.background.toArgb(),
+        )
+        if (!launched) {
+            problem = resources.getString(R.string.login_browser_unavailable)
+        }
+    }
+
+    fun copyAuthorizeUrl() {
+        val session = preparePkceSession()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Pixiv OAuth URL", session.authorizeUrl))
+        Toast.makeText(
+            context,
+            resources.getString(R.string.login_auth_url_copied),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    val pendingCallback by oauthCallbackRelay.pending.collectAsState()
+    LaunchedEffect(pendingCallback) {
+        if (pendingCallback == null) return@LaunchedEffect
+        val callback = oauthCallbackRelay.consume() ?: return@LaunchedEffect
+        val callbackError = callback.error?.takeIf { it.isNotBlank() }
+        val callbackCode = callback.code?.takeIf { it.isNotBlank() }
+        when {
+            callbackError != null -> problem = callbackError
+            callbackCode != null -> exchangeAuthorizationCode(callbackCode)
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        // Flat opaque sibling source for GlowSurface inside PrimaryButton (avoids self-sampling).
+        Box(
+            Modifier
                 .fillMaxSize()
-                .padding(padding),
-            factory = { context ->
-                WebView(context).apply {
-                    layoutParams = android.view.ViewGroup.LayoutParams(
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                    this.settings.javaScriptEnabled = true
-                    this.settings.domStorageEnabled = true
-                    @Suppress("DEPRECATION")
-                    this.settings.databaseEnabled = true
-                    this.settings.allowContentAccess = false
-                    this.settings.allowFileAccess = false
-                    this.settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    this.settings.safeBrowsingEnabled = true
-                    this.settings.useWideViewPort = true
-                    this.settings.loadWithOverviewMode = true
-                    this.settings.userAgentString = sanitizeWebViewUserAgent(this.settings.userAgentString)
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView,
-                            request: WebResourceRequest,
-                        ): Boolean {
-                            val allowed = isAllowedLoginUrl(request.url)
-                            if (!allowed && request.isForMainFrame) {
-                                Toast.makeText(
-                                    context,
-                                    resources.getString(R.string.login_blocked_url),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                            return !allowed
-                        }
+                .couiBackdrop(staticBackdrop)
+                .background(colors.background),
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .couiBackdrop(backdrop)
+                .background(colors.background),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .couiVerticalScroll(scroll, overscrollEffect = overscroll),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(
+                    Modifier
+                        .widthIn(max = AdaptiveTokens.ReadableMaxWidth)
+                        .fillMaxWidth(),
+                ) {
+                    Spacer(Modifier.height(statusTop + 72.dp))
 
-                        override fun onPageFinished(view: WebView, url: String?) {
-                            webView = view
-                            if (
-                                !loginSucceeded &&
-                                !verifying &&
-                                !autoVerifying &&
-                                url != lastAutoCheckedUrl &&
-                                isPostLoginLandingUrl(url)
-                            ) {
-                                val cookie = CookieManager.getInstance().getCookie(SITE)
-                                if (!cookie.isNullOrBlank() && cookie.contains("PHPSESSID=")) {
-                                    lastAutoCheckedUrl = url
-                                    submit(silentIfGuest = true)
-                                }
-                            }
+                    Group {
+                        Item(
+                            summary = {
+                                Text(
+                                    text = stringResource(R.string.login_browser_summary),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.summary,
+                                )
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.login_browser_title),
+                                kind = CouiTextKind.ItemTitle,
+                                color = colors.title,
+                            )
                         }
                     }
-                    loadUrl(loginUrl, mapOf("Referer" to "$SITE/"))
-                }.also { webView = it }
-            },
+
+                    Spacer(Modifier.height(16.dp))
+
+                    PrimaryButton(
+                        text = stringResource(R.string.login_browser_cta),
+                        onClick = ::launchBrowserAuthorize,
+                        enabled = !verifying,
+                        backdrop = staticBackdrop,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+
+                    Spacer(Modifier.height(20.dp))
+
+                    Group(title = stringResource(R.string.login_other_methods)) {
+                        Item(
+                            modifier = Modifier.defaultMinSize(minHeight = CouiPageDefaults.rowMinHeight + 2.dp),
+                            contentPadding = PaddingValues(
+                                start = CouiPageDefaults.rowPadding,
+                                top = CouiPageDefaults.contentPadding + 2.dp,
+                                end = CouiPageDefaults.rowPadding,
+                                bottom = CouiPageDefaults.contentPadding,
+                            ),
+                            summary = {
+                                Text(
+                                    text = stringResource(R.string.login_copy_auth_url_summary),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.summary,
+                                )
+                            },
+                            trailing = { NextChevron() },
+                            onClick = {
+                                if (!verifying) {
+                                    copyAuthorizeUrl()
+                                }
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.login_copy_auth_url),
+                                kind = CouiTextKind.ItemTitle,
+                                color = colors.title,
+                            )
+                        }
+                        Divider()
+                        Item(
+                            summary = {
+                                Text(
+                                    text = stringResource(R.string.login_callback_summary),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.summary,
+                                )
+                            },
+                            trailing = { NextChevron() },
+                            onClick = {
+                                if (!verifying) {
+                                    callbackDraft.edit { replace(0, length, "") }
+                                    showCallbackDialog = true
+                                }
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.login_callback_title),
+                                kind = CouiTextKind.ItemTitle,
+                                color = colors.title,
+                            )
+                        }
+                        Divider()
+                        Item(
+                            modifier = Modifier.defaultMinSize(minHeight = CouiPageDefaults.rowMinHeight + 2.dp),
+                            contentPadding = PaddingValues(
+                                start = CouiPageDefaults.rowPadding,
+                                top = CouiPageDefaults.contentPadding,
+                                end = CouiPageDefaults.rowPadding,
+                                bottom = CouiPageDefaults.contentPadding + 2.dp,
+                            ),
+                            summary = {
+                                Text(
+                                    text = stringResource(R.string.login_refresh_token_summary),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.summary,
+                                )
+                            },
+                            trailing = { NextChevron() },
+                            onClick = {
+                                if (!verifying) {
+                                    refreshDraft.edit { replace(0, length, "") }
+                                    showRefreshDialog = true
+                                }
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.login_refresh_token_title),
+                                kind = CouiTextKind.ItemTitle,
+                                color = colors.title,
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(navBottom + 24.dp))
+                }
+            }
+        }
+
+        SecondaryTopBar(
+            title = stringResource(R.string.login_title),
+            backdrop = backdrop,
+            onBack = onBack,
         )
     }
 
-    val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null
+    val dialogMaterial = if (CouiDialogDefaults.isMaterialSupported() && windowBackdrop != null) {
+        CouiDialogDefaults.material(dark)
+    } else {
+        null
+    }
+
+    InputDialog(
+        state = callbackDraft,
+        visible = showCallbackDialog,
+        title = stringResource(R.string.login_callback_dialog_title),
+        message = stringResource(R.string.login_callback_dialog_message),
+        placeholder = stringResource(R.string.login_callback_placeholder),
+        clearContentDescription = clearText,
+        onDismissRequest = { showCallbackDialog = false },
+        confirmAction = CouiDialogAction(
+            text = submitText,
+            onClick = {
+                val input = callbackDraft.text.toString()
+                showCallbackDialog = false
+                submitCallbackInput(input)
+            },
+            style = CouiDialogActionStyle.Primary,
+            enabled = callbackDraft.text.isNotBlank(),
+        ),
+        dismissAction = CouiDialogAction(
+            text = cancelText,
+            onClick = { showCallbackDialog = false },
+        ),
+        material = dialogMaterial,
+        backdrop = windowBackdrop,
+    )
+
+    InputDialog(
+        state = refreshDraft,
+        visible = showRefreshDialog,
+        title = stringResource(R.string.login_refresh_dialog_title),
+        message = stringResource(R.string.login_refresh_dialog_message),
+        placeholder = stringResource(R.string.login_refresh_placeholder),
+        clearContentDescription = clearText,
+        onDismissRequest = { showRefreshDialog = false },
+        confirmAction = CouiDialogAction(
+            text = submitText,
+            onClick = {
+                val input = refreshDraft.text.toString()
+                showRefreshDialog = false
+                submitRefreshTokenInput(input)
+            },
+            style = CouiDialogActionStyle.Primary,
+            enabled = refreshDraft.text.isNotBlank(),
+        ),
+        dismissAction = CouiDialogAction(
+            text = cancelText,
+            onClick = { showRefreshDialog = false },
+        ),
+        material = dialogMaterial,
+        backdrop = windowBackdrop,
+    )
+
     LoadingDialog(
         visible = verifying,
         message = verifyingText,
@@ -236,71 +483,67 @@ fun LoginScreen(
         material = dialogMaterial,
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
-            text = stringResource(R.string.action_ok),
+            text = okText,
             onClick = { problem = null },
+            style = CouiDialogActionStyle.Primary,
         ),
     )
 }
 
-private const val SITE = "https://www.pixiv.net"
+internal data class PkceAuthorizeSession(
+    val codeVerifier: String,
+    val codeChallenge: String,
+    val authorizeUrl: String,
+)
 
-private val WEBVIEW_VERSION_TOKEN_REGEX = Regex("""\bVersion/\d+(?:\.\d+)?\s+""")
-
-/**
- * Strips WebView-identifying `; wv` and `Version/x.y` markers while keeping the
- * underlying device, OS, and Chromium version intact so UA matches engine traits.
- */
-internal fun sanitizeWebViewUserAgent(rawUa: String): String =
-    rawUa
-        .replace("; wv)", ")")
-        .replace("; wv;", ";")
-        .replace(WEBVIEW_VERSION_TOKEN_REGEX, "")
-        .trim()
-
-internal fun buildLoginUrl(
-    language: AppLanguage,
-    systemLocale: Locale = Locale.getDefault(),
-): String {
-    val resolved = if (language == AppLanguage.SYSTEM) {
-        SettingsStore.systemDefaultLanguage(systemLocale)
-    } else {
-        language
-    }
-    val langParam = when (resolved) {
-        AppLanguage.SIMPLIFIED_CHINESE -> "zh"
-        AppLanguage.TRADITIONAL_CHINESE_HK -> "zh_tw"
-        AppLanguage.JAPANESE -> "ja"
-        AppLanguage.ENGLISH -> "en"
-        AppLanguage.SYSTEM -> "zh"
-    }
-    return "https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F&lang=$langParam&source=touch&view_type=page"
+internal fun createPkceAuthorizeSession(existingVerifier: String?): PkceAuthorizeSession {
+    val verifier = existingVerifier?.trim()?.takeIf { it.isNotEmpty() }
+        ?: PixivOAuthClient.generateCodeVerifier()
+    val challenge = PixivOAuthClient.computeCodeChallenge(verifier)
+    return PkceAuthorizeSession(
+        codeVerifier = verifier,
+        codeChallenge = challenge,
+        authorizeUrl = PixivOAuthClient.buildAuthorizeUrl(challenge),
+    )
 }
 
-internal fun isAllowedLoginUrl(uri: Uri?): Boolean =
-    isAllowedLoginHost(uri?.scheme, uri?.host)
+internal fun resolvePkceVerifier(inMemory: String?, persisted: String?): String? =
+    inMemory?.trim()?.takeIf { it.isNotEmpty() }
+        ?: persisted?.trim()?.takeIf { it.isNotEmpty() }
 
-internal fun isAllowedLoginHost(scheme: String?, rawHost: String?): Boolean {
-    if (scheme?.lowercase() != "https") return false
-    val host = rawHost?.lowercase()?.trimEnd('.') ?: return false
-    if (host.isEmpty()) return false
-    return host == "pixiv.net" || host.endsWith(".pixiv.net") ||
-        host == "pixiv.org" || host.endsWith(".pixiv.org") ||
-        host == "google.com" || host.endsWith(".google.com") ||
-        host == "gstatic.com" || host.endsWith(".gstatic.com") ||
-        host == "recaptcha.net" || host.endsWith(".recaptcha.net") ||
-        host == "cloudflare.com" || host.endsWith(".cloudflare.com") ||
-        host == "appleid.apple.com" || host == "idmsa.apple.com" ||
-        host == "api.twitter.com" || host == "twitter.com" || host == "x.com"
-}
+private fun openAuthorizeInBrowser(
+    context: Context,
+    authorizeUrl: String,
+    dark: Boolean,
+    toolbarColor: Int,
+): Boolean {
+    val uri = authorizeUrl.toUri()
+    val customTabsPkg = runCatching { CustomTabsClient.getPackageName(context, null) }.getOrNull()
+    if (customTabsPkg != null) {
+        val schemeParams = CustomTabColorSchemeParams.Builder()
+            .setToolbarColor(toolbarColor)
+            .build()
+        val customTabsIntent = CustomTabsIntent.Builder()
+            .setColorScheme(
+                if (dark) CustomTabsIntent.COLOR_SCHEME_DARK else CustomTabsIntent.COLOR_SCHEME_LIGHT,
+            )
+            .setDefaultColorSchemeParams(schemeParams)
+            .setShowTitle(true)
+            .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
+            .build()
+        customTabsIntent.intent.setPackage(customTabsPkg)
+        val launched = runCatching {
+            customTabsIntent.launchUrl(context, uri)
+            true
+        }.getOrDefault(false)
+        if (launched) return true
+    }
 
-/**
- * Detects redirects back onto main Pixiv pages after completing sign-in on
- * `accounts.pixiv.net` so we can verify the session without requiring an extra tap.
- */
-internal fun isPostLoginLandingUrl(url: String?): Boolean {
-    if (url.isNullOrBlank()) return false
-    val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
-    if (uri.scheme?.lowercase() != "https") return false
-    val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
-    return host == "www.pixiv.net" || host == "pixiv.net" || host == "touch.pixiv.net"
+    val fallbackIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+        addCategory(Intent.CATEGORY_BROWSABLE)
+    }
+    return runCatching {
+        context.startActivity(fallbackIntent)
+        true
+    }.getOrDefault(false)
 }

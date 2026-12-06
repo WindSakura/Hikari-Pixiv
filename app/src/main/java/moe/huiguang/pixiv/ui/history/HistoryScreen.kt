@@ -95,7 +95,7 @@ fun HistoryScreen(
     val state by settings.state.collectAsState()
     var confirmClear by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
-    var savedFilter by rememberSaveable { mutableIntStateOf(0) }
+    var savedFilter by rememberSaveable { mutableIntStateOf(state.historyFilter) }
     val pagerState = rememberPagerState(initialPage = savedFilter, pageCount = { 4 })
     val filter by remember { derivedStateOf { pagerState.currentPage } }
     // Keep NavigationBar selection locked to the user's committed destination during multi-page
@@ -108,6 +108,9 @@ fun HistoryScreen(
                 savedFilter = settled
                 if (!scrolling) {
                     selectedNavTab = settled
+                    if (settled != settings.current.historyFilter) {
+                        settings.setHistoryFilter(settled)
+                    }
                 }
             }
     }

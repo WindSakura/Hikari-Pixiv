@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import moe.huiguang.pixiv.AppContainer
 import moe.huiguang.pixiv.R
@@ -12,6 +13,7 @@ import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.nav.Route
+import moe.huiguang.pixiv.notifications.PixivNotificationPollWorker
 import moe.huiguang.pixiv.ui.about.AboutDocScreen
 import moe.huiguang.pixiv.ui.about.AboutScreen
 import moe.huiguang.pixiv.ui.author.AuthorScreen
@@ -33,7 +35,10 @@ import moe.huiguang.pixiv.ui.profile.ProfileListScreen
 import moe.huiguang.pixiv.ui.reader.ReaderScreen
 import moe.huiguang.pixiv.ui.search.SearchResultsScreen
 import moe.huiguang.pixiv.ui.series.SeriesScreen
+import moe.huiguang.pixiv.ui.settings.AutomationSettingsScreen
 import moe.huiguang.pixiv.ui.settings.ContentFilterScreen
+import moe.huiguang.pixiv.ui.settings.LanguageSettingsScreen
+import moe.huiguang.pixiv.ui.settings.NotificationSettingsScreen
 import moe.huiguang.pixiv.ui.settings.QualitySettingsScreen
 import moe.huiguang.pixiv.ui.settings.SettingsScreen
 import moe.huiguang.pixiv.ui.settings.ShareFormatScreen
@@ -50,6 +55,7 @@ fun PageContent(
     onOpen: (Route) -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     Box(Modifier.fillMaxSize()) {
         when (route) {
             is Route.SearchResults -> SearchResultsScreen(
@@ -175,17 +181,26 @@ fun PageContent(
                 uid = route.uid,
                 kind = route.kind,
                 api = container.api,
+                settings = container.settings,
                 onBack = onBack,
                 onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
                 onOpenWork = { kind, id -> onOpen(Route.Detail(kind, id)) },
             )
 
             Route.Login -> LoginScreen(
-                api = container.api,
+                oauthClient = container.oauthClient,
+                oauthCallbackRelay = container.oauthCallbackRelay,
                 settingsStore = container.settings,
                 onBack = onBack,
                 onLoggedIn = {
                     container.engagement.clear()
+                    container.api.clearCsrfCache()
+                    container.api.clearSeriesCache()
+                    container.settings.clearNotificationBaselines()
+                    PixivNotificationPollWorker.syncSchedule(
+                        context = context,
+                        enabled = container.settings.current.anyPixivNotificationEnabled,
+                    )
                     onBack()
                 },
             )
@@ -200,7 +215,26 @@ fun PageContent(
                 onOpenQualitySettings = { onOpen(Route.QualitySettings) },
                 onOpenShareFormat = { onOpen(Route.ShareFormat) },
                 onOpenDownloadSettings = { onOpen(Route.DownloadSettings) },
+                onOpenNotificationSettings = { onOpen(Route.NotificationSettings) },
+                onOpenLanguageSettings = { onOpen(Route.LanguageSettings) },
+                onOpenAutomationSettings = { onOpen(Route.AutomationSettings) },
                 onLoggedOut = { container.logout() },
+            )
+
+            Route.LanguageSettings -> LanguageSettingsScreen(
+                settings = container.settings,
+                onBack = onBack,
+            )
+
+            Route.AutomationSettings -> AutomationSettingsScreen(
+                settings = container.settings,
+                onBack = onBack,
+            )
+
+            Route.NotificationSettings -> NotificationSettingsScreen(
+                settings = container.settings,
+                notifications = container.notifications,
+                onBack = onBack,
             )
 
             Route.ContentFilter -> ContentFilterScreen(
@@ -283,6 +317,7 @@ fun PageContent(
 
             Route.DeveloperOptions -> DeveloperOptionsScreen(
                 settings = container.settings,
+                notifications = container.notifications,
                 onBack = onBack,
                 onOpenMockPage = { page -> onOpen(Route.DevMockPage(page)) },
             )

@@ -90,6 +90,7 @@ class DownloadManager(
     private val downloader: ImageDownloader,
     private val settings: SettingsStore,
     private val offlineStore: OfflineWorkStore = OfflineWorkStore(context),
+    private val onTaskEnqueued: ((DownloadWorkRequest) -> Unit)? = null,
     private val onTaskTerminal: ((DownloadTaskSnapshot) -> Unit)? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
@@ -148,6 +149,7 @@ class DownloadManager(
                 )
             }
         }
+        onTaskEnqueued?.invoke(queued.request)
     }
 
     fun pause() {

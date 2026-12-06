@@ -13,7 +13,7 @@ import android.content.pm.verify.domain.DomainVerificationUserState
 object ExternalLinkIntegration {
 
     const val PROCESS_TEXT_ALIAS = "moe.huiguang.pixiv.nav.ExternalProcessTextAlias"
-    const val APP_LINK_ALIAS = "moe.huiguang.pixiv.nav.ExternalAppLinkAlias"
+    const val WEB_LINK_ACTIVITY = "moe.huiguang.pixiv.nav.ExternalWebLinkActivity"
 
     fun sync(
         context: Context,
@@ -21,7 +21,7 @@ object ExternalLinkIntegration {
         externalAppLinksEnabled: Boolean,
     ) {
         setEnabled(context, PROCESS_TEXT_ALIAS, processTextEnabled)
-        setEnabled(context, APP_LINK_ALIAS, externalAppLinksEnabled)
+        setEnabled(context, WEB_LINK_ACTIVITY, externalAppLinksEnabled)
     }
 
     /**

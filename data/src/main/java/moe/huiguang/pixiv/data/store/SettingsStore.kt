@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import moe.huiguang.pixiv.data.media.DownloadFolderRule
 import moe.huiguang.pixiv.data.media.DownloadHistoryRecord
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.SearchRatingFilter
+import moe.huiguang.pixiv.data.model.SearchSortOrder
 import moe.huiguang.pixiv.data.net.Session
 import moe.huiguang.pixiv.data.net.SessionHolder
 import org.json.JSONArray
@@ -167,6 +169,7 @@ data class ReaderStyle(
 /** Everything the UI needs to observe in one snapshot. */
 data class SettingsState(
     val session: Session? = null,
+    val sessionUserName: String = "",
     val r18Filter: ContentFilterPolicy = ContentFilterPolicy.SHOW,
     val r18gFilter: ContentFilterPolicy = ContentFilterPolicy.SHOW,
     val aiFilter: ContentFilterPolicy = ContentFilterPolicy.SHOW,
@@ -194,17 +197,44 @@ data class SettingsState(
     val skippedUpdateTag: String = "",
     val viewerVertical: Boolean = true,
     val developerModeEnabled: Boolean = false,
+    val showFollowingAuthorWorks: Boolean = true,
+    val notifFollowedYou: Boolean = true,
+    val notifMyPixivApproved: Boolean = true,
+    val notifFollowingWorks: Boolean = true,
+    val notifSeriesUpdates: Boolean = true,
+    val notifPixivision: Boolean = true,
+    val notifDownload: Boolean = true,
+    val notifAppUpdate: Boolean = true,
+    val autoFollowOnBookmark: Boolean = false,
+    val autoDownloadOnBookmark: Boolean = false,
+    val autoBookmarkOnDownload: Boolean = false,
+    val defaultPrivateFollow: Boolean = false,
+    val defaultPrivateBookmark: Boolean = false,
+    val bookmarksWaterfall: Boolean = false,
+    val bookmarksCategoryMask: Int = 7,
+    val homeRecommendedFilter: Int = 7,
+    val homeRankingTab: Int = 0,
+    val homeFollowingFilter: Int = 7,
+    val searchSortOrder: SearchSortOrder = SearchSortOrder.NEWEST,
+    val searchRatingFilter: SearchRatingFilter = SearchRatingFilter.ALL,
+    val searchHistoryFilter: Int = 0,
+    val historyFilter: Int = 0,
+    val downloadHistoryFilter: Int = 0,
     val reader: ReaderStyle = ReaderStyle(),
 ) {
     val revealR18: Boolean get() = r18Filter == ContentFilterPolicy.SHOW
     val contentFilter: ContentFilter get() = ContentFilter(r18 = r18Filter, r18g = r18gFilter, ai = aiFilter)
+    val anyPixivNotificationEnabled: Boolean
+        get() = notifFollowedYou || notifMyPixivApproved || notifFollowingWorks || notifSeriesUpdates || notifPixivision
+    val requiresSignedInNotificationPoll: Boolean
+        get() = notifFollowedYou || notifMyPixivApproved || notifFollowingWorks || notifSeriesUpdates
 }
 
 /**
  * Persisted session, browsing preferences and lookup history.
  *
- * Only the **session cookie** is stored — never the account password, which is
- * typed straight into Pixiv's own page inside the login WebView.
+ * Stores OAuth2 tokens (and legacy session cookies if present) — never the
+ * account password, which is only entered in the user's system browser.
  */
 class SettingsStore(private val store: KeyValueStore) {
 
@@ -214,7 +244,13 @@ class SettingsStore(private val store: KeyValueStore) {
     val current: SettingsState get() = _state.value
 
     init {
-        SessionHolder.cookie = _state.value.session?.cookie
+        publishSession(_state.value.session)
+        SessionHolder.onTokensRefreshed = { accessToken, refreshToken, expiresAtMillis, userId ->
+            saveOAuthSession(accessToken, refreshToken, expiresAtMillis, userId)
+        }
+        SessionHolder.onOAuthInvalidated = {
+            logout()
+        }
     }
 
     // --------------------------------------------------------------- session
@@ -222,15 +258,70 @@ class SettingsStore(private val store: KeyValueStore) {
     fun saveSession(cookie: String, userId: String) {
         store.putString(KEY_COOKIE, cookie)
         store.putString(KEY_USER_ID, userId)
-        SessionHolder.cookie = cookie
-        _state.value = _state.value.copy(session = Session(cookie, userId))
+        val next = Session(cookie = cookie, userId = userId)
+        publishSession(next)
+        _state.value = _state.value.copy(session = next)
+    }
+
+    fun saveOAuthSession(
+        accessToken: String,
+        refreshToken: String,
+        expiresAtMillis: Long,
+        userId: String,
+    ) {
+        store.remove(KEY_COOKIE)
+        store.remove(KEY_PENDING_PKCE_VERIFIER)
+        store.putString(KEY_OAUTH_ACCESS_TOKEN, accessToken)
+        store.putString(KEY_OAUTH_REFRESH_TOKEN, refreshToken)
+        store.putString(KEY_OAUTH_EXPIRES_AT, expiresAtMillis.toString())
+        store.putString(KEY_USER_ID, userId)
+        val next = Session(
+            userId = userId,
+            accessToken = accessToken,
+            refreshToken = refreshToken,
+            expiresAtMillis = expiresAtMillis,
+        )
+        publishSession(next)
+        _state.value = _state.value.copy(session = next)
+    }
+
+    fun savePendingPkceVerifier(verifier: String) {
+        store.putString(KEY_PENDING_PKCE_VERIFIER, verifier)
+    }
+
+    fun peekPendingPkceVerifier(): String? =
+        store.getString(KEY_PENDING_PKCE_VERIFIER)?.takeIf { it.isNotBlank() }
+
+    fun clearPendingPkceVerifier() {
+        store.remove(KEY_PENDING_PKCE_VERIFIER)
+    }
+
+    fun setSessionUserName(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || trimmed == _state.value.sessionUserName) return
+        store.putString(KEY_USER_NAME, trimmed)
+        _state.value = _state.value.copy(sessionUserName = trimmed)
     }
 
     fun logout() {
         store.remove(KEY_COOKIE)
+        store.remove(KEY_OAUTH_ACCESS_TOKEN)
+        store.remove(KEY_OAUTH_REFRESH_TOKEN)
+        store.remove(KEY_OAUTH_EXPIRES_AT)
+        store.remove(KEY_PENDING_PKCE_VERIFIER)
         store.remove(KEY_USER_ID)
-        SessionHolder.cookie = null
-        _state.value = _state.value.copy(session = null)
+        store.remove(KEY_USER_NAME)
+        clearNotificationBaselines()
+        publishSession(null)
+        _state.value = _state.value.copy(session = null, sessionUserName = "")
+    }
+
+    private fun publishSession(session: Session?) {
+        SessionHolder.cookie = session?.cookie?.takeIf { it.isNotBlank() }
+        SessionHolder.accessToken = session?.accessToken?.takeIf { it.isNotBlank() }
+        SessionHolder.refreshToken = session?.refreshToken?.takeIf { it.isNotBlank() }
+        SessionHolder.expiresAtMillis = session?.expiresAtMillis ?: 0L
+        SessionHolder.userId = session?.userId?.takeIf { it.isNotBlank() }
     }
 
     // ------------------------------------------------------------ preference
@@ -275,6 +366,163 @@ class SettingsStore(private val store: KeyValueStore) {
     fun setDeveloperModeEnabled(enabled: Boolean) {
         store.putBoolean(KEY_DEVELOPER_MODE, enabled)
         _state.value = _state.value.copy(developerModeEnabled = enabled)
+    }
+
+    fun setShowFollowingAuthorWorks(enabled: Boolean) {
+        store.putBoolean(KEY_SHOW_FOLLOWING_AUTHOR_WORKS, enabled)
+        _state.value = _state.value.copy(showFollowingAuthorWorks = enabled)
+    }
+
+    fun setNotifFollowedYou(enabled: Boolean) {
+        store.putBoolean(KEY_NOTIF_FOLLOWED_YOU, enabled)
+        _state.value = _state.value.copy(notifFollowedYou = enabled)
+    }
+
+    fun setNotifMyPixivApproved(enabled: Boolean) {
+        store.putBoolean(KEY_NOTIF_MYPIXIV_APPROVED, enabled)
+        _state.value = _state.value.copy(notifMyPixivApproved = enabled)
+    }
+
+    fun setNotifFollowingWorks(enabled: Boolean) {
+        store.putBoolean(KEY_NOTIF_FOLLOWING_WORKS, enabled)
+        _state.value = _state.value.copy(notifFollowingWorks = enabled)
+    }
+
+    fun setNotifSeriesUpdates(enabled: Boolean) {
+        store.putBoolean(KEY_NOTIF_SERIES_UPDATES, enabled)
+        _state.value = _state.value.copy(notifSeriesUpdates = enabled)
+    }
+
+    fun setNotifPixivision(enabled: Boolean) {
+        store.putBoolean(KEY_NOTIF_PIXIVISION, enabled)
+        _state.value = _state.value.copy(notifPixivision = enabled)
+    }
+
+    fun setNotifDownload(enabled: Boolean) {
+        store.putBoolean(KEY_NOTIF_DOWNLOAD, enabled)
+        _state.value = _state.value.copy(notifDownload = enabled)
+    }
+
+    fun setNotifAppUpdate(enabled: Boolean) {
+        store.putBoolean(KEY_NOTIF_APP_UPDATE, enabled)
+        _state.value = _state.value.copy(notifAppUpdate = enabled)
+    }
+
+    fun setAutoFollowOnBookmark(enabled: Boolean) {
+        store.putBoolean(KEY_AUTO_FOLLOW_ON_BOOKMARK, enabled)
+        _state.value = _state.value.copy(autoFollowOnBookmark = enabled)
+    }
+
+    fun setAutoDownloadOnBookmark(enabled: Boolean) {
+        store.putBoolean(KEY_AUTO_DOWNLOAD_ON_BOOKMARK, enabled)
+        _state.value = _state.value.copy(autoDownloadOnBookmark = enabled)
+    }
+
+    fun setAutoBookmarkOnDownload(enabled: Boolean) {
+        store.putBoolean(KEY_AUTO_BOOKMARK_ON_DOWNLOAD, enabled)
+        _state.value = _state.value.copy(autoBookmarkOnDownload = enabled)
+    }
+
+    fun setDefaultPrivateFollow(enabled: Boolean) {
+        store.putBoolean(KEY_DEFAULT_PRIVATE_FOLLOW, enabled)
+        _state.value = _state.value.copy(defaultPrivateFollow = enabled)
+    }
+
+    fun setDefaultPrivateBookmark(enabled: Boolean) {
+        store.putBoolean(KEY_DEFAULT_PRIVATE_BOOKMARK, enabled)
+        _state.value = _state.value.copy(defaultPrivateBookmark = enabled)
+    }
+
+    fun setBookmarksWaterfall(waterfall: Boolean) {
+        store.putBoolean(KEY_BOOKMARKS_WATERFALL, waterfall)
+        _state.value = _state.value.copy(bookmarksWaterfall = waterfall)
+    }
+
+    fun setBookmarksCategoryMask(mask: Int) {
+        val safe = mask and 7
+        if (safe == 0) return
+        store.putString(KEY_BOOKMARKS_CATEGORY_MASK, safe.toString())
+        _state.value = _state.value.copy(bookmarksCategoryMask = safe)
+    }
+
+    fun setHomeRecommendedFilter(mask: Int) {
+        val safe = mask and 7
+        if (safe == 0) return
+        store.putString(KEY_HOME_RECOMMENDED_FILTER, safe.toString())
+        _state.value = _state.value.copy(homeRecommendedFilter = safe)
+    }
+
+    fun setHomeRankingTab(tab: Int) {
+        val safe = tab.coerceIn(0, 5)
+        store.putString(KEY_HOME_RANKING_TAB, safe.toString())
+        _state.value = _state.value.copy(homeRankingTab = safe)
+    }
+
+    fun setHomeFollowingFilter(mask: Int) {
+        val safe = mask and 7
+        if (safe == 0) return
+        store.putString(KEY_HOME_FOLLOWING_FILTER, safe.toString())
+        _state.value = _state.value.copy(homeFollowingFilter = safe)
+    }
+
+    fun setSearchSortOrder(order: SearchSortOrder) {
+        store.putString(KEY_SEARCH_SORT_ORDER, order.name)
+        _state.value = _state.value.copy(searchSortOrder = order)
+    }
+
+    fun setSearchRatingFilter(rating: SearchRatingFilter) {
+        store.putString(KEY_SEARCH_RATING_FILTER, rating.name)
+        _state.value = _state.value.copy(searchRatingFilter = rating)
+    }
+
+    fun setSearchHistoryFilter(filter: Int) {
+        val safe = filter.coerceIn(0, 3)
+        store.putString(KEY_SEARCH_HISTORY_FILTER, safe.toString())
+        _state.value = _state.value.copy(searchHistoryFilter = safe)
+    }
+
+    fun setHistoryFilter(filter: Int) {
+        val safe = filter.coerceIn(0, 3)
+        store.putString(KEY_HISTORY_FILTER, safe.toString())
+        _state.value = _state.value.copy(historyFilter = safe)
+    }
+
+    fun setDownloadHistoryFilter(filter: Int) {
+        val safe = filter.coerceIn(0, 2)
+        store.putString(KEY_DOWNLOAD_HISTORY_FILTER, safe.toString())
+        _state.value = _state.value.copy(downloadHistoryFilter = safe)
+    }
+
+    private fun coerceCategoryMask(mask: Int): Int =
+        (mask and 7).takeIf { it != 0 } ?: 7
+
+    private fun readInt(key: String, default: Int): Int =
+        store.getString(key)?.toIntOrNull() ?: default
+
+    /**
+     * Compares incoming newest [currentIds] against stored seen IDs for [baselineKey].
+     * First call for a user initializes the baseline silently (returning empty) so
+     * enabling polling never floods historical items.
+     */
+    @Synchronized
+    fun collectUnseenIdsAndUpdate(baselineKey: String, currentIds: List<String>, maxKeep: Int = 80): List<String> {
+        val clean = currentIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (clean.isEmpty()) return emptyList()
+        val hasBaseline = store.getString(baselineKey) != null
+        val prev = loadStringList(baselineKey)
+        val merged = (clean + prev).distinct().take(maxKeep)
+        store.putString(baselineKey, encodeStringList(merged))
+        if (!hasBaseline) return emptyList()
+        val prevSet = prev.toSet()
+        return clean.filter { it !in prevSet }
+    }
+
+    fun clearNotificationBaselines() {
+        store.remove(KEY_NOTIF_SEEN_FOLLOWERS)
+        store.remove(KEY_NOTIF_SEEN_MYPIXIV)
+        store.remove(KEY_NOTIF_SEEN_FOLLOW_WORKS)
+        store.remove(KEY_NOTIF_SEEN_SERIES_EPISODES)
+        store.remove(KEY_NOTIF_SEEN_PIXIVISION)
     }
 
     fun setBottomBarScrollToTop(enabled: Boolean) {
@@ -537,12 +785,21 @@ class SettingsStore(private val store: KeyValueStore) {
     }
 
     private fun load(): SettingsState {
-        val cookie = store.getString(KEY_COOKIE)
+        val cookie = store.getString(KEY_COOKIE).orEmpty()
+        val accessToken = store.getString(KEY_OAUTH_ACCESS_TOKEN).orEmpty()
+        val refreshToken = store.getString(KEY_OAUTH_REFRESH_TOKEN).orEmpty()
+        val expiresAtMillis = store.getString(KEY_OAUTH_EXPIRES_AT)?.toLongOrNull() ?: 0L
         val userId = store.getString(KEY_USER_ID)
-        val session = if (!cookie.isNullOrBlank() && !userId.isNullOrBlank()) {
-            Session(cookie, userId)
-        } else {
-            null
+        val session = when {
+            !userId.isNullOrBlank() && (accessToken.isNotBlank() || refreshToken.isNotBlank()) -> Session(
+                cookie = cookie,
+                userId = userId,
+                accessToken = accessToken,
+                refreshToken = refreshToken,
+                expiresAtMillis = expiresAtMillis,
+            )
+            !userId.isNullOrBlank() && cookie.isNotBlank() -> Session(cookie = cookie, userId = userId)
+            else -> null
         }
         val legacyRevealR18 = store.getBoolean(KEY_REVEAL_R18, true)
         val legacyDefaultPolicy = if (legacyRevealR18) ContentFilterPolicy.SHOW else ContentFilterPolicy.BLUR
@@ -551,6 +808,7 @@ class SettingsStore(private val store: KeyValueStore) {
         val aiFilter = ContentFilterPolicy.fromKey(store.getString(KEY_AI_POLICY)) ?: ContentFilterPolicy.SHOW
         return SettingsState(
             session = session,
+            sessionUserName = if (session != null) store.getString(KEY_USER_NAME).orEmpty() else "",
             r18Filter = r18Filter,
             r18gFilter = r18gFilter,
             aiFilter = aiFilter,
@@ -583,6 +841,33 @@ class SettingsStore(private val store: KeyValueStore) {
             skippedUpdateTag = store.getString(KEY_SKIPPED_UPDATE_TAG).orEmpty(),
             viewerVertical = store.getBoolean(KEY_VIEWER_VERTICAL, true),
             developerModeEnabled = store.getBoolean(KEY_DEVELOPER_MODE, false),
+            showFollowingAuthorWorks = store.getBoolean(KEY_SHOW_FOLLOWING_AUTHOR_WORKS, true),
+            notifFollowedYou = store.getBoolean(KEY_NOTIF_FOLLOWED_YOU, true),
+            notifMyPixivApproved = store.getBoolean(KEY_NOTIF_MYPIXIV_APPROVED, true),
+            notifFollowingWorks = store.getBoolean(KEY_NOTIF_FOLLOWING_WORKS, true),
+            notifSeriesUpdates = store.getBoolean(KEY_NOTIF_SERIES_UPDATES, true),
+            notifPixivision = store.getBoolean(KEY_NOTIF_PIXIVISION, true),
+            notifDownload = store.getBoolean(KEY_NOTIF_DOWNLOAD, true),
+            notifAppUpdate = store.getBoolean(KEY_NOTIF_APP_UPDATE, true),
+            autoFollowOnBookmark = store.getBoolean(KEY_AUTO_FOLLOW_ON_BOOKMARK, false),
+            autoDownloadOnBookmark = store.getBoolean(KEY_AUTO_DOWNLOAD_ON_BOOKMARK, false),
+            autoBookmarkOnDownload = store.getBoolean(KEY_AUTO_BOOKMARK_ON_DOWNLOAD, false),
+            defaultPrivateFollow = store.getBoolean(KEY_DEFAULT_PRIVATE_FOLLOW, false),
+            defaultPrivateBookmark = store.getBoolean(KEY_DEFAULT_PRIVATE_BOOKMARK, false),
+            bookmarksWaterfall = store.getBoolean(KEY_BOOKMARKS_WATERFALL, false),
+            bookmarksCategoryMask = coerceCategoryMask(readInt(KEY_BOOKMARKS_CATEGORY_MASK, 7)),
+            homeRecommendedFilter = coerceCategoryMask(readInt(KEY_HOME_RECOMMENDED_FILTER, 7)),
+            homeRankingTab = readInt(KEY_HOME_RANKING_TAB, 0).coerceIn(0, 5),
+            homeFollowingFilter = coerceCategoryMask(readInt(KEY_HOME_FOLLOWING_FILTER, 7)),
+            searchSortOrder = store.getString(KEY_SEARCH_SORT_ORDER)
+                ?.let { raw -> SearchSortOrder.entries.firstOrNull { it.name == raw } }
+                ?: SearchSortOrder.NEWEST,
+            searchRatingFilter = store.getString(KEY_SEARCH_RATING_FILTER)
+                ?.let { raw -> SearchRatingFilter.entries.firstOrNull { it.name == raw } }
+                ?: SearchRatingFilter.ALL,
+            searchHistoryFilter = readInt(KEY_SEARCH_HISTORY_FILTER, 0).coerceIn(0, 3),
+            historyFilter = readInt(KEY_HISTORY_FILTER, 0).coerceIn(0, 3),
+            downloadHistoryFilter = readInt(KEY_DOWNLOAD_HISTORY_FILTER, 0).coerceIn(0, 2),
             reader = ReaderStyle(
                 fontSize = store.getString(KEY_READER_FONT)?.toIntOrNull()?.coerceIn(MIN_FONT, MAX_FONT) ?: 17,
                 weight = store.getString(KEY_READER_WEIGHT)?.toIntOrNull() ?: 400,
@@ -750,7 +1035,12 @@ class SettingsStore(private val store: KeyValueStore) {
 
     companion object {
         private const val KEY_COOKIE = "session_cookie"
+        private const val KEY_OAUTH_ACCESS_TOKEN = "oauth_access_token"
+        private const val KEY_OAUTH_REFRESH_TOKEN = "oauth_refresh_token"
+        private const val KEY_OAUTH_EXPIRES_AT = "oauth_expires_at"
+        private const val KEY_PENDING_PKCE_VERIFIER = "pending_pkce_verifier"
         private const val KEY_USER_ID = "user_id"
+        private const val KEY_USER_NAME = "session_user_name"
         private const val KEY_REVEAL_R18 = "reveal_r18"
         private const val KEY_R18_POLICY = "r18_policy"
         private const val KEY_R18G_POLICY = "r18g_policy"
@@ -792,6 +1082,34 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_READER_SHOW_RUBY = "reader_show_ruby"
         private const val KEY_VIEWER_VERTICAL = "viewer_vertical"
         private const val KEY_DEVELOPER_MODE = "developer_mode"
+        private const val KEY_SHOW_FOLLOWING_AUTHOR_WORKS = "show_following_author_works"
+        private const val KEY_NOTIF_FOLLOWED_YOU = "notif_followed_you"
+        private const val KEY_NOTIF_MYPIXIV_APPROVED = "notif_mypixiv_approved"
+        private const val KEY_NOTIF_FOLLOWING_WORKS = "notif_following_works"
+        private const val KEY_NOTIF_SERIES_UPDATES = "notif_series_updates"
+        private const val KEY_NOTIF_PIXIVISION = "notif_pixivision"
+        private const val KEY_NOTIF_DOWNLOAD = "notif_download"
+        private const val KEY_NOTIF_APP_UPDATE = "notif_app_update"
+        private const val KEY_AUTO_FOLLOW_ON_BOOKMARK = "auto_follow_on_bookmark"
+        private const val KEY_AUTO_DOWNLOAD_ON_BOOKMARK = "auto_download_on_bookmark"
+        private const val KEY_AUTO_BOOKMARK_ON_DOWNLOAD = "auto_bookmark_on_download"
+        private const val KEY_DEFAULT_PRIVATE_FOLLOW = "default_private_follow"
+        private const val KEY_DEFAULT_PRIVATE_BOOKMARK = "default_private_bookmark"
+        private const val KEY_BOOKMARKS_WATERFALL = "bookmarks_waterfall"
+        private const val KEY_BOOKMARKS_CATEGORY_MASK = "bookmarks_category_mask"
+        private const val KEY_HOME_RECOMMENDED_FILTER = "home_recommended_filter"
+        private const val KEY_HOME_RANKING_TAB = "home_ranking_tab"
+        private const val KEY_HOME_FOLLOWING_FILTER = "home_following_filter"
+        private const val KEY_SEARCH_SORT_ORDER = "search_sort_order"
+        private const val KEY_SEARCH_RATING_FILTER = "search_rating_filter"
+        private const val KEY_SEARCH_HISTORY_FILTER = "search_history_filter"
+        private const val KEY_HISTORY_FILTER = "history_filter"
+        private const val KEY_DOWNLOAD_HISTORY_FILTER = "download_history_filter"
+        const val KEY_NOTIF_SEEN_FOLLOWERS = "notif_seen_followers"
+        const val KEY_NOTIF_SEEN_MYPIXIV = "notif_seen_mypixiv"
+        const val KEY_NOTIF_SEEN_FOLLOW_WORKS = "notif_seen_follow_works"
+        const val KEY_NOTIF_SEEN_SERIES_EPISODES = "notif_seen_series_episodes"
+        const val KEY_NOTIF_SEEN_PIXIVISION = "notif_seen_pixivision"
         private const val MAX_HISTORY = 60
         private const val MAX_DOWNLOAD_HISTORY = 200
         const val MIN_DOWNLOAD_CONCURRENCY = 1

@@ -225,6 +225,7 @@ import moe.huiguang.pixiv.design.components.LabeledToolbarItem
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
+import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.SecondaryButton
 import moe.huiguang.pixiv.design.components.SwitchSettingItem
@@ -375,7 +376,7 @@ fun ReaderScreen(
                     }
                     error = null
                 } else if (novel == null) {
-                    error = err.message ?: resources.getString(R.string.error_load_failed)
+                    error = formatUiError(err, resources)
                 }
             }
     }

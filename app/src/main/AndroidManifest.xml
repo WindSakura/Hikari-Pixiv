@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
@@ -14,6 +18,9 @@
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="http" />
+        </intent>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
     </queries>
 
@@ -55,9 +62,16 @@
             android:name=".nav.ExternalLinkActivity"
             android:configChanges="locale|layoutDirection|orientation|screenSize|screenLayout|smallestScreenSize"
             android:excludeFromRecents="true"
-            android:exported="false"
+            android:exported="true"
             android:noHistory="true"
-            android:theme="@style/Theme.Hikari.Translucent" />
+            android:theme="@style/Theme.Hikari.Translucent">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pixiv" />
+            </intent-filter>
+        </activity>
 
         <activity-alias
             android:name=".nav.ExternalProcessTextAlias"
@@ -72,14 +86,16 @@
             </intent-filter>
         </activity-alias>
 
-        <activity-alias
-            android:name=".nav.ExternalAppLinkAlias"
+        <activity
+            android:name=".nav.ExternalWebLinkActivity"
+            android:configChanges="locale|layoutDirection|orientation|screenSize|screenLayout|smallestScreenSize"
             android:enabled="true"
+            android:excludeFromRecents="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
-            android:label="@string/app_name"
-            android:targetActivity=".nav.ExternalLinkActivity">
-            <intent-filter>
+            android:noHistory="true"
+            android:theme="@style/Theme.Hikari.Translucent">
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
@@ -88,10 +104,9 @@
                 <data android:host="www.pixiv.net" />
                 <data android:host="pixiv.net" />
                 <data android:host="touch.pixiv.net" />
-                <data android:pathPrefix="/" />
             </intent-filter>
 
-            <intent-filter>
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
@@ -99,10 +114,9 @@
                 <data android:scheme="https" />
                 <data android:host="pixiv.me" />
                 <data android:host="www.pixiv.me" />
-                <data android:pathPrefix="/" />
             </intent-filter>
 
-            <intent-filter>
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
@@ -110,16 +124,8 @@
                 <data android:scheme="https" />
                 <data android:host="www.pixivision.net" />
                 <data android:host="pixivision.net" />
-                <data android:pathPrefix="/" />
             </intent-filter>
-
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="pixiv" />
-            </intent-filter>
-        </activity-alias>
+        </activity>
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -130,6 +136,11 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
     </application>
 
 </manifest>

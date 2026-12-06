@@ -122,6 +122,7 @@ import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
 import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
+import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.TabActionBar
 import moe.huiguang.pixiv.design.components.UserCard
@@ -167,9 +168,34 @@ fun SearchResultsScreen(
     val settingsState by settings.state.collectAsState()
     val overscroll = rememberCouiOverscrollEffect()
     val scope = rememberCoroutineScope()
-    var sortOrder by rememberSaveable { mutableStateOf(SearchSortOrder.NEWEST) }
-    var ratingFilter by rememberSaveable { mutableStateOf(SearchRatingFilter.ALL) }
+    var sortOrder by rememberSaveable { mutableStateOf(settingsState.searchSortOrder) }
+    var ratingFilter by rememberSaveable { mutableStateOf(settingsState.searchRatingFilter) }
     var optionsMenuOpen by remember { mutableStateOf(false) }
+
+    fun applySortOrRatingMenuOption(value: Int) {
+        when (value) {
+            10 -> {
+                sortOrder = SearchSortOrder.NEWEST
+                settings.setSearchSortOrder(SearchSortOrder.NEWEST)
+            }
+            11 -> {
+                sortOrder = SearchSortOrder.OLDEST
+                settings.setSearchSortOrder(SearchSortOrder.OLDEST)
+            }
+            20 -> {
+                ratingFilter = SearchRatingFilter.ALL
+                settings.setSearchRatingFilter(SearchRatingFilter.ALL)
+            }
+            21 -> {
+                ratingFilter = SearchRatingFilter.SAFE
+                settings.setSearchRatingFilter(SearchRatingFilter.SAFE)
+            }
+            22 -> {
+                ratingFilter = SearchRatingFilter.R18
+                settings.setSearchRatingFilter(SearchRatingFilter.R18)
+            }
+        }
+    }
     val cacheKey = "${mode.name}|${sortOrder.name}|${ratingFilter.name}|$query"
     val cached = remember(cacheKey) { cache.get(cacheKey) }
 
@@ -266,7 +292,7 @@ fun SearchResultsScreen(
                 throw e
             } catch (e: Throwable) {
                 if (cacheKey == keyAtStart) {
-                    error = e.message ?: resources.getString(R.string.error_search_failed)
+                    error = formatUiError(e, resources, R.string.error_search_failed)
                 }
             } finally {
                 if (cacheKey == keyAtStart) {
@@ -302,7 +328,7 @@ fun SearchResultsScreen(
                 throw e
             } catch (e: Throwable) {
                 if (cacheKey == keyAtStart) {
-                    userError = e.message ?: resources.getString(R.string.error_search_failed)
+                    userError = formatUiError(e, resources, R.string.error_search_failed)
                 }
             } finally {
                 if (cacheKey == keyAtStart) {
@@ -705,11 +731,7 @@ fun SearchResultsScreen(
                     optionsMenuOpen = false
                     when (item.value) {
                         in 0..2 -> scope.launch { keywordPagerState.animateScrollToPage(item.value) }
-                        10 -> sortOrder = SearchSortOrder.NEWEST
-                        11 -> sortOrder = SearchSortOrder.OLDEST
-                        20 -> ratingFilter = SearchRatingFilter.ALL
-                        21 -> ratingFilter = SearchRatingFilter.SAFE
-                        22 -> ratingFilter = SearchRatingFilter.R18
+                        else -> applySortOrRatingMenuOption(item.value)
                     }
                 },
             )
@@ -774,11 +796,7 @@ fun SearchResultsScreen(
                                         selectedTagTab = item.value
                                         scope.launch { tagPagerState.animateScrollToPage(item.value) }
                                     }
-                                    10 -> sortOrder = SearchSortOrder.NEWEST
-                                    11 -> sortOrder = SearchSortOrder.OLDEST
-                                    20 -> ratingFilter = SearchRatingFilter.ALL
-                                    21 -> ratingFilter = SearchRatingFilter.SAFE
-                                    22 -> ratingFilter = SearchRatingFilter.R18
+                                    else -> applySortOrRatingMenuOption(item.value)
                                 }
                             },
                         )

@@ -56,9 +56,117 @@ class StoreTest {
         val kv = InMemoryKeyValueStore()
         val store = SettingsStore(kv)
         store.saveSession("PHPSESSID=abc", "12345")
+        store.setSessionUserName("silorny")
+        assertEquals("silorny", store.current.sessionUserName)
+        assertEquals("silorny", SettingsStore(kv).current.sessionUserName)
+        store.logout()
+        assertNull(store.current.session)
+        assertEquals("", store.current.sessionUserName)
+        assertNull(SettingsStore(kv).current.session)
+        assertEquals("", SettingsStore(kv).current.sessionUserName)
+    }
+
+    @Test
+    fun `oauth session and pkce verifier persist and clear on logout`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        store.savePendingPkceVerifier("verifier_xyz_123")
+        assertEquals("verifier_xyz_123", store.peekPendingPkceVerifier())
+
+        store.saveOAuthSession(
+            accessToken = "acc_123",
+            refreshToken = "ref_456",
+            expiresAtMillis = 9_999_999L,
+            userId = "987654",
+        )
+        assertNull(store.peekPendingPkceVerifier())
+
+        val reloaded = SettingsStore(kv).current.session
+        assertNotNull(reloaded)
+        assertTrue(reloaded!!.isOAuth)
+        assertEquals("acc_123", reloaded.accessToken)
+        assertEquals("ref_456", reloaded.refreshToken)
+        assertEquals(9_999_999L, reloaded.expiresAtMillis)
+        assertEquals("987654", reloaded.userId)
+
         store.logout()
         assertNull(store.current.session)
         assertNull(SettingsStore(kv).current.session)
+    }
+
+    @Test
+    fun `showFollowingAuthorWorks defaults to true and persists updates`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        assertEquals(true, store.current.showFollowingAuthorWorks)
+
+        store.setShowFollowingAuthorWorks(false)
+        assertEquals(false, store.current.showFollowingAuthorWorks)
+        assertEquals(false, SettingsStore(kv).current.showFollowingAuthorWorks)
+    }
+
+    @Test
+    fun `notification toggles persist and baselines collect unseen ids cleanly`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        assertTrue(store.current.notifFollowedYou)
+        assertTrue(store.current.notifMyPixivApproved)
+        assertTrue(store.current.notifFollowingWorks)
+        assertTrue(store.current.notifSeriesUpdates)
+        assertTrue(store.current.notifPixivision)
+        assertTrue(store.current.notifDownload)
+        assertTrue(store.current.notifAppUpdate)
+        assertFalse(store.current.autoFollowOnBookmark)
+        assertFalse(store.current.autoDownloadOnBookmark)
+        assertFalse(store.current.autoBookmarkOnDownload)
+
+        store.setNotifFollowedYou(false)
+        store.setNotifMyPixivApproved(false)
+        store.setNotifFollowingWorks(false)
+        store.setNotifSeriesUpdates(false)
+        store.setNotifPixivision(false)
+        store.setNotifDownload(false)
+        store.setNotifAppUpdate(false)
+        store.setAutoFollowOnBookmark(true)
+        store.setAutoDownloadOnBookmark(true)
+        store.setAutoBookmarkOnDownload(true)
+
+        val reloaded = SettingsStore(kv).current
+        assertFalse(reloaded.notifFollowedYou)
+        assertFalse(reloaded.notifMyPixivApproved)
+        assertFalse(reloaded.notifFollowingWorks)
+        assertFalse(reloaded.notifSeriesUpdates)
+        assertFalse(reloaded.notifPixivision)
+        assertFalse(reloaded.notifDownload)
+        assertFalse(reloaded.notifAppUpdate)
+        assertFalse(reloaded.anyPixivNotificationEnabled)
+        assertTrue(reloaded.autoFollowOnBookmark)
+        assertTrue(reloaded.autoDownloadOnBookmark)
+        assertTrue(reloaded.autoBookmarkOnDownload)
+
+        // First call seeds baseline silently; second call returns only unseen IDs
+        assertTrue(
+            store.collectUnseenIdsAndUpdate(
+                SettingsStore.KEY_NOTIF_SEEN_FOLLOWERS,
+                listOf("10", "11"),
+            ).isEmpty(),
+        )
+        assertEquals(
+            listOf("12"),
+            store.collectUnseenIdsAndUpdate(
+                SettingsStore.KEY_NOTIF_SEEN_FOLLOWERS,
+                listOf("12", "10"),
+            ),
+        )
+
+        store.logout()
+        // Baseline cleared after logout -> next poll seeds silently again
+        assertTrue(
+            store.collectUnseenIdsAndUpdate(
+                SettingsStore.KEY_NOTIF_SEEN_FOLLOWERS,
+                listOf("12"),
+            ).isEmpty(),
+        )
     }
 
     @Test
@@ -292,6 +400,61 @@ class StoreTest {
         assertEquals(
             moe.huiguang.pixiv.data.media.DownloadFolderRule.BY_ARTIST_WORK,
             SettingsStore(InMemoryKeyValueStore()).current.downloadFolderRule,
+        )
+    }
+
+    @Test
+    fun `series notif, privacy defaults, and menu selections persist across reloads`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        assertTrue(store.current.notifSeriesUpdates)
+        assertFalse(store.current.defaultPrivateFollow)
+        assertFalse(store.current.defaultPrivateBookmark)
+        assertFalse(store.current.bookmarksWaterfall)
+        assertEquals(7, store.current.bookmarksCategoryMask)
+
+        store.setNotifSeriesUpdates(false)
+        store.setDefaultPrivateFollow(true)
+        store.setDefaultPrivateBookmark(true)
+        store.setBookmarksWaterfall(true)
+        store.setBookmarksCategoryMask(3)
+        store.setBookmarksCategoryMask(0) // Invalid empty mask ignored.
+        store.setHomeRecommendedFilter(5)
+        store.setHomeRankingTab(4)
+        store.setHomeFollowingFilter(2)
+        store.setSearchSortOrder(moe.huiguang.pixiv.data.model.SearchSortOrder.OLDEST)
+        store.setSearchRatingFilter(moe.huiguang.pixiv.data.model.SearchRatingFilter.SAFE)
+        store.setSearchHistoryFilter(2)
+        store.setHistoryFilter(3)
+        store.setDownloadHistoryFilter(1)
+
+        val reloaded = SettingsStore(kv).current
+        assertFalse(reloaded.notifSeriesUpdates)
+        assertTrue(reloaded.defaultPrivateFollow)
+        assertTrue(reloaded.defaultPrivateBookmark)
+        assertTrue(reloaded.bookmarksWaterfall)
+        assertEquals(3, reloaded.bookmarksCategoryMask)
+        assertEquals(5, reloaded.homeRecommendedFilter)
+        assertEquals(4, reloaded.homeRankingTab)
+        assertEquals(2, reloaded.homeFollowingFilter)
+        assertEquals(moe.huiguang.pixiv.data.model.SearchSortOrder.OLDEST, reloaded.searchSortOrder)
+        assertEquals(moe.huiguang.pixiv.data.model.SearchRatingFilter.SAFE, reloaded.searchRatingFilter)
+        assertEquals(2, reloaded.searchHistoryFilter)
+        assertEquals(3, reloaded.historyFilter)
+        assertEquals(1, reloaded.downloadHistoryFilter)
+
+        store.collectUnseenIdsAndUpdate(SettingsStore.KEY_NOTIF_SEEN_SERIES_EPISODES, listOf("novel_700_889"))
+        assertEquals(
+            listOf("novel_700_890"),
+            store.collectUnseenIdsAndUpdate(
+                SettingsStore.KEY_NOTIF_SEEN_SERIES_EPISODES,
+                listOf("novel_700_890", "novel_700_889"),
+            ),
+        )
+        store.clearNotificationBaselines()
+        assertTrue(
+            store.collectUnseenIdsAndUpdate(SettingsStore.KEY_NOTIF_SEEN_SERIES_EPISODES, listOf("novel_700_890"))
+                .isEmpty(),
         )
     }
 

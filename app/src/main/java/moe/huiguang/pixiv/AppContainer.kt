@@ -12,18 +12,37 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import coil3.size.Precision
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import okio.Path.Companion.toOkioPath
 import moe.huiguang.pixiv.data.media.DownloadManager
+import moe.huiguang.pixiv.data.media.DownloadPageTarget
 import moe.huiguang.pixiv.data.media.DownloadTaskStatus
+import moe.huiguang.pixiv.data.media.DownloadWorkRequest
 import moe.huiguang.pixiv.data.media.ImageDownloader
+import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.NovelBlocks
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.PixivOAuthClient
+import moe.huiguang.pixiv.data.repo.EngagementEvent
+import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
+import moe.huiguang.pixiv.data.search.OAuthCallbackResult
+import moe.huiguang.pixiv.data.store.FavoriteEntry
 import moe.huiguang.pixiv.data.store.FavoriteStore
 import moe.huiguang.pixiv.data.store.HomeFeedCache
 import moe.huiguang.pixiv.data.store.ReadingStore
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.data.store.SharedPreferencesStore
+import java.util.concurrent.ConcurrentHashMap
+import moe.huiguang.pixiv.notifications.DownloadForegroundWorker
+import moe.huiguang.pixiv.notifications.HikariNotificationManager
+import moe.huiguang.pixiv.notifications.PixivNotificationPollWorker
 import moe.huiguang.pixiv.ui.bookmarks.BookmarksCache
 import moe.huiguang.pixiv.ui.detail.ArtworkCache
 import moe.huiguang.pixiv.ui.novel.NovelCache
@@ -48,28 +67,17 @@ class AppContainer(context: Context) {
     val settings: SettingsStore = SettingsStore(mainStore)
     val reading: ReadingStore = ReadingStore(SharedPreferencesStore(readingPrefs))
 
-    val api: PixivApi = PixivApi(debugLogging = BuildConfig.DEBUG)
+    val oauthClient: PixivOAuthClient = PixivOAuthClient()
+    val api: PixivApi = PixivApi(debugLogging = BuildConfig.DEBUG, oauthClient = oauthClient)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val downloads: ImageDownloader = ImageDownloader(
         client = api.client,
         downloadTreeUriProvider = { settings.current.downloadTreeUri },
     )
-    val downloadManager: DownloadManager = DownloadManager(
-        context = app,
-        downloader = downloads,
-        settings = settings,
-        onTaskTerminal = { snapshot ->
-            val msgRes = if (snapshot.status == DownloadTaskStatus.COMPLETED) {
-                R.string.download_toast_success
-            } else {
-                R.string.download_toast_failed
-            }
-            mainHandler.post {
-                Toast.makeText(app, app.getString(msgRes), Toast.LENGTH_SHORT).show()
-            }
-        },
-    )
+    lateinit var downloadManager: DownloadManager
+        private set
 
     /** Keeps the last few search result pages so rotation never refetches them. */
     val searchCache: SearchResultsCache = SearchResultsCache()
@@ -90,10 +98,18 @@ class AppContainer(context: Context) {
     val favorites: FavoriteStore = FavoriteStore(SharedPreferencesStore(mainPrefs))
 
     /** Single write gateway for follow/bookmark actions with optimistic UI & rollback. */
-    val engagement: EngagementRepository = EngagementRepository(api, favorites)
+    val engagement: EngagementRepository = EngagementRepository(
+        api = api,
+        favorites = favorites,
+        defaultPrivateFollowProvider = { settings.current.defaultPrivateFollow },
+        defaultPrivateBookmarkProvider = { settings.current.defaultPrivateBookmark },
+    )
 
     /** Recently opened novels, shared by the detail page and the reader. */
     val novelCache: NovelCache = NovelCache()
+
+    /** Coordinates OAuth2 `pixiv://account/login` callbacks back to [moe.huiguang.pixiv.ui.login.LoginScreen]. */
+    val oauthCallbackRelay: OAuthCallbackRelay = OAuthCallbackRelay()
 
     /** Coil shares the API client, which is what makes `i.pximg.net` accept us. */
     val imageLoader: ImageLoader = ImageLoader.Builder(app)
@@ -117,6 +133,164 @@ class AppContainer(context: Context) {
         .crossfade(false)
         .build()
 
+    private val autoDownloadSuppressionKeys = ConcurrentHashMap.newKeySet<String>()
+
+    val notifications: HikariNotificationManager = HikariNotificationManager(
+        context = app,
+        imageLoader = imageLoader,
+    )
+
+    init {
+        val currentSession = settings.current.session
+        if (currentSession != null && settings.current.sessionUserName.isBlank()) {
+            appScope.launch {
+                runCatching { api.user(currentSession.userId)?.name }
+                    .getOrNull()
+                    ?.let(settings::setSessionUserName)
+            }
+        }
+        downloadManager = DownloadManager(
+            context = app,
+            downloader = downloads,
+            settings = settings,
+            onTaskEnqueued = { req ->
+                if (settings.current.notifDownload) {
+                    runCatching { DownloadForegroundWorker.enqueue(app) }
+                }
+                handleAutoBookmarkOnDownload(req)
+            },
+            onTaskTerminal = { snapshot ->
+                val msgRes = if (snapshot.status == DownloadTaskStatus.COMPLETED) {
+                    R.string.download_toast_success
+                } else {
+                    R.string.download_toast_failed
+                }
+                mainHandler.post {
+                    Toast.makeText(app, app.getString(msgRes), Toast.LENGTH_SHORT).show()
+                }
+                if (settings.current.notifDownload) {
+                    appScope.launch {
+                        notifications.postDownloadTerminalNotification(snapshot)
+                    }
+                }
+            },
+        )
+        appScope.launch {
+            engagement.events.collect { event ->
+                if (event is EngagementEvent.Succeeded && event.active &&
+                    (event.kind == EngagementKind.ILLUST || event.kind == EngagementKind.NOVEL)
+                ) {
+                    handlePostBookmarkAutomation(event)
+                }
+            }
+        }
+    }
+
+    private fun handleAutoBookmarkOnDownload(req: DownloadWorkRequest) {
+        val state = settings.current
+        if (!state.autoBookmarkOnDownload || state.session == null) return
+        val key = "${req.kind}:${req.workId}"
+        if (autoDownloadSuppressionKeys.remove(key)) return
+        val novel = req.kind == HistoryEntry.KIND_NOVEL
+        if (engagement.isBookmarked(req.workId, novel)) return
+        engagement.ensureBookmarked(
+            FavoriteEntry(
+                id = req.workId,
+                title = req.title,
+                thumbUrl = req.thumbUrl,
+                userName = req.userName,
+                userId = req.userId,
+                kind = if (novel) "novel" else "illust",
+                illustType = req.illustType,
+                savedAt = System.currentTimeMillis(),
+            ),
+            fromAutoDownload = true,
+        )
+    }
+
+    private fun handlePostBookmarkAutomation(event: EngagementEvent.Succeeded) {
+        val state = settings.current
+        if (state.autoFollowOnBookmark && event.userId.isNotBlank()) {
+            engagement.ensureFollowed(event.userId)
+        }
+        if (!state.autoDownloadOnBookmark || event.fromAutoDownload) return
+        val isNovel = event.kind == EngagementKind.NOVEL
+        val activeReq = downloadManager.currentTask.value?.request
+        if (activeReq != null && activeReq.workId == event.id &&
+            (activeReq.kind == HistoryEntry.KIND_NOVEL) == isNovel
+        ) {
+            return
+        }
+        appScope.launch {
+            val req: DownloadWorkRequest? = if (isNovel) {
+                if (downloadManager.loadOfflineNovel(event.id) != null) return@launch
+                val detail = novelCache.get(event.id)
+                    ?: runCatching { api.novel(event.id) }.getOrNull()
+                    ?: return@launch
+                val body = NovelBlocks.toPlainText(
+                    NovelBlocks.build(detail.content, detail.embeddedImages),
+                )
+                val header = buildString {
+                    append(detail.title).append('\n')
+                    append(app.getString(R.string.novel_export_author_line, detail.userName)).append('\n')
+                    append(PixivApi.NOVEL_PAGE_URL).append(detail.id).append("\n\n")
+                }
+                DownloadWorkRequest(
+                    workId = detail.id,
+                    kind = HistoryEntry.KIND_NOVEL,
+                    illustType = 0,
+                    title = detail.title,
+                    userName = detail.userName,
+                    userId = detail.userId,
+                    thumbUrl = detail.coverUrl,
+                    xRestrict = detail.xRestrict,
+                    aiType = detail.aiType,
+                    typeLabel = app.getString(R.string.filter_novel),
+                    items = listOf(DownloadPageTarget.TextFile(0, header + body)),
+                    offlineNovel = detail,
+                )
+            } else {
+                if (downloadManager.loadOfflineIllust(event.id) != null) return@launch
+                val cached = artworkCache.get(event.id)
+                val detail = cached?.detail
+                    ?: runCatching { api.illust(event.id) }.getOrNull()
+                    ?: return@launch
+                val pages = cached?.pages?.takeIf { it.isNotEmpty() }
+                    ?: runCatching { api.illustPages(event.id) }.getOrNull()
+                    ?: return@launch
+                if (pages.isEmpty()) return@launch
+                val typeLabel = app.getString(
+                    when (detail.illustType) {
+                        1 -> R.string.filter_manga
+                        2 -> R.string.work_type_ugoira
+                        else -> R.string.filter_illust
+                    },
+                )
+                DownloadWorkRequest(
+                    workId = detail.id,
+                    kind = HistoryEntry.KIND_ILLUST,
+                    illustType = detail.illustType,
+                    title = detail.title,
+                    userName = detail.userName,
+                    userId = detail.userId,
+                    thumbUrl = detail.thumbUrl,
+                    xRestrict = detail.xRestrict,
+                    aiType = detail.aiType,
+                    typeLabel = typeLabel,
+                    items = pages.mapIndexed { index, page ->
+                        DownloadPageTarget.RemoteImage(index, page.originalUrl)
+                    },
+                    offlineIllust = detail,
+                    offlinePages = pages,
+                )
+            }
+            if (req != null) {
+                autoDownloadSuppressionKeys.add("${req.kind}:${req.workId}")
+                downloadManager.enqueue(req)
+            }
+        }
+    }
+
     /** Drops in-memory/disk caches but keeps session, settings, history and favourites. */
     fun clearCaches() {
         bookmarksCache.clear()
@@ -130,10 +304,12 @@ class AppContainer(context: Context) {
     /** Clears stored session, WebView cookies/storage, and session-scoped caches. */
     fun logout() {
         settings.logout()
+        PixivNotificationPollWorker.syncSchedule(app, enabled = settings.current.notifPixivision)
         favorites.clear()
         engagement.clear()
         api.clearCsrfCache()
         api.clearSeriesCache()
+        oauthCallbackRelay.consume()
         selfProfileCache.clear()
         bookmarksCache.clear()
         artworkCache.clear()
@@ -155,5 +331,28 @@ class AppContainer(context: Context) {
     private companion object {
         const val PREFS_MAIN = "huiguang"
         const val PREFS_READING = "huiguang_reading"
+    }
+}
+
+/**
+ * In-process handoff from `ExternalLinkActivity` (`pixiv://account/login?...`)
+ * back to `LoginScreen`, keeping the latest unconsumed callback across
+ * Custom Tabs dismissal.
+ */
+class OAuthCallbackRelay {
+    private val _pending = MutableStateFlow<OAuthCallbackResult?>(null)
+    val pending: StateFlow<OAuthCallbackResult?> = _pending.asStateFlow()
+
+    @Volatile
+    var loginScreenActive: Boolean = false
+
+    fun deliver(result: OAuthCallbackResult) {
+        _pending.value = result
+    }
+
+    fun consume(): OAuthCallbackResult? {
+        val current = _pending.value
+        if (current != null) _pending.value = null
+        return current
     }
 }

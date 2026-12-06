@@ -33,6 +33,7 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.data.net.isTimeoutThrowable
 
 /**
  * Image with a visible failure state: a tapped area that re-requests the URL
@@ -78,6 +79,7 @@ fun RetryableImage(
     val context = LocalContext.current
     var attempt by remember(url) { mutableIntStateOf(0) }
     var isError by remember(url, attempt) { mutableStateOf(false) }
+    var isTimedOut by remember(url, attempt) { mutableStateOf(false) }
     val sizeResolver = if (constrainToBounds && maxDecodeSizePx <= 0) rememberConstraintsSizeResolver() else null
     val request = remember(context, url, attempt, sizeResolver, allowRgb565, maxDecodeSizePx) {
         ImageRequest.Builder(context)
@@ -110,6 +112,7 @@ fun RetryableImage(
         contentScale = contentScale,
         onSuccess = { success ->
             if (isError) isError = false
+            if (isTimedOut) isTimedOut = false
             val intrinsic = success.painter.intrinsicSize
             if (intrinsic.width > 0f && intrinsic.height > 0f &&
                 intrinsic.width.isFinite() && intrinsic.height.isFinite()
@@ -117,7 +120,10 @@ fun RetryableImage(
                 onIntrinsicAspectRatio?.invoke(intrinsic.width / intrinsic.height)
             }
         },
-        onError = { if (!isError) isError = true },
+        onError = { errState ->
+            isTimedOut = isTimeoutThrowable(errState.result.throwable)
+            if (!isError) isError = true
+        },
     )
     Box(
         modifier = modifier.let { if (sizeResolver != null) it.then(sizeResolver) else it },
@@ -135,12 +141,13 @@ fun RetryableImage(
                     .background(placeholder)
                     .clickable {
                         isError = false
+                        isTimedOut = false
                         attempt++
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = stringResource(R.string.image_retry),
+                    text = stringResource(if (isTimedOut) R.string.image_timeout_retry else R.string.image_retry),
                     kind = CouiTextKind.ItemSummary,
                     color = if (darkPlaceholder) {
                         Color(0xFFBBBBBB)

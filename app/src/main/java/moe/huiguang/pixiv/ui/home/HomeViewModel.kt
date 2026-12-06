@@ -1,6 +1,5 @@
 package moe.huiguang.pixiv.ui.home
 
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -13,7 +12,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import moe.huiguang.pixiv.BuildConfig
 import moe.huiguang.pixiv.data.model.HomeFeed
 import moe.huiguang.pixiv.data.model.RankingMode
 import moe.huiguang.pixiv.data.model.SearchCategory
@@ -21,6 +19,7 @@ import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.store.HomeFeedCache
+import moe.huiguang.pixiv.design.components.formatThrowableMarker
 
 sealed interface HomeUiState {
     data object Loading : HomeUiState
@@ -57,6 +56,9 @@ class HomeViewModel(
 
     private val _loadMoreErrors = MutableStateFlow<Set<Pair<Int, Int>>>(emptySet())
     val loadMoreErrors: StateFlow<Set<Pair<Int, Int>>> = _loadMoreErrors.asStateFlow()
+
+    private val _loadMoreErrorMessages = MutableStateFlow<Map<Pair<Int, Int>, String>>(emptyMap())
+    val loadMoreErrorMessages: StateFlow<Map<Pair<Int, Int>, String>> = _loadMoreErrorMessages.asStateFlow()
 
     private val _endReached = MutableStateFlow<Set<Pair<Int, Int>>>(emptySet())
     val endReached: StateFlow<Set<Pair<Int, Int>>> = _endReached.asStateFlow()
@@ -191,6 +193,7 @@ class HomeViewModel(
         _rankingBuckets.value = emptyMap()
         _rankingErrors.value = emptyMap()
         _loadMoreErrors.value = emptySet()
+        _loadMoreErrorMessages.value = emptyMap()
         _endReached.value = emptySet()
     }
 
@@ -214,18 +217,12 @@ class HomeViewModel(
             runCatching { api.homeSectionMore(section = 1, category = tab, page = 1) }
                 .onSuccess { fetched ->
                     val unique = fetched.distinctBy { it.category to it.id }
-                    if (BuildConfig.DEBUG) {
-                        Log.d("HikariHome", "ranking tab=$tab page=1 count=${unique.size}")
-                    }
                     _rankingBuckets.value = _rankingBuckets.value + (tab to unique)
                     pageByBucket[bucket] = 1
                     if (unique.isEmpty()) _endReached.value = _endReached.value + bucket
                 }
                 .onFailure { e ->
-                    if (BuildConfig.DEBUG) {
-                        Log.w("HikariHome", "ranking tab=$tab failed", e)
-                    }
-                    _rankingErrors.value = _rankingErrors.value + (tab to (e.message ?: e.javaClass.simpleName))
+                    _rankingErrors.value = _rankingErrors.value + (tab to formatThrowableMarker(e))
                 }
             _loadingMore.value = _loadingMore.value - bucket
         }
@@ -243,6 +240,7 @@ class HomeViewModel(
         }
 
         _loadMoreErrors.value = _loadMoreErrors.value - bucket
+        _loadMoreErrorMessages.value = _loadMoreErrorMessages.value - bucket
         val nextPage = (pageByBucket[bucket] ?: 1) + 1
         _loadingMore.value = _loadingMore.value + bucket
 
@@ -273,6 +271,7 @@ class HomeViewModel(
                 }.onFailure {
                     if (it is CancellationException) throw it
                     _loadMoreErrors.value = _loadMoreErrors.value + bucket
+                    _loadMoreErrorMessages.value = _loadMoreErrorMessages.value + (bucket to formatThrowableMarker(it))
                 }
             } else {
                 val showIllust = (category and HOME_FILTER_ILLUST) != 0
@@ -344,6 +343,7 @@ class HomeViewModel(
                 }.onFailure {
                     if (it is CancellationException) throw it
                     _loadMoreErrors.value = _loadMoreErrors.value + bucket
+                    _loadMoreErrorMessages.value = _loadMoreErrorMessages.value + (bucket to formatThrowableMarker(it))
                 }
             }
             _loadingMore.value = _loadingMore.value - bucket
@@ -413,7 +413,7 @@ class HomeViewModel(
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 if (_state.value !is HomeUiState.Content) {
-                    _state.value = HomeUiState.Error(error.message.orEmpty())
+                    _state.value = HomeUiState.Error(formatThrowableMarker(error))
                 }
             }
             inFlight = false

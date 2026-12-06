@@ -1,23 +1,56 @@
 package moe.huiguang.pixiv.ui.dev
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.data.media.DownloadPageTarget
+import moe.huiguang.pixiv.data.media.DownloadTaskSnapshot
+import moe.huiguang.pixiv.data.media.DownloadTaskStatus
+import moe.huiguang.pixiv.data.media.DownloadWorkRequest
+import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.components.NextChevron
+import moe.huiguang.pixiv.nav.Route
+import moe.huiguang.pixiv.notifications.GroupedWorkSummaryItem
+import moe.huiguang.pixiv.notifications.HikariNotificationManager
+import moe.huiguang.pixiv.notifications.WorkUpdateNotice
 import moe.huiguang.pixiv.ui.settings.SettingsSubpageScaffold
 
 private data class DevMockPageSpec(
@@ -42,21 +75,347 @@ private val DEV_MOCK_PAGES = listOf(
 
 /**
  * Developer options screen unlocked by tapping the About version row 5 times.
- * Lists completely offline simulated UI previews powered by procedural vector artwork.
+ * Lists completely offline simulated UI previews and background notification
+ * style test cases.
  */
+@SuppressLint("MissingPermission")
 @Composable
 fun DeveloperOptionsScreen(
     settings: SettingsStore,
+    notifications: HikariNotificationManager,
     onBack: () -> Unit,
     onOpenMockPage: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
     val colors = CouiPageDefaults.themeColors()
     val state by settings.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var notifGranted by remember { mutableStateOf(notifications.canPostNotifications()) }
+    var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        notifGranted = granted && notifications.canPostNotifications()
+        if (notifGranted) {
+            pendingAction?.invoke()
+        } else {
+            Toast.makeText(
+                context,
+                resources.getString(R.string.dev_notif_permission_needed),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+        pendingAction = null
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notifGranted = notifications.canPostNotifications()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun runWithNotificationPermission(action: () -> Unit) {
+        if (notifications.canPostNotifications()) {
+            action()
+        } else {
+            pendingAction = action
+            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    fun openSystemNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            data = Uri.fromParts("package", context.packageName, null)
+        }
+        runCatching { context.startActivity(intent) }
+    }
 
     SettingsSubpageScaffold(
         title = stringResource(R.string.dev_options_title),
         onBack = onBack,
     ) {
+        Group(title = stringResource(R.string.dev_group_notifications)) {
+            Item(
+                modifier = Modifier.defaultMinSize(minHeight = CouiPageDefaults.rowMinHeight + 2.dp),
+                contentPadding = PaddingValues(
+                    start = CouiPageDefaults.rowPadding,
+                    top = CouiPageDefaults.contentPadding + 2.dp,
+                    end = CouiPageDefaults.rowPadding,
+                    bottom = CouiPageDefaults.contentPadding,
+                ),
+                onClick = {
+                    if (notifGranted) {
+                        openSystemNotificationSettings()
+                    } else {
+                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                },
+                trailing = {
+                    Text(
+                        text = stringResource(
+                            if (notifGranted) R.string.dev_notif_perm_granted
+                            else R.string.dev_notif_perm_denied,
+                        ),
+                        kind = CouiTextKind.ItemValue,
+                        color = if (notifGranted) colors.summary else colors.accent,
+                    )
+                },
+                summary = {
+                    Text(
+                        text = stringResource(R.string.dev_notif_perm_summary),
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.summary,
+                    )
+                },
+            ) {
+                Text(
+                    text = stringResource(R.string.dev_notif_perm_title),
+                    kind = CouiTextKind.ItemTitle,
+                    color = colors.title,
+                )
+            }
+            Divider()
+            Item(
+                onClick = {
+                    runWithNotificationPermission {
+                        scope.launch {
+                            notifications.cancelNotification(HikariNotificationManager.NOTIFICATION_ID_WORK_SUMMARY)
+                            notifications.cancelNotification(9011)
+                            notifications.cancelNotification(9012)
+                            notifications.postWorkUpdateNotification(
+                                WorkUpdateNotice(
+                                    notificationId = 9001,
+                                    groupKey = HikariNotificationManager.GROUP_WORK_UPDATES,
+                                    authorId = "1001",
+                                    authorName = resources.getString(R.string.dev_notif_sample_author),
+                                    workId = "99001",
+                                    workKind = "illust",
+                                    workTitle = resources.getString(R.string.dev_mock_work_title_5),
+                                    summaryText = resources.getString(R.string.dev_notif_sample_single_sub),
+                                    fallbackThumb = notifications.createSampleWorkBitmap(0),
+                                    targetRoute = Route.DevMockPage("detail"),
+                                ),
+                            )
+                            Toast.makeText(
+                                context,
+                                resources.getString(R.string.dev_notif_sent_toast),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                },
+                trailing = { NextChevron() },
+                summary = {
+                    Text(
+                        text = stringResource(R.string.dev_notif_single_work_desc),
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.summary,
+                    )
+                },
+            ) {
+                Text(
+                    text = stringResource(R.string.dev_notif_single_work_title),
+                    kind = CouiTextKind.ItemTitle,
+                    color = colors.title,
+                )
+            }
+            Divider()
+            Item(
+                onClick = {
+                    runWithNotificationPermission {
+                        scope.launch {
+                            notifications.cancelNotification(9001)
+                            val author1 = resources.getString(R.string.dev_notif_sample_author)
+                            val author2 = resources.getString(R.string.dev_notif_sample_author_2)
+                            val work1 = resources.getString(R.string.dev_mock_work_title_1)
+                            val work2 = resources.getString(R.string.dev_mock_work_title_3)
+                            val sub = resources.getString(R.string.dev_notif_sample_single_sub)
+
+                            val samples = listOf(
+                                Triple(author1, "1001", work1),
+                                Triple(author2, "1002", work2),
+                            )
+                            samples.forEachIndexed { idx, (authorName, authorId, workTitle) ->
+                                notifications.postWorkUpdateNotification(
+                                    notice = WorkUpdateNotice(
+                                        notificationId = 9011 + idx,
+                                        groupKey = HikariNotificationManager.GROUP_WORK_UPDATES,
+                                        authorId = authorId,
+                                        authorName = authorName,
+                                        workId = "9910$idx",
+                                        workKind = "illust",
+                                        workTitle = workTitle,
+                                        summaryText = sub,
+                                        fallbackThumb = notifications.createSampleWorkBitmap(idx),
+                                        groupAlertBehavior = NotificationCompat.GROUP_ALERT_SUMMARY,
+                                        targetRoute = Route.DevMockPage("detail"),
+                                    ),
+                                    autoUpdateSummary = false,
+                                )
+                            }
+                            notifications.postGroupedWorkSummaryNotification(
+                                summaryId = HikariNotificationManager.NOTIFICATION_ID_WORK_SUMMARY,
+                                groupKey = HikariNotificationManager.GROUP_WORK_UPDATES,
+                                items = samples.map { (authorName, _, workTitle) ->
+                                    GroupedWorkSummaryItem(
+                                        authorName = authorName,
+                                        previewText = "$workTitle · $sub",
+                                    )
+                                },
+                                targetRoute = Route.Home,
+                            )
+                            Toast.makeText(
+                                context,
+                                resources.getString(R.string.dev_notif_sent_toast),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                },
+                trailing = { NextChevron() },
+                summary = {
+                    Text(
+                        text = stringResource(R.string.dev_notif_grouped_desc),
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.summary,
+                    )
+                },
+            ) {
+                Text(
+                    text = stringResource(R.string.dev_notif_grouped_title),
+                    kind = CouiTextKind.ItemTitle,
+                    color = colors.title,
+                )
+            }
+            Divider()
+            Item(
+                onClick = {
+                    runWithNotificationPermission {
+                        scope.launch {
+                            val compat = NotificationManagerCompat.from(context)
+                            val req = DownloadWorkRequest(
+                                workId = "998877",
+                                kind = HistoryEntry.KIND_ILLUST,
+                                illustType = 1,
+                                title = resources.getString(R.string.dev_mock_work_title_6),
+                                userName = resources.getString(R.string.dev_notif_sample_author),
+                                typeLabel = "manga",
+                                items = listOf(
+                                    DownloadPageTarget.RemoteImage(0, "https://example.invalid/p0.jpg"),
+                                    DownloadPageTarget.RemoteImage(1, "https://example.invalid/p1.jpg"),
+                                    DownloadPageTarget.RemoteImage(2, "https://example.invalid/p2.jpg"),
+                                ),
+                            )
+                            val total = req.items.size
+                            for (done in 1..total) {
+                                val progressSnap = DownloadTaskSnapshot(
+                                    id = "dev_dl_1",
+                                    request = req,
+                                    status = DownloadTaskStatus.DOWNLOADING,
+                                    completedIndices = (0 until done).toSet(),
+                                    progressFraction = done.toFloat() / total,
+                                    createdAt = System.currentTimeMillis(),
+                                )
+                                compat.notify(
+                                    HikariNotificationManager.NOTIFICATION_ID_DOWNLOAD_ACTIVE,
+                                    notifications.buildDownloadProgressNotification(progressSnap),
+                                )
+                                delay(450)
+                            }
+                            compat.cancel(HikariNotificationManager.NOTIFICATION_ID_DOWNLOAD_ACTIVE)
+                            notifications.postDownloadTerminalNotification(
+                                DownloadTaskSnapshot(
+                                    id = "dev_dl_1",
+                                    request = req,
+                                    status = DownloadTaskStatus.COMPLETED,
+                                    completedIndices = setOf(0, 1, 2),
+                                    progressFraction = 1f,
+                                    createdAt = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                    }
+                },
+                trailing = { NextChevron() },
+                summary = {
+                    Text(
+                        text = stringResource(R.string.dev_notif_download_desc),
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.summary,
+                    )
+                },
+            ) {
+                Text(
+                    text = stringResource(R.string.dev_notif_download_title),
+                    kind = CouiTextKind.ItemTitle,
+                    color = colors.title,
+                )
+            }
+            Divider()
+            Item(
+                onClick = {
+                    runWithNotificationPermission {
+                        notifications.postAppUpdateNotification(
+                            versionTag = "v0.2.2-dev",
+                            summary = resources.getString(R.string.dev_notif_update_sample_body),
+                        )
+                        Toast.makeText(
+                            context,
+                            resources.getString(R.string.dev_notif_sent_toast),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                trailing = { NextChevron() },
+                summary = {
+                    Text(
+                        text = stringResource(R.string.dev_notif_update_desc),
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.summary,
+                    )
+                },
+            ) {
+                Text(
+                    text = stringResource(R.string.dev_notif_update_title),
+                    kind = CouiTextKind.ItemTitle,
+                    color = colors.title,
+                )
+            }
+            Divider()
+            Item(
+                modifier = Modifier.defaultMinSize(minHeight = CouiPageDefaults.rowMinHeight + 2.dp),
+                contentPadding = PaddingValues(
+                    start = CouiPageDefaults.rowPadding,
+                    top = CouiPageDefaults.contentPadding,
+                    end = CouiPageDefaults.rowPadding,
+                    bottom = CouiPageDefaults.contentPadding + 2.dp,
+                ),
+                onClick = {
+                    notifications.clearAllNotifications()
+                    Toast.makeText(
+                        context,
+                        resources.getString(R.string.dev_notif_cleared_toast),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                },
+            ) {
+                Text(
+                    text = stringResource(R.string.dev_notif_clear_all),
+                    kind = CouiTextKind.ItemTitle,
+                    color = colors.accent,
+                )
+            }
+        }
+
         Group(title = stringResource(R.string.dev_group_simulation)) {
             DEV_MOCK_PAGES.forEachIndexed { index, spec ->
                 if (index > 0) Divider()

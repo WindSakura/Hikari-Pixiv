@@ -749,6 +749,7 @@ private fun MockFollowingScreen(
                             onClick = onOpenAuthor,
                             contentFilter = contentFilter,
                             listQuality = listQuality,
+                            onOpenWork = { onOpenDetail() },
                         )
                     }
                 }

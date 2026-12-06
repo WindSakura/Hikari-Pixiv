@@ -52,6 +52,26 @@ data class NovelSeries(
     val isWatched: Boolean = false,
 )
 
+/** Latest episode snapshot of a watched manga or novel series. */
+data class WatchedSeriesUpdate(
+    val seriesId: String,
+    val seriesTitle: String,
+    /** `"novel"` or `"manga"`. */
+    val kind: String,
+    val authorId: String,
+    val authorName: String,
+    val latestWorkId: String,
+    val latestWorkTitle: String,
+    val coverUrl: String,
+    val episodeCount: Int = 0,
+    val xRestrict: Int = 0,
+    val aiType: Int = 0,
+) {
+    /** Stable key combining series + latest episode (or count fallback) for seen tracking. */
+    val seenKey: String
+        get() = "${kind}_${seriesId}_${latestWorkId.ifBlank { "ep$episodeCount" }}"
+}
+
 /** One search result, normalised across artworks and novels. */
 data class SearchItem(
     val id: String,

@@ -104,6 +104,7 @@ import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
+import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.ui.common.CategoryBadge
@@ -185,7 +186,7 @@ fun PixivisionScreen(
                 }
             }
             .onFailure { error ->
-                state = PixivisionUiState.Error(error.message ?: resources.getString(R.string.error_load_failed))
+                state = PixivisionUiState.Error(formatUiError(error, resources))
             }
     }
 

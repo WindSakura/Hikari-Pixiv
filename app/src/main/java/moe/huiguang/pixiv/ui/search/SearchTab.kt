@@ -124,12 +124,12 @@ class SearchTabState internal constructor(
 }
 
 @Composable
-fun rememberSearchTabState(): SearchTabState {
+fun rememberSearchTabState(settings: SettingsStore? = null): SearchTabState {
     val scrollState = rememberLazyListState()
     val queryState = rememberSaveable { mutableStateOf("") }
     val searchingState = rememberSaveable { mutableStateOf(false) }
     val modeKeyState = rememberSaveable { mutableStateOf("keyword") }
-    val filterState = rememberSaveable { mutableIntStateOf(0) }
+    val filterState = rememberSaveable { mutableIntStateOf(settings?.current?.searchHistoryFilter ?: 0) }
     val confirmClearState = remember { mutableStateOf(false) }
     return remember(scrollState) {
         SearchTabState(
@@ -157,6 +157,7 @@ fun SearchTopBar(
     staticBackdrop: CouiBackdrop = backdrop,
     statusTop: Dp,
     onSubmit: (String, SearchMode) -> Unit,
+    settings: SettingsStore? = null,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
@@ -328,6 +329,7 @@ fun SearchTopBar(
                                     menuExpanded = false
                                     if (item.value in 0..3) {
                                         tabState.filter = item.value
+                                        settings?.setSearchHistoryFilter(item.value)
                                     } else if (item.value == 4) {
                                         tabState.confirmClear = true
                                     }

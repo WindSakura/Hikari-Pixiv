@@ -11,8 +11,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Encrypts the Pixiv `session_cookie` at rest using an Android Keystore
- * AES-256-GCM key while delegating all other preferences unchanged.
+ * Encrypts sensitive Pixiv session credentials (`session_cookie`, OAuth2 tokens,
+ * and pending PKCE `code_verifier`) at rest using an Android Keystore AES-256-GCM
+ * key while delegating all other preferences unchanged.
  *
  * Legacy plaintext values already stored on disk are transparently upgraded to
  * encrypted form on first read.
@@ -23,9 +24,9 @@ internal class CookieEncryptingKeyValueStore(
 
     override fun getString(key: String): String? {
         val raw = delegate.getString(key) ?: return null
-        if (key != KEY_SESSION_COOKIE) return raw
+        if (key !in SENSITIVE_KEYS) return raw
         if (!raw.startsWith(ENC_PREFIX)) {
-            // Transparently upgrade legacy plaintext cookie on first read.
+            // Transparently upgrade legacy plaintext credential on first read.
             putString(key, raw)
             return raw
         }
@@ -33,7 +34,7 @@ internal class CookieEncryptingKeyValueStore(
     }
 
     override fun putString(key: String, value: String) {
-        if (key != KEY_SESSION_COOKIE) {
+        if (key !in SENSITIVE_KEYS) {
             delegate.putString(key, value)
             return
         }
@@ -89,6 +90,19 @@ internal class CookieEncryptingKeyValueStore(
 
     private companion object {
         const val KEY_SESSION_COOKIE = "session_cookie"
+        const val KEY_OAUTH_ACCESS_TOKEN = "oauth_access_token"
+        const val KEY_OAUTH_REFRESH_TOKEN = "oauth_refresh_token"
+        const val KEY_PENDING_PKCE_VERIFIER = "pending_pkce_verifier"
+        const val KEY_USER_ID = "user_id"
+        const val KEY_USER_NAME = "session_user_name"
+        val SENSITIVE_KEYS = setOf(
+            KEY_SESSION_COOKIE,
+            KEY_OAUTH_ACCESS_TOKEN,
+            KEY_OAUTH_REFRESH_TOKEN,
+            KEY_PENDING_PKCE_VERIFIER,
+            KEY_USER_ID,
+            KEY_USER_NAME,
+        )
         const val KEY_ALIAS = "huiguang_session_cookie_v1"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

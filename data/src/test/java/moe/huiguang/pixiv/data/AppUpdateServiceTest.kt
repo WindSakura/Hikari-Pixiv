@@ -279,4 +279,76 @@ class AppUpdateServiceTest {
         assertEquals("• Fix English font rendering\n• Improve Chinese layout", parsed.releaseNotesFor("zh-HK"))
         assertEquals("• Fix English font rendering\n• Improve Chinese layout", parsed.releaseNotesFor("en"))
     }
+
+    @Test
+    fun `parseReleases and parseAtomReleases support GitHub collapsible details language switcher`() {
+        val collapsibleBody = """
+            <details open>
+            <summary>简体中文</summary>
+
+            - 新增自定义推荐体验
+            - 修复外链直达
+
+            </details>
+
+            <details>
+            <summary>繁體中文（香港）</summary>
+
+            - 新增自訂推薦體驗
+            - 修復外連直達
+
+            </details>
+
+            <details>
+            <summary>🌐 English</summary>
+
+            - Improve feed discovery
+            - Fix external app links
+
+            </details>
+
+            <details>
+            <summary>日本語</summary>
+
+            - おすすめ表示を改善
+            - 外部リンク連携を修正
+
+            </details>
+        """.trimIndent().replace("\n", "\\n").replace("\"", "\\\"")
+
+        val json = """
+            [
+              {
+                "tag_name": "v0.3.0",
+                "published_at": "2026-12-06T08:00:00Z",
+                "html_url": "https://github.com/silorny/Hikari-Pixiv/releases/tag/v0.3.0",
+                "body": "$collapsibleBody",
+                "assets": []
+              }
+            ]
+        """.trimIndent()
+        val parsed = AppUpdateService.parseReleases(json).single()
+        assertEquals("• 新增自定义推荐体验\n• 修复外链直达", parsed.releaseNotesFor("zh-CN"))
+        assertEquals("• 新增自訂推薦體驗\n• 修復外連直達", parsed.releaseNotesFor("zh-HK"))
+        assertEquals("• Improve feed discovery\n• Fix external app links", parsed.releaseNotesFor("en"))
+        assertEquals("• おすすめ表示を改善\n• 外部リンク連携を修正", parsed.releaseNotesFor("ja"))
+        assertFalse(parsed.releaseNotes.contains("<details", ignoreCase = true))
+        assertFalse(parsed.releaseNotes.contains("<summary", ignoreCase = true))
+
+        val atom = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <id>tag:github.com,2008:Repository/1/v0.3.0</id>
+                <updated>2026-12-06T08:00:00Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/silorny/Hikari-Pixiv/releases/tag/v0.3.0"/>
+                <title>Hikari v0.3.0</title>
+                <content type="html">&lt;details open=""&gt;&lt;summary&gt;简体中文&lt;/summary&gt;&lt;ul&gt;&lt;li&gt;新增功能&lt;/li&gt;&lt;/ul&gt;&lt;/details&gt;&lt;details&gt;&lt;summary&gt;English&lt;/summary&gt;&lt;ul&gt;&lt;li&gt;New features&lt;/li&gt;&lt;/ul&gt;&lt;/details&gt;</content>
+              </entry>
+            </feed>
+        """.trimIndent()
+        val parsedAtom = AppUpdateService.parseAtomReleases(atom, "https://github.com/silorny/Hikari-Pixiv").single()
+        assertEquals("• 新增功能", parsedAtom.releaseNotesFor("zh-CN"))
+        assertEquals("• New features", parsedAtom.releaseNotesFor("en-US"))
+    }
 }

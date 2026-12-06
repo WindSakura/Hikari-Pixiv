@@ -20,6 +20,9 @@ sealed interface ExternalPixivTarget {
     /** Novel series page (`/novel/series/{seriesId}`). */
     data class NovelSeries(val seriesId: String) : ExternalPixivTarget
 
+    /** Illustration / manga series page (`/user/{uid}/series/{seriesId}`). */
+    data class IllustSeries(val seriesId: String) : ExternalPixivTarget
+
     /** Tag works search (`/tags/{tag}/...`). */
     data class Tag(val tag: String) : ExternalPixivTarget
 
@@ -29,6 +32,12 @@ sealed interface ExternalPixivTarget {
     /** `pixiv.me/{handle}` short link whose final target requires redirect lookup. */
     data class ShortLink(val url: String) : ExternalPixivTarget
 }
+
+/** Result extracted from an OAuth2 redirect callback URI (`pixiv://account/login?...`). */
+data class OAuthCallbackResult(
+    val code: String?,
+    val error: String?,
+)
 
 /**
  * Parses external HTTP/HTTPS Pixiv URLs (`ACTION_VIEW`) and arbitrary text
@@ -72,6 +81,47 @@ object ExternalPixivLinkParser {
             return parsePixivScheme(text)
         }
         return parseHttpUrl(text, jumpDepth = 0)
+    }
+
+    /**
+     * Parses an OAuth2 login callback URI (`pixiv://account/login?code=...` or
+     * `https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback?code=...`).
+     * Returns `null` when [raw] is not an OAuth callback URL.
+     */
+    fun parseOAuthCallback(raw: String?): OAuthCallbackResult? {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val uri = runCatching { URI(text) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        val host = uri.host?.lowercase()?.trimEnd('.') ?: return null
+        val path = uri.path.orEmpty().trimEnd('/')
+        val isPixivCallback = scheme == "pixiv" && host == "account" &&
+            (path == "/login" || path.isEmpty())
+        val isAppApiCallback = scheme == "https" && host == "app-api.pixiv.net" &&
+            path == "/web/v1/users/auth/pixiv/callback"
+        if (!isPixivCallback && !isAppApiCallback) return null
+
+        val params = parseQueryParams(uri.rawQuery)
+        val code = params["code"]?.trim()?.takeIf { it.isNotEmpty() }
+        val error = (params["error_description"] ?: params["error"])?.trim()?.takeIf { it.isNotEmpty() }
+        if (code == null && error == null) return null
+        return OAuthCallbackResult(code = code, error = error)
+    }
+
+    private fun parseQueryParams(rawQuery: String?): Map<String, String> {
+        if (rawQuery.isNullOrBlank()) return emptyMap()
+        val result = LinkedHashMap<String, String>()
+        for (pair in rawQuery.split('&')) {
+            if (pair.isEmpty()) continue
+            val eq = pair.indexOf('=')
+            val rawKey = if (eq >= 0) pair.substring(0, eq) else pair
+            val rawVal = if (eq >= 0) pair.substring(eq + 1) else ""
+            val key = runCatching { URLDecoder.decode(rawKey, StandardCharsets.UTF_8.name()) }.getOrDefault(rawKey)
+            val value = runCatching { URLDecoder.decode(rawVal, StandardCharsets.UTF_8.name()) }.getOrDefault(rawVal)
+            if (key.isNotEmpty() && key !in result) {
+                result[key] = value
+            }
+        }
+        return result
     }
 
     /** Returns true when [raw] points to an official Pixiv or Pixivision landing page without a deep target. */
@@ -189,12 +239,19 @@ object ExternalPixivLinkParser {
             .filter { it.isNotEmpty() }
             .map { seg -> runCatching { URLDecoder.decode(seg, StandardCharsets.UTF_8.name()) }.getOrDefault(seg) }
         return when (host) {
-            "illusts", "artworks", "i" -> {
-                val id = segments.firstOrNull()?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
-                ExternalPixivTarget.Work("illust", id)
+            "illusts", "artworks", "i", "manga" -> when {
+                segments.firstOrNull()?.equals("series", ignoreCase = true) == true -> {
+                    val seriesId = segments.getOrNull(1)?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
+                    ExternalPixivTarget.IllustSeries(seriesId)
+                }
+
+                else -> {
+                    val id = segments.firstOrNull()?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
+                    ExternalPixivTarget.Work("illust", id)
+                }
             }
 
-            "novels", "novel" -> when {
+            "novels", "novel", "n" -> when {
                 segments.firstOrNull()?.equals("series", ignoreCase = true) == true -> {
                     val seriesId = segments.getOrNull(1)?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
                     ExternalPixivTarget.NovelSeries(seriesId)
@@ -206,12 +263,16 @@ object ExternalPixivLinkParser {
                 }
             }
 
-            "users", "u", "author" -> {
+            "users", "user", "u", "author" -> {
                 val uid = segments.firstOrNull()?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
-                if (segments.getOrNull(1)?.equals("bookmarks", ignoreCase = true) == true) {
-                    ExternalPixivTarget.UserBookmarks(uid)
-                } else {
-                    ExternalPixivTarget.User(uid)
+                when {
+                    segments.getOrNull(1)?.equals("bookmarks", ignoreCase = true) == true ->
+                        ExternalPixivTarget.UserBookmarks(uid)
+                    segments.getOrNull(1)?.equals("series", ignoreCase = true) == true -> {
+                        val seriesId = segments.getOrNull(2)?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
+                        ExternalPixivTarget.IllustSeries(seriesId)
+                    }
+                    else -> ExternalPixivTarget.User(uid)
                 }
             }
 
@@ -238,6 +299,11 @@ object ExternalPixivLinkParser {
             "artworks", "illusts", "i" -> {
                 val id = segments.getOrNull(1)?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
                 ExternalPixivTarget.Work("illust", id)
+            }
+
+            "n" -> {
+                val id = segments.getOrNull(1)?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
+                ExternalPixivTarget.Work("novel", id)
             }
 
             "member_illust.php" -> {
@@ -271,6 +337,23 @@ object ExternalPixivLinkParser {
                     ExternalPixivTarget.UserBookmarks(uid)
                 } else {
                     ExternalPixivTarget.User(uid)
+                }
+            }
+
+            "user" -> {
+                val uid = segments.getOrNull(1)?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
+                when {
+                    segments.getOrNull(2)?.equals("series", ignoreCase = true) == true -> {
+                        val seriesId = segments.getOrNull(3)?.takeIf(NUMERIC_ID_REGEX::matches)
+                            ?: return null
+                        ExternalPixivTarget.IllustSeries(seriesId)
+                    }
+
+                    segments.getOrNull(2)?.equals("bookmarks", ignoreCase = true) == true -> {
+                        ExternalPixivTarget.UserBookmarks(uid)
+                    }
+
+                    else -> ExternalPixivTarget.User(uid)
                 }
             }
 
@@ -309,7 +392,7 @@ object ExternalPixivLinkParser {
         val head = segments[0].lowercase()
         val next = segments[1].lowercase()
         val isKnownRoute = next in setOf(
-            "artworks", "illusts", "i", "novel", "users", "u", "tags", "jump.php", "a",
+            "artworks", "illusts", "i", "novel", "n", "users", "user", "u", "tags", "jump.php", "a",
         )
         return if (isKnownRoute && LANG_PREFIX_REGEX.matches(head)) {
             segments.drop(1)

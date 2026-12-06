@@ -1,10 +1,16 @@
 package moe.huiguang.pixiv.data
 
+import moe.huiguang.pixiv.data.net.isTimeoutThrowable
 import moe.huiguang.pixiv.data.search.ExternalPixivLinkParser
 import moe.huiguang.pixiv.data.search.ExternalPixivTarget
+import moe.huiguang.pixiv.data.search.OAuthCallbackResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 
 class ExternalPixivLinkParserTest {
 
@@ -165,5 +171,61 @@ class ExternalPixivLinkParserTest {
             ExternalPixivLinkParser.parseSelection("PID: 11223344"),
         )
         assertNull(ExternalPixivLinkParser.parseSelection("今天天气不错 2026年12月1日"))
+    }
+
+    @Test
+    fun `parses oauth login callback URIs and ignores non-callback pixiv links`() {
+        assertEquals(
+            OAuthCallbackResult(code = "abcDEF_123-xyz", error = null),
+            ExternalPixivLinkParser.parseOAuthCallback("pixiv://account/login?code=abcDEF_123-xyz&via=login"),
+        )
+        assertEquals(
+            OAuthCallbackResult(code = "code_999", error = null),
+            ExternalPixivLinkParser.parseOAuthCallback("https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback?code=code_999"),
+        )
+        assertEquals(
+            OAuthCallbackResult(code = null, error = "access_denied"),
+            ExternalPixivLinkParser.parseOAuthCallback("pixiv://account/login?error=access_denied"),
+        )
+        assertNull(ExternalPixivLinkParser.parseOAuthCallback("pixiv://illusts/150930584"))
+        assertNull(ExternalPixivLinkParser.parseOAuthCallback("https://www.pixiv.net/artworks/150930584"))
+        assertNull(ExternalPixivLinkParser.parseOAuthCallback("pixiv://account/login"))
+    }
+
+    @Test
+    fun `parses illust series, user short path, and short novel links`() {
+        assertEquals(
+            ExternalPixivTarget.IllustSeries("67890"),
+            ExternalPixivLinkParser.parseUrl("https://www.pixiv.net/user/12345/series/67890"),
+        )
+        assertEquals(
+            ExternalPixivTarget.IllustSeries("67890"),
+            ExternalPixivLinkParser.parseUrl("https://www.pixiv.net/en/user/12345/series/67890"),
+        )
+        assertEquals(
+            ExternalPixivTarget.User("12345"),
+            ExternalPixivLinkParser.parseUrl("https://www.pixiv.net/user/12345"),
+        )
+        assertEquals(
+            ExternalPixivTarget.Work("novel", "998877"),
+            ExternalPixivLinkParser.parseUrl("https://www.pixiv.net/n/998877"),
+        )
+        assertEquals(
+            ExternalPixivTarget.IllustSeries("67890"),
+            ExternalPixivLinkParser.parseUrl("pixiv://user/12345/series/67890"),
+        )
+        assertEquals(
+            ExternalPixivTarget.Work("novel", "998877"),
+            ExternalPixivLinkParser.parseUrl("pixiv://n/998877"),
+        )
+    }
+
+    @Test
+    fun `isTimeoutThrowable detects timeout exceptions and cause chains`() {
+        assertTrue(isTimeoutThrowable(SocketTimeoutException("Read timed out")))
+        assertTrue(isTimeoutThrowable(IllegalStateException("wrapped", InterruptedIOException("timeout"))))
+        assertTrue(isTimeoutThrowable(RuntimeException("HTTP 504 Gateway Timeout")))
+        assertFalse(isTimeoutThrowable(IllegalStateException("Connection refused")))
+        assertFalse(isTimeoutThrowable(null))
     }
 }

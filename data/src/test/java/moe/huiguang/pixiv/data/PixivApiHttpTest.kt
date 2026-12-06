@@ -13,8 +13,11 @@ import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.model.SearchRatingFilter
 import moe.huiguang.pixiv.data.model.SearchSortOrder
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.PixivOAuthClient
+import moe.huiguang.pixiv.data.net.SessionHolder
 import moe.huiguang.pixiv.data.net.extractTrendingTags
 import moe.huiguang.pixiv.data.net.normalizeCookieHeader
+import okhttp3.Request
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -99,6 +102,8 @@ class PixivApiHttpTest {
         path == "/ajax/user/43" -> 200 to USER_NO_BG_JSON
         path == "/ajax/user/42/profile/all" -> 200 to USER_PROFILE_ALL_JSON
         path == "/ajax/user/42/profile/illusts" -> 200 to USER_PROFILE_ILLUSTS_JSON
+        path == "/ajax/user/12345/following" -> 200 to WEB_FOLLOWING_JSON
+        path == "/ajax/user/12345/followers" -> 200 to WEB_FOLLOWING_JSON
         path == "/ajax/user/12345/illusts/bookmarks" -> 200 to BOOKMARK_ILLUSTS_JSON
         path == "/ajax/user/12345/novels/bookmarks" -> 200 to BOOKMARK_NOVELS_JSON
         path == "/ajax/illust/404" -> 404 to "{\"error\":true}"
@@ -112,6 +117,8 @@ class PixivApiHttpTest {
         path == "/ajax/novel/series/700" -> 200 to NOVEL_SERIES_META_JSON
         path == "/ajax/novel/series/700/watch_list/add" -> 200 to """{"error":false,"body":[]}"""
         path == "/ajax/novel/series/700/watch_list/delete" -> 200 to """{"error":false,"body":[]}"""
+        path == "/ajax/watch_list/manga" -> 200 to WEB_WATCHLIST_MANGA_JSON
+        path == "/ajax/watch_list/novel" -> 200 to WEB_WATCHLIST_NOVEL_JSON
         path == "/ajax/user/self" -> 200 to SELF_JSON
         path.startsWith("/ajax/search/artworks/") -> 200 to SEARCH_ART_JSON
         path.startsWith("/ajax/search/novels/") -> 200 to SEARCH_NOVEL_JSON
@@ -229,6 +236,21 @@ class PixivApiHttpTest {
         assertEquals("99", signed.users[0].userId)
         assertEquals("絵師A", signed.users[0].userName)
         assertEquals(1, signed.users[0].recentWorks.size)
+    }
+
+    @Test
+    fun `web userFollowing parses recent works up to 3`() = runBlocking {
+        val following = api(cookie = "PHPSESSID=abc").userFollowing("12345")
+        assertEquals(1, following.size)
+        val user = following.single()
+        assertEquals("99", user.userId)
+        assertEquals("絵師A", user.userName)
+        assertEquals(listOf("501", "502", "503"), user.recentWorks.map { it.id })
+        assertEquals(SearchCategory.MANGA, user.recentWorks[1].category)
+
+        val followers = api(cookie = "PHPSESSID=abc").userFollowers("12345")
+        assertEquals(1, followers.size)
+        assertEquals("99", followers.single().userId)
     }
 
     @Test
@@ -414,6 +436,25 @@ class PixivApiHttpTest {
     }
 
     @Test
+    fun `web ajax watchedSeriesUpdates parses manga and novel watchlists`() = runBlocking {
+        val updates = api("PHPSESSID=abc").watchedSeriesUpdates()
+        assertEquals(2, updates.size)
+        val manga = updates.first { it.kind == "manga" }
+        assertEquals("501", manga.seriesId)
+        assertEquals("連作漫画", manga.seriesTitle)
+        assertEquals("5012", manga.latestWorkId)
+        assertEquals("第12話", manga.latestWorkTitle)
+        assertEquals("作者M", manga.authorName)
+        assertEquals("manga_501_5012", manga.seenKey)
+
+        val novel = updates.first { it.kind == "novel" }
+        assertEquals("700", novel.seriesId)
+        assertEquals("連作小説", novel.seriesTitle)
+        assertEquals("7008", novel.latestWorkId)
+        assertEquals("novel_700_7008", novel.seenKey)
+    }
+
+    @Test
     fun `userArtworkItemsPage separates illusts and manga via batch profile endpoint`() = runBlocking {
         val client = api()
         val illusts = client.userArtworkItemsPage("42", SearchCategory.ILLUST, offset = 0, limit = 18)
@@ -548,6 +589,10 @@ class PixivApiHttpTest {
         val failed = runCatching { prodApi.client.newCall(evilReq).execute().close() }.exceptionOrNull()
         assertTrue(failed is java.io.IOException)
 
+        val unusedDomainReq = okhttp3.Request.Builder().url("https://www.pixiv.org/ajax/top/illust").get().build()
+        val blockedOrg = runCatching { prodApi.client.newCall(unusedDomainReq).execute().close() }.exceptionOrNull()
+        assertTrue(blockedOrg is java.io.IOException)
+
         assertTrue(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("https://i.pximg.net/img-original/img/1_p0.jpg"))
         assertTrue(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("https://embed.pixiv.net/pixivision/1.jpg"))
         assertTrue(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("http://127.0.0.1:8080/test.png"))
@@ -660,7 +705,240 @@ class PixivApiHttpTest {
         assertFalse(client.novelSeries("700")!!.isWatched)
     }
 
+    @Test
+    fun `app api uses bearer token, auto-refreshes once on invalid token, and never leaks cookies`() = runBlocking {
+        var currentAccess = "expired_access_token"
+        var currentRefresh = "refresh_token_123456"
+        var currentExpires = 9_999_999_999_999L
+        val refreshCalls = AtomicInteger(0)
+        var capturedCookieOnAppApi: String? = null
+        var capturedBookmarkRestrict: String? = null
+        var capturedFollowRestrict: String? = null
+        val appPool = Executors.newCachedThreadPool()
+        val appServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = appPool
+            createContext("/") { ex ->
+                val path = ex.requestURI.path
+                val auth = ex.requestHeaders.getFirst("Authorization")
+                if (path == "/auth/token") {
+                    refreshCalls.incrementAndGet()
+                    val json = """
+                        {
+                          "access_token": "fresh_access_token",
+                          "expires_in": 3600,
+                          "refresh_token": "fresh_refresh_token",
+                          "user": { "id": "555", "name": "OAuthUser" }
+                        }
+                    """.trimIndent().toByteArray(Charsets.UTF_8)
+                    ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                    ex.sendResponseHeaders(200, json.size.toLong())
+                    ex.responseBody.use { it.write(json) }
+                    return@createContext
+                }
+                capturedCookieOnAppApi = ex.requestHeaders.getFirst("Cookie")
+                if (auth != "Bearer fresh_access_token") {
+                    val err = """{"error":{"message":"Error occurred at the OAuth process."}}"""
+                        .toByteArray(Charsets.UTF_8)
+                    ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                    ex.sendResponseHeaders(400, err.size.toLong())
+                    ex.responseBody.use { it.write(err) }
+                    return@createContext
+                }
+                val (code, body) = when (path) {
+                    "/v1/illust/detail" -> 200 to APP_ILLUST_DETAIL_JSON
+                    "/v2/novel/detail" -> 200 to APP_NOVEL_DETAIL_JSON
+                    "/webview/v2/novel" -> 200 to APP_NOVEL_WEBVIEW_HTML
+                    "/v2/illust/bookmark/add" -> {
+                        val form = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+                        capturedBookmarkRestrict = form
+                        200 to "{}"
+                    }
+                    "/v1/search/user" -> 200 to APP_USER_SEARCH_JSON
+                    "/v1/user/following" -> 200 to APP_FOLLOWING_JSON
+                    "/v1/user/follower" -> 200 to APP_FOLLOWING_JSON
+                    "/v1/user/follow/add" -> {
+                        val form = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+                        capturedFollowRestrict = form
+                        200 to "{}"
+                    }
+                    "/v2/illust/follow" -> 200 to """{"illusts":[${APP_ILLUST_DETAIL_JSON.trim().removePrefix("{\"illust\":").removeSuffix("}")}]}"""
+                    "/v1/novel/follow" -> 200 to """{"novels":[]}"""
+                    "/v1/watchlist/manga" -> 200 to APP_WATCHLIST_MANGA_JSON
+                    "/v1/watchlist/novel" -> 200 to APP_WATCHLIST_NOVEL_JSON
+                    else -> 404 to "{}"
+                }
+                val bytes = body.toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", if (path == "/webview/v2/novel") "text/html; charset=utf-8" else "application/json; charset=utf-8")
+                ex.sendResponseHeaders(code, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        try {
+            val port = appServer.address.port
+            val oauthClient = PixivOAuthClient(
+                tokenUrl = "http://127.0.0.1:$port/auth/token",
+                clockMillis = { 1_000L },
+            )
+            SessionHolder.onTokensRefreshed = { acc, ref, exp, _ ->
+                currentAccess = acc
+                currentRefresh = ref
+                currentExpires = exp
+            }
+            val api = PixivApi(
+                baseUrl = baseUrl,
+                cookieProvider = { null },
+                appApiBaseUrl = "http://127.0.0.1:$port",
+                oauthTokenProvider = { currentAccess },
+                oauthRefreshTokenProvider = { currentRefresh },
+                oauthExpiresAtProvider = { currentExpires },
+                oauthUserIdProvider = { "555" },
+                oauthClient = oauthClient,
+                clockMillis = { 1_000L },
+            )
+
+            val illust = api.illust("8888")
+            assertNotNull(illust)
+            assertEquals("AppIllust", illust!!.title)
+            assertEquals(1, illust.xRestrict)
+            assertEquals("8888", illust.bookmarkId)
+            assertEquals(1, refreshCalls.get())
+            assertEquals("fresh_access_token", currentAccess)
+            assertEquals("fresh_refresh_token", currentRefresh)
+            assertNull(capturedCookieOnAppApi)
+
+            val novel = api.novel("9999")
+            assertNotNull(novel)
+            assertEquals("AppNovel", novel!!.title)
+            assertTrue(novel.content.contains("Hello OAuth Novel"))
+            assertEquals(1, refreshCalls.get())
+
+            assertTrue(api.setBookmarkVisibility("8888", novel = false, makePrivate = true))
+            assertTrue(capturedBookmarkRestrict.orEmpty().contains("restrict=private"))
+
+            val users = api.searchUsers("artist")
+            assertFalse(users.requiresLogin)
+            assertEquals("42", users.users.single().userId)
+
+            val following = api.userFollowing("555")
+            assertEquals(1, following.size)
+            assertEquals("42", following.single().userId)
+            assertEquals(listOf("8881", "8882", "8883"), following.single().recentWorks.map { it.id })
+            assertEquals("Work1", following.single().recentWorks[0].title)
+
+            val followers = api.userFollowers("555")
+            assertEquals("42", followers.single().userId)
+
+            val latest = api.followingLatestWorks()
+            assertEquals("8888", latest.single().id)
+            assertEquals("AppIllust", latest.single().title)
+
+            val seriesUpdates = api.watchedSeriesUpdates()
+            assertEquals(2, seriesUpdates.size)
+            val appMangaSeries = seriesUpdates.first { it.kind == "manga" }
+            assertEquals("301", appMangaSeries.seriesId)
+            assertEquals("9100", appMangaSeries.latestWorkId)
+            assertEquals("MangaAuthor", appMangaSeries.authorName)
+            assertEquals("manga_301_9100", appMangaSeries.seenKey)
+            val appNovelSeries = seriesUpdates.first { it.kind == "novel" }
+            assertEquals("700", appNovelSeries.seriesId)
+            assertEquals("9200", appNovelSeries.latestWorkId)
+            assertEquals("novel_700_9200", appNovelSeries.seenKey)
+
+            assertTrue(api.setFollowVisibility("42", makePrivate = true))
+            assertTrue(capturedFollowRestrict.orEmpty().contains("restrict=private"))
+            assertTrue(api.setFollowVisibility("42", makePrivate = false))
+            assertTrue(capturedFollowRestrict.orEmpty().contains("restrict=public"))
+
+            // Verify Cookie is stripped even if a direct request targets app-api host
+            val directReq = Request.Builder()
+                .url("http://127.0.0.1:$port/v1/illust/detail?illust_id=8888")
+                .header("Cookie", "PHPSESSID=must_not_send")
+                .header("Authorization", "Bearer fresh_access_token")
+                .get()
+                .build()
+            api.client.newCall(directReq).execute().close()
+            assertNull(capturedCookieOnAppApi)
+        } finally {
+            SessionHolder.onTokensRefreshed = null
+            SessionHolder.accessToken = null
+            SessionHolder.refreshToken = null
+            SessionHolder.expiresAtMillis = 0L
+            SessionHolder.userId = null
+            appServer.stop(0)
+            appPool.shutdownNow()
+        }
+    }
+
     private companion object {
+        const val APP_ILLUST_DETAIL_JSON = """
+        {"illust":{
+          "id":8888,"title":"AppIllust","type":"illust","caption":"cap",
+          "restrict":0,"x_restrict":1,"page_count":1,"width":1000,"height":1500,
+          "total_bookmarks":42,"total_view":1200,"create_date":"2026-02-01T00:00:00+09:00",
+          "is_bookmarked":true,"illust_ai_type":1,
+          "image_urls":{"square_medium":"https://i.pximg.net/sq.jpg","medium":"https://i.pximg.net/med.jpg","large":"https://i.pximg.net/lg.jpg"},
+          "meta_single_page":{"original_image_url":"https://i.pximg.net/orig.jpg"},
+          "user":{"id":42,"name":"AppAuthor","profile_image_urls":{"medium":"https://i.pximg.net/u.jpg"}},
+          "tags":[{"name":"Original"}]
+        }}
+        """
+
+        const val APP_NOVEL_DETAIL_JSON = """
+        {"novel":{
+          "id":9999,"title":"AppNovel","caption":"ncap","x_restrict":0,"text_length":120,
+          "total_bookmarks":10,"total_view":200,"create_date":"2026-02-01T00:00:00+09:00",
+          "is_bookmarked":false,"novel_ai_type":1,
+          "image_urls":{"medium":"https://i.pximg.net/ncover.jpg"},
+          "user":{"id":42,"name":"AppAuthor"},
+          "tags":[{"name":"Fantasy"}]
+        }}
+        """
+
+        const val APP_NOVEL_WEBVIEW_HTML = """
+        <html><script>var x = {novel: {"id":"9999","text":"Hello OAuth Novel\nLine 2","language":"en","images":{},"illusts":{}}, isOwnWork: false};</script></html>
+        """
+
+        const val APP_USER_SEARCH_JSON = """
+        {"user_previews":[
+          {"user":{"id":42,"name":"Artist","comment":"hi","profile_image_urls":{"medium":"https://i.pximg.net/a.jpg"}},"illusts":[]}
+        ]}
+        """
+        const val APP_FOLLOWING_JSON = """
+        {"user_previews":[
+          {
+            "user":{"id":42,"name":"Artist","comment":"hi","profile_image_urls":{"medium":"https://i.pximg.net/a.jpg"}},
+            "illusts":[
+              {"id":8881,"title":"Work1","type":"illust","x_restrict":0,"page_count":1,"width":800,"height":1000,
+               "image_urls":{"square_medium":"https://i.pximg.net/8881_sq.jpg","medium":"https://i.pximg.net/8881_m.jpg","large":"https://i.pximg.net/8881_l.jpg"},
+               "meta_single_page":{"original_image_url":"https://i.pximg.net/8881.jpg"},
+               "user":{"id":42,"name":"Artist"},"tags":[{"name":"tag1"}]},
+              {"id":8882,"title":"Work2","type":"manga","x_restrict":0,"page_count":2,"width":800,"height":1000,
+               "image_urls":{"square_medium":"https://i.pximg.net/8882_sq.jpg","medium":"https://i.pximg.net/8882_m.jpg","large":"https://i.pximg.net/8882_l.jpg"},
+               "user":{"id":42,"name":"Artist"},"tags":[]},
+              {"id":8883,"title":"Work3","type":"illust","x_restrict":0,"page_count":1,"width":800,"height":1000,
+               "image_urls":{"square_medium":"https://i.pximg.net/8883_sq.jpg","medium":"https://i.pximg.net/8883_m.jpg","large":"https://i.pximg.net/8883_l.jpg"},
+               "user":{"id":42,"name":"Artist"},"tags":[]},
+              {"id":8884,"title":"Work4","type":"illust","x_restrict":0,"page_count":1,"width":800,"height":1000,
+               "image_urls":{"square_medium":"https://i.pximg.net/8884_sq.jpg","medium":"https://i.pximg.net/8884_m.jpg","large":"https://i.pximg.net/8884_l.jpg"},
+               "user":{"id":42,"name":"Artist"},"tags":[]}
+            ]
+          }
+        ]}
+        """
+        const val WEB_FOLLOWING_JSON = """
+        {"error":false,"body":{"users":[{
+          "userId":"99","userName":"絵師A",
+          "profileImageUrl":"https://i.pximg.net/user/99.png",
+          "userComment":"hi",
+          "illusts":[
+            {"id":"501","title":"近作1","illustType":0,"url":"https://i.pximg.net/501.jpg","userId":"99","userName":"絵師A","width":800,"height":1000},
+            {"id":"502","title":"近作2","illustType":1,"url":"https://i.pximg.net/502.jpg","userId":"99","userName":"絵師A","width":800,"height":1000,"pageCount":3},
+            {"id":"503","title":"近作3","illustType":0,"url":"https://i.pximg.net/503.jpg","userId":"99","userName":"絵師A","width":800,"height":1000},
+            {"id":"504","title":"近作4","illustType":0,"url":"https://i.pximg.net/504.jpg","userId":"99","userName":"絵師A","width":800,"height":1000}
+          ]
+        }]}}
+        """
         const val ILLUST_JSON = """
         {"error":false,"body":{
           "illustId":"777","illustTitle":"テスト絵","userId":"42","userName":"作者",
@@ -839,6 +1117,51 @@ class PixivApiHttpTest {
             {"id":"889","title":"第二話","url":"https://i.pximg.net/889.jpg","userName":"作者","seriesContentOrder":2},
             {"id":"888","title":"第一話","url":"https://i.pximg.net/888.jpg","userName":"作者","seriesContentOrder":1}
           ]}
+        }}
+        """
+
+        const val APP_WATCHLIST_MANGA_JSON = """
+        {"series":[{
+          "id":301,"title":"MangaSeries",
+          "user":{"id":42,"name":"MangaAuthor"},
+          "published_content_count":12,
+          "cover_image_urls":{"medium":"https://i.pximg.net/mseries.jpg"},
+          "latest_content":{"id":9100,"title":"Ep 12","x_restrict":0,"illust_ai_type":1}
+        }]}
+        """
+
+        const val APP_WATCHLIST_NOVEL_JSON = """
+        {"novels":[{
+          "id":9200,"title":"Ch 5","x_restrict":0,"novel_ai_type":1,
+          "image_urls":{"medium":"https://i.pximg.net/nseries.jpg"},
+          "user":{"id":43,"name":"NovelAuthor"},
+          "series":{"id":700,"title":"NovelSeries"}
+        }]}
+        """
+
+        const val WEB_WATCHLIST_MANGA_JSON = """
+        {"error":false,"body":{
+          "page":{"series":[{
+            "id":"501","title":"連作漫画","userId":"10","userName":"作者M",
+            "latestContentId":"5012","publishedContentCount":12,
+            "coverImage":"https://i.pximg.net/m501.jpg","xRestrict":0
+          }]},
+          "thumbnails":{"illust":[{
+            "id":"5012","title":"第12話","url":"https://i.pximg.net/5012.jpg","userId":"10","userName":"作者M","xRestrict":0,"aiType":1
+          }]}
+        }}
+        """
+
+        const val WEB_WATCHLIST_NOVEL_JSON = """
+        {"error":false,"body":{
+          "page":{"series":[{
+            "id":"700","title":"連作小説","userId":"11","userName":"作者N",
+            "latestContentId":"7008","publishedContentCount":8,
+            "coverImage":"https://i.pximg.net/n700.jpg","xRestrict":0
+          }]},
+          "thumbnails":{"novel":[{
+            "id":"7008","title":"第八話","url":"https://i.pximg.net/7008.jpg","userId":"11","userName":"作者N","xRestrict":0,"aiType":1
+          }]}
         }}
         """
     }

@@ -99,7 +99,7 @@ fun DownloadHistoryScreen(
     val state by settings.state.collectAsState()
     var confirmClear by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
-    var savedFilter by rememberSaveable { mutableIntStateOf(0) }
+    var savedFilter by rememberSaveable { mutableIntStateOf(state.downloadHistoryFilter) }
     val pagerState = rememberPagerState(initialPage = savedFilter, pageCount = { 3 })
     val filter by remember { derivedStateOf { pagerState.currentPage } }
     var selectedNavTab by rememberSaveable { mutableIntStateOf(savedFilter) }
@@ -111,6 +111,9 @@ fun DownloadHistoryScreen(
                 savedFilter = settled
                 if (!scrolling) {
                     selectedNavTab = settled
+                    if (settled != settings.current.downloadHistoryFilter) {
+                        settings.setDownloadHistoryFilter(settled)
+                    }
                 }
             }
     }

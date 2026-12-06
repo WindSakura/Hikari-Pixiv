@@ -1,0 +1,1483 @@
+package moe.huiguang.pixiv.data.net
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import moe.huiguang.pixiv.data.model.BookmarkItem
+import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.HomeFeed
+import moe.huiguang.pixiv.data.model.IllustDetail
+import moe.huiguang.pixiv.data.model.IllustPage
+import moe.huiguang.pixiv.data.model.NovelDetail
+import moe.huiguang.pixiv.data.model.NovelImage
+import moe.huiguang.pixiv.data.model.NovelSeries
+import moe.huiguang.pixiv.data.model.PixivisionSummary
+import moe.huiguang.pixiv.data.model.RankingMode
+import moe.huiguang.pixiv.data.model.RelatedIllustsPage
+import moe.huiguang.pixiv.data.model.SearchCategory
+import moe.huiguang.pixiv.data.model.SearchItem
+import moe.huiguang.pixiv.data.model.SearchMode
+import moe.huiguang.pixiv.data.model.SearchPageResult
+import moe.huiguang.pixiv.data.model.SearchRatingFilter
+import moe.huiguang.pixiv.data.model.SearchSortOrder
+import moe.huiguang.pixiv.data.model.SeriesContent
+import moe.huiguang.pixiv.data.model.SeriesLink
+import moe.huiguang.pixiv.data.model.SeriesNav
+import moe.huiguang.pixiv.data.model.UserProfile
+import moe.huiguang.pixiv.data.model.UserSearchItem
+import moe.huiguang.pixiv.data.model.UserSearchResult
+import moe.huiguang.pixiv.data.model.WatchedSeriesUpdate
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Authenticated Pixiv App API (`app-api.pixiv.net`) adapter used when the user
+ * signs in via OAuth2 PKCE or Refresh Token.
+ *
+ * Keeps the exact domain models of [PixivApi] and handles single-flight
+ * `refresh_token` renewal transparently on expiration or 400/401 invalid-token
+ * responses.
+ */
+internal class PixivAppApi(
+    private val appApiBaseUrl: String,
+    private val client: OkHttpClient,
+    private val oauthClient: PixivOAuthClient,
+    private val accessTokenProvider: () -> String?,
+    private val refreshTokenProvider: () -> String?,
+    private val expiresAtProvider: () -> Long,
+    private val userIdProvider: () -> String?,
+    private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val isValidPathId: (String) -> Boolean,
+    private val parseIllustPages: (JSONObject) -> List<IllustPage>,
+    private val plainSnippet: (String) -> String,
+    private val log: (String) -> Unit,
+) {
+    private val refreshMutex = Mutex()
+    private val nextUrlCache = ConcurrentHashMap<String, String>()
+    private val relatedOverflowCache = ConcurrentHashMap<String, SearchItem>()
+    private val bookmarkNextCursor = ConcurrentHashMap<String, String>()
+
+    fun clearSessionCaches() {
+        nextUrlCache.clear()
+        relatedOverflowCache.clear()
+        bookmarkNextCursor.clear()
+    }
+
+    // ------------------------------------------------------------------ auth
+
+    suspend fun ensureAccessToken(forceRefresh: Boolean = false): String? {
+        val currentToken = accessTokenProvider()?.trim()?.takeIf { it.isNotEmpty() }
+        val expiresAt = expiresAtProvider()
+        if (!forceRefresh &&
+            currentToken != null &&
+            (expiresAt == 0L || clockMillis() < expiresAt - TOKEN_REFRESH_MARGIN_MS)
+        ) {
+            return currentToken
+        }
+
+        val tokenBeforeLock = currentToken
+        return refreshMutex.withLock {
+            val latestToken = accessTokenProvider()?.trim()?.takeIf { it.isNotEmpty() }
+            val latestExpires = expiresAtProvider()
+            if (!forceRefresh &&
+                latestToken != null &&
+                (latestExpires == 0L || clockMillis() < latestExpires - TOKEN_REFRESH_MARGIN_MS)
+            ) {
+                return@withLock latestToken
+            }
+            if (forceRefresh && latestToken != null && latestToken != tokenBeforeLock &&
+                (latestExpires == 0L || clockMillis() < latestExpires - TOKEN_REFRESH_MARGIN_MS)
+            ) {
+                return@withLock latestToken
+            }
+
+            val refreshToken = refreshTokenProvider()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return@withLock latestToken
+
+            try {
+                val refreshed = oauthClient.refresh(refreshToken)
+                SessionHolder.accessToken = refreshed.accessToken
+                SessionHolder.refreshToken = refreshed.refreshToken
+                SessionHolder.expiresAtMillis = refreshed.expiresAtMillis
+                SessionHolder.userId = refreshed.userId
+                SessionHolder.onTokensRefreshed?.invoke(
+                    refreshed.accessToken,
+                    refreshed.refreshToken,
+                    refreshed.expiresAtMillis,
+                    refreshed.userId,
+                )
+                refreshed.accessToken
+            } catch (e: OAuthException) {
+                log("OAuth refresh failed (invalidGrant=${e.invalidGrant}, code=${e.code}): ${e.message}")
+                if (e.invalidGrant) {
+                    SessionHolder.onOAuthInvalidated?.invoke()
+                    null
+                } else {
+                    throw PixivException(e.message ?: "OAuth refresh failed", e.code)
+                }
+            }
+        }
+    }
+
+    suspend fun verifyCurrentUserId(): String? = withContext(Dispatchers.IO) {
+        val token = ensureAccessToken(forceRefresh = false) ?: return@withContext null
+        val uid = userIdProvider()?.takeIf { it.isNotBlank() } ?: return@withContext null
+        val (code, body) = getAppJson("/v1/user/detail?user_id=$uid")
+        if (code == 200) {
+            val id = runCatching { JSONObject(body).optJSONObject("user")?.optString("id") }.getOrNull()
+            if (!id.isNullOrBlank()) return@withContext id
+        }
+        if (token.isNotBlank()) uid else null
+    }
+
+    // ------------------------------------------------------------------ home
+
+    suspend fun homeFeed(
+        includePixivision: Boolean,
+        pixivisionProvider: suspend () -> List<PixivisionSummary>,
+    ): HomeFeed? = withContext(Dispatchers.IO) {
+        val (artPair, novelPair, followIllustPair, followNovelPair, tagsPair, features) = coroutineScope {
+            val art = async { runCatching { getAppJson("/v1/illust/recommended?include_ranking_illusts=true&filter=for_android") }.getOrNull() }
+            val novel = async { runCatching { getAppJson("/v1/novel/recommended?include_ranking_novels=true&filter=for_android") }.getOrNull() }
+            val followArt = async { runCatching { getAppJson("/v2/illust/follow?restrict=all") }.getOrNull() }
+            val followNovel = async { runCatching { getAppJson("/v1/novel/follow?restrict=all") }.getOrNull() }
+            val trend = async { runCatching { getAppJson("/v1/trending-tags/illust?filter=for_android") }.getOrNull() }
+            val pixivision = if (includePixivision) {
+                async { runCatching { pixivisionProvider() }.getOrDefault(emptyList()) }
+            } else {
+                null
+            }
+            HomeCallBundle(
+                art = art.await(),
+                novel = novel.await(),
+                followArt = followArt.await(),
+                followNovel = followNovel.await(),
+                trend = trend.await(),
+                features = pixivision?.await().orEmpty(),
+            )
+        }
+
+        val (artCode, artBody) = artPair ?: throw PixivException("network")
+        if (artCode == 401 || artCode == 400) return@withContext null
+        if (artCode != 200) throw PixivException("HTTP $artCode", artCode)
+
+        val artJson = JSONObject(artBody)
+        rememberNextUrl("home_rec_illust", artJson)
+        val recommended = parseIllustList(artJson.optJSONArray("illusts"))
+        val ranking = parseIllustList(artJson.optJSONArray("ranking_illusts"))
+
+        val novelRec = novelPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
+            runCatching {
+                val j = JSONObject(raw)
+                rememberNextUrl("home_rec_novel", j)
+                parseNovelList(j.optJSONArray("novels"))
+            }.getOrDefault(emptyList())
+        }.orEmpty()
+
+        val following = followIllustPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
+            runCatching {
+                val j = JSONObject(raw)
+                rememberNextUrl("home_follow_illust", j)
+                parseIllustList(j.optJSONArray("illusts"))
+            }.getOrDefault(emptyList())
+        }.orEmpty()
+
+        val novelFollowing = followNovelPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
+            runCatching {
+                val j = JSONObject(raw)
+                rememberNextUrl("home_follow_novel", j)
+                parseNovelList(j.optJSONArray("novels"))
+            }.getOrDefault(emptyList())
+        }.orEmpty()
+
+        val tags = tagsPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
+            runCatching { parseTrendingTags(JSONObject(raw)) }.getOrDefault(emptyList())
+        }.orEmpty()
+
+        HomeFeed(
+            recommended = recommended,
+            ranking = ranking,
+            following = following,
+            novelRecommended = novelRec,
+            novelFollowing = novelFollowing,
+            pixivision = features,
+            tags = tags.ifEmpty { extractTrendingTags(ranking, limit = 12) },
+            isFallback = false,
+            novelFollowingFallback = novelFollowing.isEmpty(),
+        )
+    }
+
+    suspend fun homeSectionMore(
+        section: Int,
+        category: Int,
+        page: Int,
+        rankingMode: RankingMode,
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
+        when (section) {
+            1 -> {
+                val mode = when (category) {
+                    1 -> RankingMode.WEEKLY
+                    2 -> RankingMode.MONTHLY
+                    3 -> RankingMode.ROOKIE
+                    else -> rankingMode
+                }
+                val cat = when (category) {
+                    4 -> SearchCategory.ILLUST
+                    5 -> SearchCategory.MANGA
+                    else -> null
+                }
+                rankingPage(page = page, category = cat, mode = mode)
+            }
+
+            2 -> {
+                val isNovel = category == 3
+                val key = if (isNovel) "home_follow_novel" else "home_follow_illust"
+                val defaultPath = if (isNovel) {
+                    "/v1/novel/follow?restrict=all&offset=${((page - 1).coerceAtLeast(0)) * 30}"
+                } else {
+                    "/v2/illust/follow?restrict=all&offset=${((page - 1).coerceAtLeast(0)) * 30}"
+                }
+                fetchPagedByCursor(key, page, defaultPath, isNovel)
+            }
+
+            else -> {
+                val isNovel = category == 3
+                val key = if (isNovel) "home_rec_novel" else "home_rec_illust"
+                val defaultPath = if (isNovel) {
+                    "/v1/novel/recommended?filter=for_android"
+                } else {
+                    "/v1/illust/recommended?filter=for_android"
+                }
+                fetchPagedByCursor(key, page, defaultPath, isNovel)
+            }
+        }
+    }
+
+    private suspend fun fetchPagedByCursor(
+        cursorKey: String,
+        page: Int,
+        fallbackPath: String,
+        isNovel: Boolean,
+    ): List<SearchItem> {
+        val target = if (page > 1) {
+            nextUrlCache[cursorKey] ?: fallbackPath
+        } else {
+            fallbackPath
+        }
+        val (code, body) = getAppJson(target)
+        if (code != 200) return emptyList()
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+        rememberNextUrl(cursorKey, json)
+        return if (isNovel) {
+            parseNovelList(json.optJSONArray("novels"))
+        } else {
+            parseIllustList(json.optJSONArray("illusts"))
+        }
+    }
+
+    suspend fun rankingPage(
+        page: Int,
+        category: SearchCategory?,
+        mode: RankingMode,
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
+        val offset = ((page - 1).coerceAtLeast(0)) * 30
+        val appMode = when (category) {
+            SearchCategory.MANGA -> when (mode) {
+                RankingMode.DAILY -> "day_manga"
+                RankingMode.WEEKLY -> "week_manga"
+                RankingMode.MONTHLY -> "month_manga"
+                RankingMode.ROOKIE -> "week_rookie_manga"
+            }
+
+            else -> when (mode) {
+                RankingMode.DAILY -> "day"
+                RankingMode.WEEKLY -> "week"
+                RankingMode.MONTHLY -> "month"
+                RankingMode.ROOKIE -> "day_rookie"
+            }
+        }
+        val (code, body) = getAppJson(
+            "/v1/illust/ranking?mode=$appMode&filter=for_android&offset=$offset",
+        )
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val json = JSONObject(body)
+        parseIllustList(json.optJSONArray("illusts"), forcedCategory = category)
+    }
+
+    suspend fun illustDiscovery(limit: Int): List<SearchItem> = withContext(Dispatchers.IO) {
+        val (code, body) = getAppJson("/v1/illust/recommended?filter=for_android")
+        if (code != 200) return@withContext emptyList()
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext emptyList()
+        parseIllustList(json.optJSONArray("illusts")).take(limit)
+    }
+
+    suspend fun novelDiscovery(limit: Int): List<SearchItem> = withContext(Dispatchers.IO) {
+        val (code, body) = getAppJson("/v1/novel/recommended?filter=for_android")
+        if (code != 200) return@withContext emptyList()
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext emptyList()
+        parseNovelList(json.optJSONArray("novels")).take(limit)
+    }
+
+    suspend fun trendingTags(limit: Int, includeAdult: Boolean): List<String> = withContext(Dispatchers.IO) {
+        val (code, body) = getAppJson("/v1/trending-tags/illust?filter=for_android")
+        if (code != 200) return@withContext emptyList()
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext emptyList()
+        val list = parseTrendingTags(json)
+        if (includeAdult) {
+            list.take(limit)
+        } else {
+            list.filterNot { it.equals("R-18", true) || it.equals("R-18G", true) }.take(limit)
+        }
+    }
+
+    // ------------------------------------------------------------------ works
+
+    suspend fun illust(id: String): IllustDetail? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
+        val (code, body) = getAppJson("/v1/illust/detail?illust_id=$id")
+        if (code == 404) return@withContext null
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val obj = JSONObject(body).optJSONObject("illust") ?: return@withContext null
+        parseIllustDetail(obj)
+    }
+
+    suspend fun illustPages(id: String): List<IllustPage> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext emptyList()
+        val (code, body) = try {
+            getAppJson("/v1/illust/detail?illust_id=$id")
+        } catch (e: IOException) {
+            return@withContext emptyList()
+        }
+        if (code != 200) return@withContext emptyList()
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext emptyList()
+        parseIllustPages(json)
+    }
+
+    suspend fun novel(id: String): NovelDetail? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
+        val (detailPair, webviewPair) = coroutineScope {
+            val detail = async { getAppJson("/v2/novel/detail?novel_id=$id") }
+            val webview = async { runCatching { getAppText("/webview/v2/novel?id=$id&viewer_version=20221031_ai") }.getOrNull() }
+            detail.await() to webview.await()
+        }
+        val (code, body) = detailPair
+        if (code == 404) return@withContext null
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val novelObj = JSONObject(body).optJSONObject("novel") ?: return@withContext null
+
+        val webviewObj = webviewPair?.takeIf { it.first == 200 }?.let { (_, html) ->
+            extractWebviewNovelJson(html)
+        }
+
+        val fallbackText = if (webviewObj == null) {
+            runCatching {
+                val (textCode, textBody) = getAppJson("/v1/novel/text?novel_id=$id")
+                if (textCode == 200) JSONObject(textBody).optString("novel_text") else ""
+            }.getOrDefault("")
+        } else {
+            ""
+        }
+
+        parseNovelDetail(novelObj, webviewObj, fallbackText)
+    }
+
+    // ------------------------------------------------------------- engagement
+
+    suspend fun addBookmark(id: String, novel: Boolean, restrict: String = "public"): String? =
+        withContext(Dispatchers.IO) {
+            if (!isValidPathId(id)) return@withContext null
+            val path = if (novel) "/v2/novel/bookmark/add" else "/v2/illust/bookmark/add"
+            val idField = if (novel) "novel_id" else "illust_id"
+            val form = FormBody.Builder()
+                .add(idField, id)
+                .add("restrict", restrict)
+                .build()
+            val (code, _) = postAppForm(path, form)
+            log("app addBookmark(novel=$novel, restrict=$restrict) -> HTTP $code")
+            if (code == 429) throw PixivException("HTTP 429", 429)
+            if (code !in 200..299) return@withContext null
+            id
+        }
+
+    suspend fun removeBookmark(id: String, novel: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext false
+        val path = if (novel) "/v1/novel/bookmark/delete" else "/v1/illust/bookmark/delete"
+        val idField = if (novel) "novel_id" else "illust_id"
+        val form = FormBody.Builder()
+            .add(idField, id)
+            .build()
+        val (code, _) = postAppForm(path, form)
+        log("app removeBookmark(novel=$novel) -> HTTP $code")
+        if (code == 429) throw PixivException("HTTP 429", 429)
+        if (code == 404) return@withContext true
+        code in 200..299
+    }
+
+    suspend fun setBookmarkVisibility(id: String, novel: Boolean, makePrivate: Boolean): Boolean {
+        val restrict = if (makePrivate) "private" else "public"
+        return addBookmark(id, novel, restrict) != null
+    }
+
+    suspend fun followUser(userId: String, privateOnly: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId)) return@withContext false
+        val restrict = if (privateOnly) "private" else "public"
+        val form = FormBody.Builder()
+            .add("user_id", userId)
+            .add("restrict", restrict)
+            .build()
+        val (code, _) = postAppForm("/v1/user/follow/add", form)
+        log("app followUser(restrict=$restrict) -> HTTP $code")
+        if (code == 429) throw PixivException("HTTP 429", 429)
+        code in 200..299
+    }
+
+    suspend fun setFollowVisibility(userId: String, makePrivate: Boolean): Boolean =
+        followUser(userId, privateOnly = makePrivate)
+
+    suspend fun unfollowUser(userId: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId)) return@withContext false
+        val form = FormBody.Builder()
+            .add("user_id", userId)
+            .build()
+        val (code, _) = postAppForm("/v1/user/follow/delete", form)
+        log("app unfollowUser -> HTTP $code")
+        if (code == 429) throw PixivException("HTTP 429", 429)
+        if (code == 404) return@withContext true
+        code in 200..299
+    }
+
+    // -------------------------------------------------------------- bookmarks
+
+    suspend fun bookmarks(
+        userId: String,
+        offset: Int,
+        privateOnly: Boolean,
+    ): List<BookmarkItem> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId)) return@withContext emptyList()
+        val restrict = if (privateOnly) "private" else "public"
+        val illustCursorKey = "bm_illust_${userId}_$restrict"
+        val novelCursorKey = "bm_novel_${userId}_$restrict"
+
+        val illustPath = if (offset == 0) {
+            bookmarkNextCursor.remove(illustCursorKey)
+            "/v1/user/bookmarks/illust?user_id=$userId&restrict=$restrict"
+        } else {
+            bookmarkNextCursor[illustCursorKey] ?: return@withContext emptyList()
+        }
+        val novelPath = if (offset == 0) {
+            bookmarkNextCursor.remove(novelCursorKey)
+            "/v1/user/bookmarks/novel?user_id=$userId&restrict=$restrict"
+        } else {
+            bookmarkNextCursor[novelCursorKey]
+        }
+
+        val (artPair, novelPair) = coroutineScope {
+            val a = async { getAppJson(illustPath) }
+            val n = if (novelPath != null) async { getAppJson(novelPath) } else null
+            a.await() to n?.await()
+        }
+
+        val (artCode, artBody) = artPair
+        if (artCode == 429) throw PixivException("HTTP 429", 429)
+        val artworks = if (artCode == 200) {
+            val json = JSONObject(artBody)
+            updateBookmarkCursor(illustCursorKey, json)
+            parseIllustBookmarks(json.optJSONArray("illusts"))
+        } else {
+            emptyList()
+        }
+
+        val novels = if (novelPair != null) {
+            val (nCode, nBody) = novelPair
+            if (nCode == 429) throw PixivException("HTTP 429", 429)
+            if (nCode == 200) {
+                val json = JSONObject(nBody)
+                updateBookmarkCursor(novelCursorKey, json)
+                parseNovelBookmarks(json.optJSONArray("novels"))
+            } else {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
+        artworks + novels
+    }
+
+    suspend fun userBookmarksTotal(id: String): Int? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
+        val (code, body) = getAppJson("/v1/user/detail?user_id=$id")
+        if (code != 200) return@withContext null
+        val profile = runCatching { JSONObject(body).optJSONObject("profile") }.getOrNull()
+            ?: return@withContext null
+        profile.optInt("total_illust_bookmarks_public", 0)
+    }
+
+    // ------------------------------------------------------------------- user
+
+    suspend fun user(id: String): UserProfile? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
+        val (code, body) = getAppJson("/v1/user/detail?user_id=$id")
+        if (code == 404) return@withContext null
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val root = JSONObject(body)
+        val userObj = root.optJSONObject("user") ?: return@withContext null
+        val profile = root.optJSONObject("profile")
+        val avatar = userObj.optJSONObject("profile_image_urls")?.optString("medium").orEmpty()
+        UserProfile(
+            id = userObj.optString("id").ifEmpty { id },
+            name = userObj.optString("name"),
+            avatarUrl = avatar,
+            backgroundUrl = profile?.optString("background_image_url").orEmpty().takeIf { it != "null" }.orEmpty(),
+            comment = userObj.optString("comment"),
+            following = profile?.optInt("total_follow_users") ?: 0,
+            mypixivCount = profile?.optInt("total_mypixiv_users") ?: 0,
+            premium = profile?.optBoolean("is_premium") ?: false,
+            webpage = profile?.optString("webpage")?.takeIf { it.isNotEmpty() && it != "null" },
+            isFollowed = userObj.optBoolean("is_followed", false),
+        )
+    }
+
+    suspend fun userWorkCount(id: String): Int = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext 0
+        val (code, body) = getAppJson("/v1/user/detail?user_id=$id")
+        if (code != 200) return@withContext 0
+        val profile = runCatching { JSONObject(body).optJSONObject("profile") }.getOrNull() ?: return@withContext 0
+        profile.optInt("total_illusts", 0) + profile.optInt("total_manga", 0)
+    }
+
+    suspend fun userFollowing(id: String, offset: Int, privateOnly: Boolean = false): List<UserSearchItem> {
+        val restrict = if (privateOnly) "private" else "public"
+        return userRelationList("/v1/user/following?user_id=$id&restrict=$restrict&offset=$offset")
+    }
+
+    suspend fun userFollowers(id: String, offset: Int): List<UserSearchItem> =
+        userRelationList("/v1/user/follower?user_id=$id&offset=$offset")
+
+    suspend fun userMyPixiv(id: String, offset: Int): List<UserSearchItem> =
+        userRelationList("/v1/user/mypixiv?user_id=$id&offset=$offset")
+
+    /** Lightweight poll of latest illustrations/manga & novels from followed creators. */
+    suspend fun followingLatestWorks(): List<SearchItem> = withContext(Dispatchers.IO) {
+        val (artPair, novelPair) = coroutineScope {
+            val art = async { runCatching { getAppJson("/v2/illust/follow?restrict=all") }.getOrNull() }
+            val novel = async { runCatching { getAppJson("/v1/novel/follow?restrict=all") }.getOrNull() }
+            art.await() to novel.await()
+        }
+        val illusts = artPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
+            runCatching { parseIllustList(JSONObject(raw).optJSONArray("illusts")) }.getOrDefault(emptyList())
+        }.orEmpty()
+        val novels = novelPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
+            runCatching { parseNovelList(JSONObject(raw).optJSONArray("novels")) }.getOrDefault(emptyList())
+        }.orEmpty()
+        (illusts + novels).sortedByDescending { it.id.toLongOrNull() ?: 0L }
+    }
+
+    /** Lightweight poll of latest updates on watched manga and novel series. */
+    suspend fun watchedSeriesUpdates(): List<WatchedSeriesUpdate> = withContext(Dispatchers.IO) {
+        val (mangaPair, novelPair) = coroutineScope {
+            val manga = async { runCatching { getAppJson("/v1/watchlist/manga") }.getOrNull() }
+            val novel = async { runCatching { getAppJson("/v1/watchlist/novel") }.getOrNull() }
+            manga.await() to novel.await()
+        }
+        val mangaUpdates = mangaPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
+            runCatching { parseWatchlistResponse(JSONObject(raw), kind = "manga") }.getOrDefault(emptyList())
+        }.orEmpty()
+        val novelUpdates = novelPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
+            runCatching { parseWatchlistResponse(JSONObject(raw), kind = "novel") }.getOrDefault(emptyList())
+        }.orEmpty()
+        (mangaUpdates + novelUpdates).sortedByDescending {
+            it.latestWorkId.toLongOrNull() ?: it.seriesId.toLongOrNull() ?: 0L
+        }
+    }
+
+    private fun parseWatchlistResponse(root: JSONObject, kind: String): List<WatchedSeriesUpdate> {
+        val array = listOf("series", "watchlist_${kind}s", "watchlist_$kind", "${kind}s", kind, "illusts")
+            .firstNotNullOfOrNull { root.optJSONArray(it) }
+            ?: return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val nestedSeries = obj.optJSONObject("series")
+                val latestObj = listOf("latest_content", "latest_${kind}", "latest_work", kind, "illust", "novel")
+                    .firstNotNullOfOrNull { obj.optJSONObject(it) }
+                val hasNestedWork = latestObj != null || nestedSeries != null
+                val seriesId = nestedSeries?.optString("id")?.takeIf { it.isNotEmpty() }
+                    ?: obj.optString("series_id").takeIf { it.isNotEmpty() }
+                    ?: obj.optString("id")
+                if (seriesId.isEmpty()) continue
+                val seriesTitle = nestedSeries?.optString("title")?.takeIf { it.isNotEmpty() }
+                    ?: obj.optString("series_title").takeIf { it.isNotEmpty() }
+                    ?: obj.optString("title")
+                val latestId = latestObj?.optString("id")?.takeIf { it.isNotEmpty() }
+                    ?: obj.optString("latest_content_id").takeIf { it.isNotEmpty() }
+                    ?: if (nestedSeries != null) obj.optString("id") else ""
+                val latestTitle = latestObj?.optString("title")?.takeIf { it.isNotEmpty() }
+                    ?: if (nestedSeries != null) obj.optString("title") else ""
+                val userObj = obj.optJSONObject("user") ?: latestObj?.optJSONObject("user")
+                val urls = obj.optJSONObject("image_urls")
+                    ?: obj.optJSONObject("cover_image_urls")
+                    ?: obj.optJSONObject("thumbnail_urls")
+                    ?: latestObj?.optJSONObject("image_urls")
+                val cover = urls?.optString("medium").orEmpty()
+                    .ifEmpty { urls?.optString("square_medium").orEmpty() }
+                    .ifEmpty { urls?.optString("large").orEmpty() }
+                    .ifEmpty { obj.optJSONObject("cover")?.optString("url").orEmpty() }
+                val episodeCount = obj.optInt("published_content_count", obj.optInt("content_count", 0))
+                if (!hasNestedWork && latestId.isEmpty() && episodeCount <= 0) continue
+                val aiKey = if (kind == "novel") "novel_ai_type" else "illust_ai_type"
+                add(
+                    WatchedSeriesUpdate(
+                        seriesId = seriesId,
+                        seriesTitle = seriesTitle,
+                        kind = kind,
+                        authorId = userObj?.optString("id").orEmpty(),
+                        authorName = userObj?.optString("name").orEmpty(),
+                        latestWorkId = latestId,
+                        latestWorkTitle = latestTitle,
+                        coverUrl = cover,
+                        episodeCount = episodeCount,
+                        xRestrict = obj.optInt("x_restrict", latestObj?.optInt("x_restrict", 0) ?: 0),
+                        aiType = obj.optInt(aiKey, latestObj?.optInt(aiKey, 0) ?: 0),
+                    ),
+                )
+            }
+        }
+    }
+
+    private suspend fun userRelationList(path: String): List<UserSearchItem> = withContext(Dispatchers.IO) {
+        val (code, body) = getAppJson(path)
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val arr = JSONObject(body).optJSONArray("user_previews") ?: return@withContext emptyList()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val entry = arr.optJSONObject(i) ?: continue
+                val u = entry.optJSONObject("user") ?: continue
+                val uid = u.optString("id")
+                if (uid.isEmpty()) continue
+                val previews = parseIllustList(entry.optJSONArray("illusts")).take(3)
+                add(
+                    UserSearchItem(
+                        userId = uid,
+                        userName = u.optString("name"),
+                        avatarUrl = u.optJSONObject("profile_image_urls")?.optString("medium").orEmpty(),
+                        comment = u.optString("comment"),
+                        recentWorks = previews,
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun userArtworkItemsPage(
+        id: String,
+        category: SearchCategory,
+        offset: Int,
+        limit: Int,
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext emptyList()
+        val type = if (category == SearchCategory.MANGA) "manga" else "illust"
+        val (code, body) = getAppJson("/v1/user/illusts?user_id=$id&type=$type&filter=for_android&offset=$offset")
+        if (code == 404) return@withContext emptyList()
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val arr = JSONObject(body).optJSONArray("illusts") ?: return@withContext emptyList()
+        parseIllustList(arr, forcedCategory = category).take(limit)
+    }
+
+    suspend fun userWorksPage(
+        id: String,
+        offset: Int,
+        limit: Int,
+    ): List<IllustDetail> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext emptyList()
+        val (code, body) = getAppJson("/v1/user/illusts?user_id=$id&filter=for_android&offset=$offset")
+        if (code == 404) return@withContext emptyList()
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val arr = JSONObject(body).optJSONArray("illusts") ?: return@withContext emptyList()
+        buildList {
+            for (i in 0 until minOf(arr.length(), limit)) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val detail = parseIllustDetail(obj)
+                if (detail.id.isNotEmpty()) add(detail)
+            }
+        }
+    }
+
+    suspend fun userNovelWorksPage(
+        id: String,
+        offset: Int,
+        limit: Int,
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext emptyList()
+        val (code, body) = getAppJson("/v1/user/novels?user_id=$id&filter=for_android&offset=$offset")
+        if (code == 404) return@withContext emptyList()
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val arr = JSONObject(body).optJSONArray("novels") ?: return@withContext emptyList()
+        parseNovelList(arr).take(limit)
+    }
+
+    suspend fun authorNeighborWorks(
+        userId: String,
+        currentId: String,
+        radius: Int,
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId) || !isValidPathId(currentId)) return@withContext emptyList()
+        val (code, body) = getAppJson("/v1/user/illusts?user_id=$userId&filter=for_android")
+        if (code != 200) return@withContext emptyList()
+        val items = parseIllustList(JSONObject(body).optJSONArray("illusts"))
+        if (items.isEmpty()) return@withContext emptyList()
+        val center = items.indexOfFirst { it.id == currentId }
+        if (center < 0) return@withContext items.take(radius * 2 + 1)
+        val start = (center - radius).coerceAtLeast(0)
+        val end = (center + radius + 1).coerceAtMost(items.size)
+        items.subList(start, end)
+    }
+
+    // --------------------------------------------------------- related & search
+
+    suspend fun relatedIllustsInit(id: String, limit: Int): RelatedIllustsPage = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext RelatedIllustsPage()
+        val (code, body) = getAppJson("/v2/illust/related?illust_id=$id&filter=for_android")
+        if (code == 404) return@withContext RelatedIllustsPage()
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val json = JSONObject(body)
+        val all = parseIllustList(json.optJSONArray("illusts"))
+        val head = all.take(limit)
+        val tail = all.drop(limit)
+        tail.forEach { relatedOverflowCache[it.id] = it }
+        RelatedIllustsPage(
+            items = head,
+            nextIds = tail.map { it.id },
+        )
+    }
+
+    suspend fun relatedIllustsByIds(ids: List<String>): List<SearchItem> = withContext(Dispatchers.IO) {
+        ids.mapNotNull { id ->
+            relatedOverflowCache.remove(id) ?: illust(id)?.let { d ->
+                SearchItem(
+                    id = d.id,
+                    category = if (d.illustType == 1) SearchCategory.MANGA else SearchCategory.ILLUST,
+                    title = d.title,
+                    thumbUrl = d.thumbUrl,
+                    fullUrl = d.previewUrl,
+                    userId = d.userId,
+                    userName = d.userName,
+                    xRestrict = d.xRestrict,
+                    width = d.width,
+                    height = d.height,
+                    pageCount = d.pageCount,
+                    textCount = 0,
+                    tags = d.tags,
+                    seriesTitle = d.series?.title,
+                    aiType = d.aiType,
+                )
+            }
+        }
+    }
+
+    suspend fun searchPage(
+        word: String,
+        mode: SearchMode,
+        page: Int,
+        limit: Int,
+        order: SearchSortOrder,
+        rating: SearchRatingFilter,
+    ): SearchPageResult = withContext(Dispatchers.IO) {
+        if (word.isBlank()) return@withContext SearchPageResult(emptyList())
+        val enc = URLEncoder.encode(word, "UTF-8")
+        val target = if (mode == SearchMode.TAG) "exact_match_for_tags" else "title_and_caption"
+        val sort = if (order == SearchSortOrder.NEWEST) "date_desc" else "date_asc"
+        val offset = ((page - 1).coerceAtLeast(0)) * 30
+
+        val (artPair, novelPair) = coroutineScope {
+            val a = async {
+                getAppJson(
+                    "/v1/search/illust?word=$enc&search_target=$target&sort=$sort&filter=for_android&offset=$offset",
+                )
+            }
+            val n = async {
+                getAppJson(
+                    "/v1/search/novel?word=$enc&search_target=$target&sort=$sort&filter=for_android&offset=$offset",
+                )
+            }
+            a.await() to n.await()
+        }
+
+        val (artCode, artBody) = artPair
+        if (artCode == 429) throw PixivException("HTTP 429", 429)
+        val (novelCode, novelBody) = novelPair
+        if (novelCode == 429) throw PixivException("HTTP 429", 429)
+        if (artCode != 200 && novelCode != 200) throw PixivException("HTTP $artCode", artCode)
+
+        val items = ArrayList<SearchItem>()
+        if (artCode == 200) {
+            items += parseIllustList(JSONObject(artBody).optJSONArray("illusts")).take(limit)
+        }
+        if (novelCode == 200) {
+            items += parseNovelList(JSONObject(novelBody).optJSONArray("novels")).take(limit)
+        }
+        val filtered = when (rating) {
+            SearchRatingFilter.ALL -> items
+            SearchRatingFilter.SAFE -> items.filter { it.xRestrict == 0 }
+            SearchRatingFilter.R18 -> items.filter { it.xRestrict > 0 }
+        }
+        SearchPageResult(items = filtered)
+    }
+
+    suspend fun searchUsers(nick: String, page: Int): UserSearchResult = withContext(Dispatchers.IO) {
+        if (nick.isBlank()) return@withContext UserSearchResult(emptyList())
+        val enc = URLEncoder.encode(nick, "UTF-8")
+        val offset = ((page - 1).coerceAtLeast(0)) * 30
+        val (code, body) = getAppJson("/v1/search/user?word=$enc&offset=$offset&filter=for_android")
+        if (code == 400 || code == 401 || code == 403) {
+            return@withContext UserSearchResult(emptyList(), requiresLogin = true)
+        }
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val arr = JSONObject(body).optJSONArray("user_previews") ?: return@withContext UserSearchResult(emptyList())
+        val users = buildList {
+            for (i in 0 until arr.length()) {
+                val entry = arr.optJSONObject(i) ?: continue
+                val u = entry.optJSONObject("user") ?: continue
+                val uid = u.optString("id")
+                if (uid.isEmpty()) continue
+                val previews = parseIllustList(entry.optJSONArray("illusts")).take(3)
+                add(
+                    UserSearchItem(
+                        userId = uid,
+                        userName = u.optString("name"),
+                        avatarUrl = u.optJSONObject("profile_image_urls")?.optString("medium").orEmpty(),
+                        comment = plainSnippet(u.optString("comment")),
+                        recentWorks = previews,
+                    ),
+                )
+            }
+        }
+        UserSearchResult(users = users)
+    }
+
+    // ------------------------------------------------------------------ series
+
+    suspend fun novelSeries(seriesId: String): NovelSeries? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(seriesId)) return@withContext null
+        val (code, body) = getAppJson("/v1/novel/series?series_id=$seriesId")
+        if (code != 200) return@withContext null
+        val root = JSONObject(body)
+        val detail = root.optJSONObject("novel_series_detail") ?: return@withContext null
+        val novels = root.optJSONArray("novels")
+        val user = detail.optJSONObject("user")
+        val firstCover = novels?.optJSONObject(0)?.optJSONObject("image_urls")?.optString("medium").orEmpty()
+        NovelSeries(
+            id = detail.optString("id").ifEmpty { seriesId },
+            title = detail.optString("title"),
+            userId = user?.optString("id").orEmpty(),
+            userName = user?.optString("name").orEmpty(),
+            caption = detail.optString("caption"),
+            coverUrl = firstCover,
+            total = detail.optInt("content_count", novels?.length() ?: 0),
+            isConcluded = detail.optBoolean("is_concluded"),
+            isWatched = detail.optBoolean("watchlist_added", false),
+        )
+    }
+
+    suspend fun watchNovelSeries(seriesId: String, watch: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPathId(seriesId)) return@withContext false
+        val path = if (watch) "/v1/novel/series/watch/add" else "/v1/novel/series/watch/delete"
+        val form = FormBody.Builder()
+            .add("series_id", seriesId)
+            .build()
+        val (code, _) = postAppForm(path, form)
+        if (code == 429) throw PixivException("HTTP 429", 429)
+        code in 200..299
+    }
+
+    suspend fun novelSeriesContent(seriesId: String, lastOrder: Int): SeriesContent? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(seriesId)) return@withContext null
+        val query = if (lastOrder > 0) "&last_order=$lastOrder" else ""
+        val (code, body) = getAppJson("/v1/novel/series?series_id=$seriesId$query")
+        if (code == 404) return@withContext null
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val novels = JSONObject(body).optJSONArray("novels") ?: return@withContext SeriesContent(emptyList(), emptySet())
+        val episodes = ArrayList<SeriesLink>()
+        val ids = LinkedHashSet<String>()
+        for (i in 0 until novels.length()) {
+            val n = novels.optJSONObject(i) ?: continue
+            val id = n.optString("id")
+            if (id.isEmpty()) continue
+            ids.add(id)
+            episodes.add(
+                SeriesLink(
+                    id = id,
+                    title = n.optString("title"),
+                    order = lastOrder + i + 1,
+                    available = true,
+                    thumbUrl = n.optJSONObject("image_urls")?.optString("medium").orEmpty(),
+                    userName = n.optJSONObject("user")?.optString("name").orEmpty(),
+                    illustType = -1,
+                    pageCount = 0,
+                ),
+            )
+        }
+        SeriesContent(episodes = episodes, allIds = ids)
+    }
+
+    suspend fun illustSeriesEpisodes(seriesId: String): List<SeriesLink> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(seriesId)) return@withContext emptyList()
+        val (code, body) = getAppJson("/v1/illust/series?illust_series_id=$seriesId")
+        if (code != 200) return@withContext emptyList()
+        val arr = JSONObject(body).optJSONArray("illusts") ?: return@withContext emptyList()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isEmpty()) continue
+                val type = o.optString("type")
+                add(
+                    SeriesLink(
+                        id = id,
+                        title = o.optString("title"),
+                        order = i + 1,
+                        available = true,
+                        thumbUrl = o.optJSONObject("image_urls")?.optString("medium").orEmpty(),
+                        userName = o.optJSONObject("user")?.optString("name").orEmpty(),
+                        illustType = if (type == "manga") 1 else 0,
+                        pageCount = o.optInt("page_count", 1),
+                    ),
+                )
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- parsers
+
+    private fun parseIllustList(
+        array: JSONArray?,
+        forcedCategory: SearchCategory? = null,
+    ): List<SearchItem> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isEmpty()) continue
+                val urls = o.optJSONObject("image_urls")
+                val thumb = urls?.optString("square_medium").orEmpty()
+                    .ifEmpty { urls?.optString("medium").orEmpty() }
+                val full = urls?.optString("large").orEmpty()
+                    .ifEmpty { urls?.optString("medium").orEmpty() }
+                    .ifEmpty { thumb }
+                val user = o.optJSONObject("user")
+                val type = o.optString("type")
+                val cat = when {
+                    forcedCategory == SearchCategory.MANGA || type == "manga" -> SearchCategory.MANGA
+                    else -> SearchCategory.ILLUST
+                }
+                add(
+                    SearchItem(
+                        id = id,
+                        category = cat,
+                        title = o.optString("title"),
+                        thumbUrl = thumb,
+                        fullUrl = full,
+                        userId = user?.optString("id").orEmpty(),
+                        userName = user?.optString("name").orEmpty(),
+                        xRestrict = o.optInt("x_restrict", 0),
+                        width = o.optInt("width"),
+                        height = o.optInt("height"),
+                        pageCount = o.optInt("page_count", 1).coerceAtLeast(1),
+                        textCount = 0,
+                        tags = parseAppTags(o.optJSONArray("tags")),
+                        seriesTitle = o.optJSONObject("series")?.optString("title")
+                            ?.takeIf { it.isNotEmpty() && it != "null" },
+                        aiType = o.optInt("illust_ai_type", 0),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun parseNovelList(array: JSONArray?): List<SearchItem> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isEmpty()) continue
+                val urls = o.optJSONObject("image_urls")
+                val thumb = urls?.optString("medium").orEmpty()
+                    .ifEmpty { urls?.optString("square_medium").orEmpty() }
+                val full = urls?.optString("large").orEmpty().ifEmpty { thumb }
+                val user = o.optJSONObject("user")
+                val length = o.optInt("text_length", 0)
+                add(
+                    SearchItem(
+                        id = id,
+                        category = SearchCategory.NOVEL,
+                        title = o.optString("title"),
+                        thumbUrl = thumb,
+                        fullUrl = full,
+                        userId = user?.optString("id").orEmpty(),
+                        userName = user?.optString("name").orEmpty(),
+                        xRestrict = o.optInt("x_restrict", 0),
+                        width = 0,
+                        height = 0,
+                        pageCount = 1,
+                        textCount = length,
+                        tags = parseAppTags(o.optJSONArray("tags")),
+                        seriesTitle = o.optJSONObject("series")?.optString("title")
+                            ?.takeIf { it.isNotEmpty() && it != "null" },
+                        description = plainSnippet(o.optString("caption")),
+                        readingTime = if (length > 0) (length / 400).coerceAtLeast(1) * 60 else 0,
+                        aiType = o.optInt("novel_ai_type", o.optInt("ai_type", 0)),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun parseIllustDetail(o: JSONObject): IllustDetail {
+        val urls = o.optJSONObject("image_urls")
+        val small = urls?.optString("medium").orEmpty().ifEmpty { urls?.optString("square_medium").orEmpty() }
+        val regular = urls?.optString("large").orEmpty().ifEmpty { small }
+        val thumb = urls?.optString("square_medium").orEmpty().ifEmpty { small }
+        val pageCount = o.optInt("page_count", 1).coerceAtLeast(1)
+        val metaPages = o.optJSONArray("meta_pages")
+        val original = if (pageCount > 1 && metaPages != null && metaPages.length() > 0) {
+            metaPages.optJSONObject(0)?.optJSONObject("image_urls")?.optString("original").orEmpty()
+                .ifEmpty { regular }
+        } else {
+            o.optJSONObject("meta_single_page")?.optString("original_image_url").orEmpty()
+                .ifEmpty { regular }
+        }
+        val user = o.optJSONObject("user")
+        val type = o.optString("type")
+        val illustType = when (type) {
+            "manga" -> 1
+            "ugoira" -> 2
+            else -> 0
+        }
+        val seriesObj = o.optJSONObject("series")?.takeIf { it.optString("id").isNotEmpty() }
+        val seriesNav = seriesObj?.let {
+            SeriesNav(
+                seriesId = it.optString("id"),
+                title = it.optString("title"),
+                order = 0,
+                prev = null,
+                next = null,
+            )
+        }
+        val id = o.optString("id")
+        return IllustDetail(
+            id = id,
+            title = o.optString("title"),
+            userId = user?.optString("id").orEmpty(),
+            userName = user?.optString("name").orEmpty(),
+            thumbUrl = thumb,
+            previewUrl = regular,
+            originalUrl = original,
+            pageCount = pageCount,
+            illustType = illustType,
+            xRestrict = o.optInt("x_restrict", 0),
+            width = o.optInt("width"),
+            height = o.optInt("height"),
+            tags = parseAppTags(o.optJSONArray("tags")),
+            bookmarkCount = o.optInt("total_bookmarks"),
+            likeCount = 0,
+            viewCount = o.optInt("total_view"),
+            createDate = o.optString("create_date"),
+            description = o.optString("caption"),
+            userAvatarUrl = user?.optJSONObject("profile_image_urls")?.optString("medium").orEmpty(),
+            series = seriesNav,
+            bookmarkId = if (o.optBoolean("is_bookmarked", false) && id.isNotEmpty()) id else null,
+            authorNeighborWorks = emptyList(),
+            smallUrl = small,
+            aiType = o.optInt("illust_ai_type", 0),
+        )
+    }
+
+    private fun parseNovelDetail(
+        detail: JSONObject,
+        webviewNovel: JSONObject?,
+        fallbackText: String,
+    ): NovelDetail {
+        val id = detail.optString("id")
+        val user = detail.optJSONObject("user")
+        val urls = detail.optJSONObject("image_urls")
+        val cover = urls?.optString("large").orEmpty()
+            .ifEmpty { urls?.optString("medium").orEmpty() }
+            .ifEmpty { urls?.optString("square_medium").orEmpty() }
+        val embedded = LinkedHashMap<String, NovelImage>()
+        webviewNovel?.optJSONObject("images")?.let { images ->
+            val keys = images.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val entry = images.optJSONObject(key) ?: continue
+                val imgUrls = entry.optJSONObject("urls") ?: continue
+                val preview = imgUrls.optString("480mw")
+                    .ifEmpty { imgUrls.optString("240mw") }
+                    .ifEmpty { imgUrls.optString("1200x1200") }
+                    .ifEmpty { imgUrls.optString("original") }
+                if (preview.isEmpty()) continue
+                val full = imgUrls.optString("1200x1200")
+                    .ifEmpty { imgUrls.optString("original") }
+                    .ifEmpty { preview }
+                embedded[key] = NovelImage(
+                    imageId = entry.optString("novelImageId").ifEmpty { key },
+                    displayUrl = preview,
+                    originalUrl = full,
+                )
+            }
+        }
+        webviewNovel?.optJSONObject("illusts")?.let { illusts ->
+            val keys = illusts.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (embedded.containsKey(key)) continue
+                val entry = illusts.optJSONObject(key) ?: continue
+                val imgUrls = entry.optJSONObject("illust")?.optJSONObject("images")
+                    ?: entry.optJSONObject("urls")
+                    ?: continue
+                val preview = imgUrls.optString("medium")
+                    .ifEmpty { imgUrls.optString("small") }
+                    .ifEmpty { imgUrls.optString("regular") }
+                    .ifEmpty { imgUrls.optString("original") }
+                if (preview.isEmpty()) continue
+                val full = imgUrls.optString("original")
+                    .ifEmpty { imgUrls.optString("regular") }
+                    .ifEmpty { preview }
+                embedded[key] = NovelImage(imageId = key, displayUrl = preview, originalUrl = full)
+            }
+        }
+
+        val seriesNav = parseWebviewSeriesNav(webviewNovel) ?: detail.optJSONObject("series")
+            ?.takeIf { it.optString("id").isNotEmpty() }
+            ?.let {
+                SeriesNav(
+                    seriesId = it.optString("id"),
+                    title = it.optString("title"),
+                    order = 0,
+                    prev = null,
+                    next = null,
+                )
+            }
+        val text = webviewNovel?.optString("text")?.takeIf { it.isNotEmpty() } ?: fallbackText
+        val length = detail.optInt("text_length", text.length)
+        return NovelDetail(
+            id = id,
+            title = detail.optString("title"),
+            userId = user?.optString("id").orEmpty(),
+            userName = user?.optString("name").orEmpty(),
+            coverUrl = cover,
+            description = detail.optString("caption"),
+            content = text,
+            embeddedImages = embedded,
+            tags = parseAppTags(detail.optJSONArray("tags")),
+            xRestrict = detail.optInt("x_restrict", 0),
+            isLoginOnly = false,
+            characterCount = length,
+            readingTime = if (length > 0) (length / 400).coerceAtLeast(1) * 60 else 0,
+            bookmarkCount = detail.optInt("total_bookmarks"),
+            likeCount = 0,
+            viewCount = detail.optInt("total_view"),
+            createDate = detail.optString("create_date"),
+            series = seriesNav,
+            bookmarkId = if (detail.optBoolean("is_bookmarked", false) && id.isNotEmpty()) id else null,
+            aiType = detail.optInt("novel_ai_type", detail.optInt("ai_type", 0)),
+            language = webviewNovel?.optString("language").orEmpty(),
+        )
+    }
+
+    private fun parseWebviewSeriesNav(webviewNovel: JSONObject?): SeriesNav? {
+        if (webviewNovel == null) return null
+        val nav = webviewNovel.optJSONObject("seriesNavigation") ?: return null
+        val seriesId = webviewNovel.optString("seriesId")
+            .ifEmpty { nav.optString("seriesId") }
+            .takeIf { it.isNotEmpty() && it != "null" } ?: return null
+        fun link(obj: JSONObject?): SeriesLink? {
+            if (obj == null) return null
+            val id = obj.optString("id").takeIf { it.isNotEmpty() && it != "null" } ?: return null
+            return SeriesLink(
+                id = id,
+                title = obj.optString("title"),
+                order = obj.optInt("order"),
+                available = obj.optBoolean("viewable", obj.optBoolean("available", true)),
+            )
+        }
+        return SeriesNav(
+            seriesId = seriesId,
+            title = webviewNovel.optString("seriesTitle"),
+            order = nav.optInt("order"),
+            prev = link(nav.optJSONObject("prevNovel")),
+            next = link(nav.optJSONObject("nextNovel")),
+        )
+    }
+
+    private fun extractWebviewNovelJson(html: String): JSONObject? {
+        val marker = Regex("""novel\s*:\s*\{""")
+        val match = marker.find(html) ?: return null
+        val start = html.indexOf('{', match.range.first)
+        if (start < 0) return null
+        var depth = 0
+        var inString = false
+        var escape = false
+        for (i in start until html.length) {
+            val ch = html[i]
+            if (escape) {
+                escape = false
+                continue
+            }
+            if (inString) {
+                when (ch) {
+                    '\\' -> escape = true
+                    '"' -> inString = false
+                }
+                continue
+            }
+            when (ch) {
+                '"' -> inString = true
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) {
+                        val slice = html.substring(start, i + 1)
+                        return runCatching { JSONObject(slice) }.getOrNull()
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun parseIllustBookmarks(array: JSONArray?): List<BookmarkItem> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isEmpty()) continue
+                val urls = o.optJSONObject("image_urls")
+                val thumb = urls?.optString("square_medium").orEmpty()
+                    .ifEmpty { urls?.optString("medium").orEmpty() }
+                val full = urls?.optString("large").orEmpty().ifEmpty { thumb }
+                val user = o.optJSONObject("user")
+                val xRestrict = o.optInt("x_restrict", 0)
+                val type = o.optString("type")
+                add(
+                    BookmarkItem(
+                        id = id,
+                        kind = HistoryEntry.KIND_ILLUST,
+                        title = o.optString("title"),
+                        thumbUrl = thumb,
+                        userName = user?.optString("name").orEmpty(),
+                        pageCount = o.optInt("page_count", 1).coerceAtLeast(1),
+                        textCount = 0,
+                        isAdult = xRestrict > 0,
+                        illustType = when (type) {
+                            "manga" -> 1
+                            "ugoira" -> 2
+                            else -> 0
+                        },
+                        userId = user?.optString("id").orEmpty(),
+                        width = o.optInt("width"),
+                        height = o.optInt("height"),
+                        fullUrl = full,
+                        xRestrict = xRestrict,
+                        tags = parseAppTags(o.optJSONArray("tags")),
+                        bookmarkId = id,
+                        aiType = o.optInt("illust_ai_type", 0),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun parseNovelBookmarks(array: JSONArray?): List<BookmarkItem> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isEmpty()) continue
+                val urls = o.optJSONObject("image_urls")
+                val thumb = urls?.optString("medium").orEmpty()
+                    .ifEmpty { urls?.optString("square_medium").orEmpty() }
+                val user = o.optJSONObject("user")
+                val xRestrict = o.optInt("x_restrict", 0)
+                add(
+                    BookmarkItem(
+                        id = id,
+                        kind = HistoryEntry.KIND_NOVEL,
+                        title = o.optString("title"),
+                        thumbUrl = thumb,
+                        userName = user?.optString("name").orEmpty(),
+                        pageCount = 1,
+                        textCount = o.optInt("text_length"),
+                        isAdult = xRestrict > 0,
+                        illustType = -1,
+                        userId = user?.optString("id").orEmpty(),
+                        fullUrl = urls?.optString("large").orEmpty().ifEmpty { thumb },
+                        xRestrict = xRestrict,
+                        tags = parseAppTags(o.optJSONArray("tags")),
+                        bookmarkId = id,
+                        aiType = o.optInt("novel_ai_type", o.optInt("ai_type", 0)),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun parseTrendingTags(json: JSONObject): List<String> {
+        val arr = json.optJSONArray("trend_tags") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val tag = arr.optJSONObject(i)?.optString("tag")?.trim().orEmpty()
+                if (tag.isNotEmpty()) add(tag)
+            }
+        }
+    }
+
+    private fun parseAppTags(array: JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i)
+                val name = obj?.optString("name")?.trim().orEmpty()
+                    .ifEmpty { array.optString(i).trim() }
+                if (name.isNotEmpty()) add(name)
+            }
+        }
+    }
+
+    private fun rememberNextUrl(key: String, json: JSONObject) {
+        val next = json.optString("next_url").trim()
+        if (next.isEmpty() || next == "null") {
+            nextUrlCache.remove(key)
+        } else {
+            nextUrlCache[key] = toRelativeCursorPath(next)
+        }
+    }
+
+    private fun updateBookmarkCursor(key: String, json: JSONObject) {
+        val next = json.optString("next_url").trim()
+        if (next.isEmpty() || next == "null") {
+            bookmarkNextCursor.remove(key)
+        } else {
+            bookmarkNextCursor[key] = toRelativeCursorPath(next)
+        }
+    }
+
+    private fun toRelativeCursorPath(nextUrl: String): String {
+        val parsed = nextUrl.toHttpUrlOrNull() ?: return nextUrl
+        val q = parsed.encodedQuery?.let { "?$it" }.orEmpty()
+        return parsed.encodedPath + q
+    }
+
+    // -------------------------------------------------------------- transport
+
+    private suspend fun getAppJson(pathOrUrl: String): Pair<Int, String> =
+        executeAppRequest(pathOrUrl, accept = "application/json", formBody = null)
+
+    private suspend fun getAppText(pathOrUrl: String): Pair<Int, String> =
+        executeAppRequest(pathOrUrl, accept = "text/html,application/xhtml+xml,*/*;q=0.8", formBody = null)
+
+    private suspend fun postAppForm(path: String, formBody: FormBody): Pair<Int, String> =
+        executeAppRequest(path, accept = "application/json", formBody = formBody)
+
+    private suspend fun executeAppRequest(
+        pathOrUrl: String,
+        accept: String,
+        formBody: FormBody?,
+    ): Pair<Int, String> {
+        val url = if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
+            pathOrUrl
+        } else {
+            "$appApiBaseUrl$pathOrUrl"
+        }
+
+        var token = ensureAccessToken(forceRefresh = false) ?: return 401 to ""
+        var refreshedOnce = false
+        var code = -1
+        var body = ""
+
+        repeat(2) { attempt ->
+            val builder = Request.Builder()
+                .url(url)
+                .header("Accept", accept)
+                .header("Accept-Language", appApiAcceptLanguage())
+                .header("Authorization", "Bearer $token")
+                .header("User-Agent", PixivOAuthClient.APP_USER_AGENT)
+                .header("App-OS", "android")
+                .header("App-OS-Version", "14")
+                .header("App-Version", PixivOAuthClient.APP_VERSION)
+            if (formBody != null) builder.post(formBody) else builder.get()
+
+            try {
+                val pair = client.newCall(builder.build()).awaitResponseText()
+                code = pair.first
+                body = pair.second
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                if (attempt == 1) throw e
+                delay(RETRY_DELAY_MS)
+                return@repeat
+            }
+
+            if ((code == 400 || code == 401) && !refreshedOnce && isTokenExpiredResponse(code, body)) {
+                refreshedOnce = true
+                token = ensureAccessToken(forceRefresh = true) ?: return code to body
+                return@repeat
+            }
+
+            if (code !in 500..599) return code to body
+            if (attempt == 0) delay(RETRY_DELAY_MS)
+        }
+        return code to body
+    }
+
+    private fun isTokenExpiredResponse(code: Int, body: String): Boolean {
+        if (code == 401) return true
+        val lower = body.lowercase()
+        return lower.contains("invalid_grant") ||
+            lower.contains("invalid_token") ||
+            lower.contains("error occurred at the oauth process")
+    }
+
+    private fun appApiAcceptLanguage(): String {
+        val locale = Locale.getDefault()
+        return when {
+            locale.language.equals("ja", ignoreCase = true) -> "ja"
+            locale.language.equals("en", ignoreCase = true) -> "en-US"
+            locale.language.equals("zh", ignoreCase = true) &&
+                (locale.country in listOf("HK", "TW", "MO") || locale.script == "Hant") -> "zh-TW"
+            else -> "zh-CN"
+        }
+    }
+
+    private data class HomeCallBundle(
+        val art: Pair<Int, String>?,
+        val novel: Pair<Int, String>?,
+        val followArt: Pair<Int, String>?,
+        val followNovel: Pair<Int, String>?,
+        val trend: Pair<Int, String>?,
+        val features: List<PixivisionSummary>,
+    )
+
+    companion object {
+        const val DEFAULT_APP_API_BASE = "https://app-api.pixiv.net"
+        private const val TOKEN_REFRESH_MARGIN_MS = 60_000L
+        private const val RETRY_DELAY_MS = 700L
+    }
+}

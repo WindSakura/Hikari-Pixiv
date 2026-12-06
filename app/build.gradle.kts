@@ -47,8 +47,8 @@ android {
         applicationId = "moe.huiguang.pixiv"
         minSdk = 34
         targetSdk = 37
-        versionCode = 25
-        versionName = "0.2.1"
+        versionCode = 26
+        versionName = "0.3.0"
     }
 
     val releaseSigning = if (signingValues.isNotEmpty()) {
@@ -112,6 +112,8 @@ dependencies {
     implementation(libs.androidx.compose.runtime)
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.browser)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

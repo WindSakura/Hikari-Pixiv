@@ -87,6 +87,7 @@ import moe.huiguang.pixiv.data.net.AppUpdateService
 import moe.huiguang.pixiv.data.net.UpdateCheckResult
 import moe.huiguang.pixiv.data.store.AppLanguage
 import moe.huiguang.pixiv.design.components.GlowSurface
+import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.ui.common.CategoryBadge
 import moe.huiguang.pixiv.ui.common.ExpandableText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
@@ -159,9 +160,7 @@ fun UpdateBottomSheet(
                 }
             }
             .onFailure { err ->
-                uiState = UpdateUiState.Error(
-                    err.message?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.error_load_failed),
-                )
+                uiState = UpdateUiState.Error(formatUiError(err, resources))
             }
     }
 

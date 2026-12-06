@@ -1,5 +1,13 @@
 package moe.huiguang.pixiv.design.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -36,6 +44,7 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
+import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.UserSearchItem
 import moe.huiguang.pixiv.data.store.ContentBadgeKind
 import moe.huiguang.pixiv.data.store.ContentFilter
@@ -45,7 +54,7 @@ import moe.huiguang.pixiv.design.shape.CachedCouiShape
 private val UserCardShape = CachedCouiShape(18.dp, 3f)
 private val UserPreviewThumbShape = CachedCouiShape(12.dp, 3f)
 
-/** Author card shown in the "作者" tab of search results. */
+/** Author card shown in the "作者" tab of search results and in the Following list. */
 @Composable
 fun UserCard(
     user: UserSearchItem,
@@ -54,15 +63,21 @@ fun UserCard(
     outerPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
     contentFilter: ContentFilter = ContentFilter(),
     listQuality: ImageQuality = ImageQuality.MEDIUM,
+    showWorks: Boolean = true,
+    onOpenWork: ((SearchItem) -> Unit)? = null,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val interaction = remember { MutableInteractionSource() }
     val cardIndication = rememberCardPressIndication(UserCardShape, dark)
-    val placeholderColor = colors.background.copy(alpha = 0.5f)
     val haptics = LocalHapticFeedback.current
 
-    Column(
+    UserCardBody(
+        user = user,
+        contentFilter = contentFilter,
+        listQuality = listQuality,
+        showWorks = showWorks,
+        onOpenWork = onOpenWork,
         modifier = modifier
             .fillMaxWidth()
             .padding(outerPadding)
@@ -77,7 +92,25 @@ fun UserCard(
                 },
             )
             .padding(14.dp),
-    ) {
+    )
+}
+
+/** Inner author header and optional recent-works preview strip for reuse inside [SwipeRevealActionRow]. */
+@Composable
+fun UserCardBody(
+    user: UserSearchItem,
+    modifier: Modifier = Modifier,
+    contentFilter: ContentFilter = ContentFilter(),
+    listQuality: ImageQuality = ImageQuality.MEDIUM,
+    showWorks: Boolean = true,
+    onOpenWork: ((SearchItem) -> Unit)? = null,
+) {
+    val dark = CouiTheme.isDark
+    val colors = CouiPageDefaults.themeColors()
+    val placeholderColor = colors.background.copy(alpha = 0.5f)
+    val haptics = LocalHapticFeedback.current
+
+    Column(modifier = modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (user.avatarUrl.isNotBlank()) {
                 RetryableImage(
@@ -133,61 +166,94 @@ fun UserCard(
         val previews = remember(user.recentWorks, contentFilter) {
             user.recentWorks.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }.take(3)
         }
-        if (previews.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                previews.forEach { work ->
-                    val maskBlur = contentFilter.shouldBlur(work.xRestrict, work.aiType)
-                    val badges = contentFilter.activeBadges(work.xRestrict, work.aiType)
-                    val thumbUrl = resolveWaterfallThumbUrl(work.thumbUrl, work.fullUrl, listQuality)
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .aspectRatio(1f)
-                            .clip(UserPreviewThumbShape)
-                            .background(colors.background),
-                    ) {
-                        RetryableImage(
-                            url = thumbUrl,
-                            contentDescription = work.title,
-                            contentScale = ContentScale.Crop,
-                            placeholderColor = placeholderColor,
-                            allowRgb565 = listQuality != ImageQuality.ORIGINAL,
-                            maxDecodeSizePx = if (maskBlur) 64 else listMaxDecodeSizePx(listQuality),
-                            modifier = Modifier
-                                .matchParentSize()
-                                .then(if (maskBlur) Modifier.blur(6.dp) else Modifier),
-                        )
-                        if (maskBlur) {
-                            Box(
-                                Modifier
+        AnimatedVisibility(
+            visible = showWorks && previews.isNotEmpty(),
+            enter = expandVertically(
+                animationSpec = spring(
+                    stiffness = Spring.StiffnessMediumLow,
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                ),
+            ) + fadeIn(animationSpec = tween(180)),
+            exit = shrinkVertically(
+                animationSpec = spring(
+                    stiffness = Spring.StiffnessMediumLow,
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                ),
+            ) + fadeOut(animationSpec = tween(140)),
+        ) {
+            Column {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    previews.forEach { work ->
+                        val maskBlur = contentFilter.shouldBlur(work.xRestrict, work.aiType)
+                        val badges = contentFilter.activeBadges(work.xRestrict, work.aiType)
+                        val thumbUrl = resolveWaterfallThumbUrl(work.thumbUrl, work.fullUrl, listQuality)
+                        val thumbInteraction = remember { MutableInteractionSource() }
+                        val thumbIndication = rememberCardPressIndication(UserPreviewThumbShape, dark)
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .aspectRatio(1f)
+                                .clip(UserPreviewThumbShape)
+                                .background(colors.background)
+                                .then(
+                                    if (onOpenWork != null) {
+                                        Modifier.clickable(
+                                            interactionSource = thumbInteraction,
+                                            indication = thumbIndication,
+                                            role = Role.Button,
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onOpenWork(work)
+                                            },
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        ) {
+                            RetryableImage(
+                                url = thumbUrl,
+                                contentDescription = work.title,
+                                contentScale = ContentScale.Crop,
+                                placeholderColor = placeholderColor,
+                                allowRgb565 = listQuality != ImageQuality.ORIGINAL,
+                                maxDecodeSizePx = if (maskBlur) 64 else listMaxDecodeSizePx(listQuality),
+                                modifier = Modifier
                                     .matchParentSize()
-                                    .background(Color(0x55000000)),
-                                contentAlignment = Alignment.Center,
-                            ) {
+                                    .then(if (maskBlur) Modifier.blur(6.dp) else Modifier),
+                            )
+                            if (maskBlur) {
+                                Box(
+                                    Modifier
+                                        .matchParentSize()
+                                        .background(Color(0x55000000)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    ContentBadgeRow(
+                                        badges = badges.ifEmpty { listOf(ContentBadgeKind.R18) }.take(1),
+                                        dark = dark,
+                                        compact = true,
+                                    )
+                                }
+                            } else if (badges.isNotEmpty()) {
                                 ContentBadgeRow(
-                                    badges = badges.ifEmpty { listOf(ContentBadgeKind.R18) }.take(1),
+                                    badges = badges,
                                     dark = dark,
                                     compact = true,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(4.dp),
                                 )
                             }
-                        } else if (badges.isNotEmpty()) {
-                            ContentBadgeRow(
-                                badges = badges,
-                                dark = dark,
-                                compact = true,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(4.dp),
-                            )
                         }
                     }
-                }
-                repeat(3 - previews.size) {
-                    Spacer(Modifier.weight(1f))
+                    repeat(3 - previews.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
             }
         }

@@ -136,8 +136,10 @@ import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
+import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.TabActionBar
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.components.isTimeoutError
 import moe.huiguang.pixiv.design.components.rememberCardPressIndication
 import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
 import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
@@ -178,11 +180,13 @@ fun AuthorScreen(
     val uiState by vm.uiState.collectAsState()
     val profile = uiState.profile
     val bookmarksCount = uiState.bookmarksCount
-    val errorText = if (uiState.error && profile == null) {
-        resources.getString(R.string.error_author_load_failed)
-    } else {
-        null
+    val errorText = when {
+        profile != null || uiState.profileError == null -> null
+        isTimeoutError(uiState.profileError) -> resources.getString(R.string.error_timeout_title)
+        else -> resources.getString(R.string.error_author_load_failed)
     }
+    val allCategoriesEmpty = uiState.categories.all { it.items.isEmpty() && !it.loading }
+    val showFullProfileError = profile == null && uiState.profileError != null && allCategoriesEmpty
     val isFollowed = followedAuthors[userId] ?: (profile?.isFollowed == true)
 
     LaunchedEffect(vm) {
@@ -664,6 +668,7 @@ fun AuthorScreen(
                             columns = rightPaneColumns,
                             topPadding = topBarBottomDp + 6.dp,
                             onLoadMore = { vm.loadMore(pageFilter) },
+                            onRetry = { vm.retryCategory(pageFilter) },
                             onOpenWork = onOpenWork,
                         )
                     }
@@ -764,6 +769,7 @@ fun AuthorScreen(
                                     summaryStyle = cardSummaryStyle,
                                     accentSummaryStyle = cardAccentSummaryStyle,
                                     onLoadMore = { vm.loadMore(pageFilter) },
+                                    onRetry = { vm.retryCategory(pageFilter) },
                                     onOpenWork = onOpenWork,
                                 )
                             }
@@ -793,7 +799,22 @@ fun AuthorScreen(
             }
         }
 
-        if (!isExpandedTwoPane) {
+        if (showFullProfileError) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(colors.background),
+            ) {
+                RetryErrorState(
+                    error = uiState.profileError,
+                    onRetry = { vm.retryAll() },
+                    backdrop = staticBackdrop,
+                    fallbackMessage = stringResource(R.string.error_author_load_failed),
+                )
+            }
+        }
+
+        if (!isExpandedTwoPane && !showFullProfileError) {
             val navItems = listOf(
                 CouiNavigationItem(
                     title = stringResource(R.string.filter_illust),
@@ -853,7 +874,7 @@ fun AuthorScreen(
             onBack = onBack,
             onOpenBrowser = { openExternalUrl(context, authorUrl) },
             onCopyLink = {
-                copyPlainText(context, "pixiv", shareText, resources.getString(R.string.detail_link_copied))
+                copyPlainText(context, "pixiv", authorUrl, resources.getString(R.string.detail_link_copied))
             },
             onShare = {
                 val send = Intent(Intent.ACTION_SEND).apply {
@@ -902,6 +923,7 @@ private fun AuthorWorksPage(
     summaryStyle: TextStyle,
     accentSummaryStyle: TextStyle,
     onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
     onOpenWork: (String, String) -> Unit,
     columns: Int = rememberAdaptiveGridColumns(),
     topPadding: Dp = 0.dp,
@@ -993,7 +1015,16 @@ private fun AuthorWorksPage(
             Spacer(Modifier.fillMaxWidth().height(1.dp))
         }
 
-        if (visibleWorks.isEmpty() && !isLoading) {
+        if (visibleWorks.isEmpty() && !isLoading && categoryState.error != null) {
+            item(span = StaggeredGridItemSpan.FullLine, key = "error-$pageFilter") {
+                RetryErrorState(
+                    error = categoryState.error,
+                    onRetry = onRetry,
+                    fillScreen = false,
+                    modifier = Modifier.padding(top = 64.dp, bottom = 32.dp),
+                )
+            }
+        } else if (visibleWorks.isEmpty() && !isLoading) {
             item(span = StaggeredGridItemSpan.FullLine, key = "empty-$pageFilter") {
                 Box(
                     Modifier
@@ -1038,21 +1069,29 @@ private fun AuthorWorksPage(
         }
 
         item(span = StaggeredGridItemSpan.FullLine, key = "author-footer-$pageFilter") {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = when {
-                        isLoading -> stringResource(R.string.search_loading)
-                        isEnded && visibleWorks.isNotEmpty() -> stringResource(R.string.search_end)
-                        else -> ""
-                    },
-                    kind = CouiTextKind.ItemSummary,
-                    color = colors.summary,
+            if (visibleWorks.isNotEmpty() && categoryState.error != null && !isLoading) {
+                RetryErrorState(
+                    error = categoryState.error,
+                    onRetry = onRetry,
+                    fillScreen = false,
                 )
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = when {
+                            isLoading -> stringResource(R.string.search_loading)
+                            isEnded && visibleWorks.isNotEmpty() -> stringResource(R.string.search_end)
+                            else -> ""
+                        },
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.summary,
+                    )
+                }
             }
         }
     }

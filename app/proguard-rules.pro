@@ -14,3 +14,8 @@
     public static int i(...);
     public static int w(...);
 }
+
+# R8 完整模式下保留 RoomDatabase 生成实现类（如 WorkManager 的 WorkDatabase_Impl）的无参构造方法
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}

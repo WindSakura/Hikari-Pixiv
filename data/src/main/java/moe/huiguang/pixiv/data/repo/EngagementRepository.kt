@@ -31,6 +31,8 @@ sealed interface EngagementEvent {
         override val kind: EngagementKind,
         override val id: String,
         val active: Boolean,
+        val userId: String = "",
+        val fromAutoDownload: Boolean = false,
     ) : EngagementEvent
 
     data class Failed(
@@ -54,6 +56,8 @@ class EngagementRepository(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val minGapMs: Long = DEFAULT_MIN_GAP_MS,
     private val cooldownMs: Long = DEFAULT_COOLDOWN_MS,
+    private val defaultPrivateFollowProvider: () -> Boolean = { false },
+    private val defaultPrivateBookmarkProvider: () -> Boolean = { false },
 ) {
 
     private data class WriteTask(
@@ -64,6 +68,7 @@ class EngagementRepository(
         val targetState: Boolean,
         val entry: FavoriteEntry? = null,
         val epoch: Long = 0L,
+        val fromAutoDownload: Boolean = false,
     )
 
     private val _followedAuthors = MutableStateFlow<Map<String, Boolean>>(emptyMap())
@@ -137,6 +142,16 @@ class EngagementRepository(
         if (userId.isEmpty()) return
         val current = isFollowed(userId)
         val target = !current
+        setFollowState(userId, previous = current, target = target)
+    }
+
+    /** Idempotently follows [userId] without toggling off an existing follow. */
+    fun ensureFollowed(userId: String) {
+        if (userId.isEmpty() || isFollowed(userId)) return
+        setFollowState(userId, previous = false, target = true)
+    }
+
+    private fun setFollowState(userId: String, previous: Boolean, target: Boolean) {
         val key = "follow:$userId"
         _followedAuthors.update { it + (userId to target) }
         favorites.setFollowed(userId, target)
@@ -145,7 +160,7 @@ class EngagementRepository(
                 key = key,
                 kind = EngagementKind.FOLLOW,
                 id = userId,
-                previousState = current,
+                previousState = previous,
                 targetState = target,
                 epoch = sessionEpoch,
             ),
@@ -156,6 +171,23 @@ class EngagementRepository(
         val novel = entry.kind == "novel"
         val current = isBookmarked(entry.id, novel)
         val target = !current
+        setBookmarkState(entry, previous = current, target = target, fromAutoDownload = false)
+    }
+
+    /** Idempotently bookmarks [entry] during automated download-to-bookmark flows. */
+    fun ensureBookmarked(entry: FavoriteEntry, fromAutoDownload: Boolean = false) {
+        val novel = entry.kind == "novel"
+        if (entry.id.isEmpty() || isBookmarked(entry.id, novel)) return
+        setBookmarkState(entry, previous = false, target = true, fromAutoDownload = fromAutoDownload)
+    }
+
+    private fun setBookmarkState(
+        entry: FavoriteEntry,
+        previous: Boolean,
+        target: Boolean,
+        fromAutoDownload: Boolean,
+    ) {
+        val novel = entry.kind == "novel"
         val key = bookmarkKey(entry.id, novel)
         updateBookmarkState(entry.id, novel, target)
         favorites.setBookmarked(entry, target)
@@ -164,10 +196,11 @@ class EngagementRepository(
                 key = key,
                 kind = if (novel) EngagementKind.NOVEL else EngagementKind.ILLUST,
                 id = entry.id,
-                previousState = current,
+                previousState = previous,
                 targetState = target,
                 entry = entry,
                 epoch = sessionEpoch,
+                fromAutoDownload = fromAutoDownload,
             ),
         )
     }
@@ -230,7 +263,7 @@ class EngagementRepository(
             when (task.kind) {
                 EngagementKind.FOLLOW -> {
                     succeeded = if (task.targetState) {
-                        api.followUser(task.id)
+                        api.followUser(task.id, privateOnly = defaultPrivateFollowProvider())
                     } else {
                         api.unfollowUser(task.id)
                     }
@@ -240,7 +273,11 @@ class EngagementRepository(
                     val novel = task.kind == EngagementKind.NOVEL
                     val bKey = bookmarkKey(task.id, novel)
                     if (task.targetState) {
-                        val newId = api.addBookmark(task.id, novel = novel)
+                        val newId = api.addBookmark(
+                            id = task.id,
+                            novel = novel,
+                            privateOnly = defaultPrivateBookmarkProvider(),
+                        )
                         if (newId != null) {
                             if (task.epoch == sessionEpoch) {
                                 bookmarkIds[bKey] = newId
@@ -278,7 +315,15 @@ class EngagementRepository(
                 if ((task.kind == EngagementKind.ILLUST || task.kind == EngagementKind.NOVEL) && task.targetState) {
                     _bookmarkAddRevision.update { it + 1L }
                 }
-                _events.tryEmit(EngagementEvent.Succeeded(task.kind, task.id, task.targetState))
+                _events.tryEmit(
+                    EngagementEvent.Succeeded(
+                        kind = task.kind,
+                        id = task.id,
+                        active = task.targetState,
+                        userId = task.entry?.userId.orEmpty(),
+                        fromAutoDownload = task.fromAutoDownload,
+                    ),
+                )
             } else {
                 rollback(task)
                 _events.tryEmit(EngagementEvent.Failed(task.kind, task.id, errorReason))

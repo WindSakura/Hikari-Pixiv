@@ -35,6 +35,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -144,11 +145,14 @@ import moe.huiguang.pixiv.data.model.IllustDetail
 import moe.huiguang.pixiv.data.model.IllustPage
 import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.isTimeoutThrowable
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowSurface
+import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
+import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.common.openExternalUrl
 import moe.huiguang.pixiv.ui.detail.ArtworkCache
@@ -258,7 +262,7 @@ fun ViewerScreen(
                     cache.put(workId, ArtworkCache.Entry(offlineDetail, offlinePages))
                     error = null
                 } else if (pages.isEmpty()) {
-                    error = err.message ?: resources.getString(R.string.error_load_failed)
+                    error = formatUiError(err, resources)
                 }
             }
         loading = false
@@ -898,9 +902,8 @@ fun ImageViewerContent(
                                         2 -> switchMode()
                                         3 -> artworkUrl?.let { openExternalUrl(context, it) }
                                         4 -> artworkUrl?.let { url ->
-                                            val text = shareText ?: url
                                             val cm = context.getSystemService(ClipboardManager::class.java)
-                                            cm?.setPrimaryClip(ClipData.newPlainText("pixiv", text))
+                                            cm?.setPrimaryClip(ClipData.newPlainText("pixiv", url))
                                             Toast.makeText(
                                                 context,
                                                 resources.getString(R.string.detail_link_copied),
@@ -1270,19 +1273,41 @@ private fun ViewerImage(
         }
 
         if (isError) {
+            val errState = painterState as AsyncImagePainter.State.Error
+            val timedOut = isTimeoutThrowable(errState.result.throwable)
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(placeholderColor)
-                    .clickable { attempt++ },
+                    .background(placeholderColor),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = stringResource(R.string.image_retry),
-                    kind = CouiTextKind.ItemSummary,
-                    color = if (darkPlaceholder) Color(0xFFBBBBBB) else CouiPresets.Light.onSurfaceVariant,
-                    modifier = Modifier.padding(12.dp),
-                )
+                Column(
+                    Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (timedOut) R.string.error_timeout_title else R.string.error_load_failed,
+                        ),
+                        kind = CouiTextKind.ItemTitle,
+                        color = if (darkPlaceholder) Color(0xFFEEEEEE) else CouiPresets.Light.onSurface,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(
+                            if (timedOut) R.string.error_timeout_summary else R.string.error_general_paused_summary,
+                        ),
+                        kind = CouiTextKind.ItemSummary,
+                        color = if (darkPlaceholder) Color(0xFFBBBBBB) else CouiPresets.Light.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    PrimaryButton(
+                        text = stringResource(R.string.action_retry),
+                        onClick = { attempt++ },
+                        backdrop = imageBackdrop,
+                    )
+                }
             }
         }
     }

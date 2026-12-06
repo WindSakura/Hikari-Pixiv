@@ -147,6 +147,7 @@ import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.StatValue
+import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.design.components.deriveMultiPageUrl
 import moe.huiguang.pixiv.design.components.detailMaxDecodeSizePx
@@ -215,7 +216,7 @@ fun DetailScreen(
     var relatedNextIds by remember(workId) { mutableStateOf<List<String>>(emptyList()) }
     var relatedLoading by remember(workId) { mutableStateOf(false) }
     var relatedLoadingMore by remember(workId) { mutableStateOf(false) }
-    var relatedMoreError by remember(workId) { mutableStateOf(false) }
+    var relatedMoreErrorMessage by remember(workId) { mutableStateOf<String?>(null) }
     var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
     var externalLinkDialogVisible by remember { mutableStateOf(false) }
 
@@ -358,7 +359,7 @@ fun DetailScreen(
                 cache.put(workId, ArtworkCache.Entry(detail ?: fallbackOffline.detail, pages))
                 error = null
             } else if (detail == null) {
-                error = err.message ?: resources.getString(R.string.error_load_failed)
+                error = formatUiError(err, resources)
             }
         }
         loading = false
@@ -396,7 +397,7 @@ fun DetailScreen(
 
     LaunchedEffect(workId, reloadKey) {
         relatedLoading = true
-        relatedMoreError = false
+        relatedMoreErrorMessage = null
         try {
             val page = api.relatedIllustsInit(workId, limit = 18)
             val seen = HashSet<String>().apply { add(workId) }
@@ -404,8 +405,10 @@ fun DetailScreen(
             relatedNextIds = page.nextIds.filter { it !in seen }
         } catch (c: CancellationException) {
             throw c
-        } catch (_: Throwable) {
-            // Keep existing related works if reload fails.
+        } catch (err: Throwable) {
+            if (relatedWorks.isEmpty()) {
+                relatedMoreErrorMessage = formatUiError(err, resources)
+            }
         } finally {
             relatedLoading = false
         }
@@ -690,7 +693,7 @@ fun DetailScreen(
 
                     val latestRelatedLoading by rememberUpdatedState(relatedLoading)
                     val latestRelatedLoadingMore by rememberUpdatedState(relatedLoadingMore)
-                    val latestRelatedMoreError by rememberUpdatedState(relatedMoreError)
+                    val latestRelatedMoreError by rememberUpdatedState(relatedMoreErrorMessage != null)
                     val latestRelatedNextIds by rememberUpdatedState(relatedNextIds)
                     val latestRelatedWorks by rememberUpdatedState(relatedWorks)
                     LaunchedEffect(gridState, workId) {
@@ -711,7 +714,7 @@ fun DetailScreen(
                                 val batch = latestRelatedNextIds.take(18)
                                 if (batch.isEmpty()) return@collect
                                 relatedLoadingMore = true
-                                relatedMoreError = false
+                                relatedMoreErrorMessage = null
                                 try {
                                     val fresh = api.relatedIllustsByIds(batch)
                                     val known = latestRelatedWorks.mapTo(HashSet()) { it.id }.apply { add(workId) }
@@ -719,8 +722,8 @@ fun DetailScreen(
                                     relatedNextIds = latestRelatedNextIds.drop(batch.size)
                                 } catch (c: CancellationException) {
                                     throw c
-                                } catch (_: Throwable) {
-                                    relatedMoreError = true
+                                } catch (err: Throwable) {
+                                    relatedMoreErrorMessage = formatUiError(err, resources)
                                 } finally {
                                     relatedLoadingMore = false
                                 }
@@ -987,29 +990,36 @@ fun DetailScreen(
                                     )
                                 }
                                 item(span = StaggeredGridItemSpan.FullLine, key = "related-footer") {
-                                    Box(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .height(44.dp)
-                                            .then(
-                                                if (relatedMoreError) {
-                                                    Modifier.clickable { relatedMoreError = false }
-                                                } else {
-                                                    Modifier
-                                                },
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = when {
-                                                relatedMoreError -> stringResource(R.string.action_retry)
-                                                relatedLoadingMore -> stringResource(R.string.search_loading)
-                                                relatedNextIds.isEmpty() && visibleRelatedWorks.isNotEmpty() -> stringResource(R.string.search_end)
-                                                else -> ""
+                                    val errMessage = relatedMoreErrorMessage
+                                    if (errMessage != null && !relatedLoadingMore) {
+                                        RetryErrorState(
+                                            error = errMessage,
+                                            onRetry = {
+                                                relatedMoreErrorMessage = null
+                                                if (relatedWorks.isEmpty() && relatedNextIds.isEmpty()) {
+                                                    reloadKey++
+                                                }
                                             },
-                                            kind = CouiTextKind.ItemSummary,
-                                            color = if (relatedMoreError) colors.accent else colors.summary,
+                                            backdrop = staticBackdrop,
+                                            fillScreen = false,
                                         )
+                                    } else {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(44.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    relatedLoadingMore -> stringResource(R.string.search_loading)
+                                                    relatedNextIds.isEmpty() && visibleRelatedWorks.isNotEmpty() -> stringResource(R.string.search_end)
+                                                    else -> ""
+                                                },
+                                                kind = CouiTextKind.ItemSummary,
+                                                color = colors.summary,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1089,7 +1099,7 @@ fun DetailScreen(
                     },
                     onCopyLink = {
                         val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("pixiv", shareText))
+                        cm?.setPrimaryClip(ClipData.newPlainText("pixiv", workUrl))
                         Toast.makeText(context, resources.getString(R.string.detail_link_copied), Toast.LENGTH_SHORT).show()
                     },
                     onShare = {

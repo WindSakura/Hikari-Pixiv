@@ -95,6 +95,7 @@ import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
+import moe.huiguang.pixiv.design.components.formatThrowableMarker
 import moe.huiguang.pixiv.design.components.SwipeRevealActionRow
 import moe.huiguang.pixiv.design.components.SwipeRevealState
 import moe.huiguang.pixiv.design.components.TabActionBar
@@ -191,9 +192,9 @@ fun BookmarksScreen(
         )
     }
 
-    var filterMask by rememberSaveable { mutableIntStateOf(BOOKMARK_FILTER_ALL) }
+    var filterMask by rememberSaveable { mutableIntStateOf(state.bookmarksCategoryMask) }
     val activeFilterMask = filterMask.takeIf { (it and BOOKMARK_FILTER_ALL) != 0 } ?: BOOKMARK_FILTER_ALL
-    var isWaterfall by rememberSaveable { mutableStateOf(false) }
+    var isWaterfall by rememberSaveable { mutableStateOf(state.bookmarksWaterfall) }
     var menuExpanded by remember { mutableStateOf(false) }
     var publicFeed by remember(effectiveUid, sessionUid) { mutableStateOf(cachedOrEmpty(privateOnly = false)) }
     var privateFeed by remember(effectiveUid, sessionUid) { mutableStateOf(cachedOrEmpty(privateOnly = true)) }
@@ -276,7 +277,7 @@ fun BookmarksScreen(
                 if (err is CancellationException) throw err
                 val latest = if (privateOnly) privateFeed else publicFeed
                 if (latest.items == null) {
-                    val errored = latest.copy(error = err.message ?: "error")
+                    val errored = latest.copy(error = formatThrowableMarker(err))
                     if (privateOnly) privateFeed = errored else publicFeed = errored
                 }
             }
@@ -699,17 +700,22 @@ fun BookmarksScreen(
                                 MENU_LAYOUT_LIST -> {
                                     menuExpanded = false
                                     isWaterfall = false
+                                    settings.setBookmarksWaterfall(false)
                                 }
                                 MENU_LAYOUT_WATERFALL -> {
                                     menuExpanded = false
                                     isWaterfall = true
+                                    settings.setBookmarksWaterfall(true)
                                 }
                                 BOOKMARK_FILTER_ILLUST,
                                 BOOKMARK_FILTER_MANGA,
                                 BOOKMARK_FILTER_NOVEL,
                                 -> {
                                     val next = activeFilterMask xor item.value
-                                    if (next != 0) filterMask = next
+                                    if (next != 0) {
+                                        filterMask = next
+                                        settings.setBookmarksCategoryMask(next)
+                                    }
                                 }
                             }
                         },

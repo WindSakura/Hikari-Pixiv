@@ -1,6 +1,5 @@
 package moe.huiguang.pixiv.nav
 
-import android.app.TaskStackBuilder
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
@@ -22,6 +21,7 @@ import moe.huiguang.pixiv.MainActivity
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.search.ExternalPixivLinkParser
 import moe.huiguang.pixiv.data.search.ExternalPixivTarget
+import moe.huiguang.pixiv.data.search.OAuthCallbackResult
 import moe.huiguang.pixiv.data.store.ThemeMode
 import moe.huiguang.pixiv.design.HikariTheme
 
@@ -32,7 +32,7 @@ import moe.huiguang.pixiv.design.HikariTheme
  * Resolves direct targets synchronously before setting any Compose tree; only mounts
  * a translucent COUI [LoadingDialog] when resolving `pixiv.me` redirect short links.
  */
-class ExternalLinkActivity : ComponentActivity() {
+open class ExternalLinkActivity : ComponentActivity() {
 
     private var resolving by mutableStateOf(false)
 
@@ -50,8 +50,27 @@ class ExternalLinkActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(incoming: Intent?) {
         val container = (application as App).container
-        val settingsState = container.settings.state.value
         val action = incoming?.action
+        val settingsState = container.settings.state.value
+        if (action == Intent.ACTION_VIEW) {
+            ExternalPixivLinkParser.parseOAuthCallback(incoming.dataString)?.let { callback ->
+                val hasPendingPkce = container.settings.peekPendingPkceVerifier() != null
+                if (!canAcceptOAuthCallback(settingsState.welcomeAccepted, hasPendingPkce)) {
+                    Toast.makeText(
+                        this,
+                        getString(
+                            if (!settingsState.welcomeAccepted) R.string.external_link_need_onboarding
+                            else R.string.login_missing_verifier,
+                        ),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    finish()
+                    return
+                }
+                handleOAuthCallback(container, callback)
+                return
+            }
+        }
         if ((action == Intent.ACTION_PROCESS_TEXT && !settingsState.processTextEnabled) ||
             (action == Intent.ACTION_VIEW && !settingsState.externalAppLinksEnabled)
         ) {
@@ -175,13 +194,29 @@ class ExternalLinkActivity : ComponentActivity() {
         }
     }
 
+    private fun handleOAuthCallback(
+        container: moe.huiguang.pixiv.AppContainer,
+        callback: OAuthCallbackResult,
+    ) {
+        container.oauthCallbackRelay.deliver(callback)
+        if (container.oauthCallbackRelay.loginScreenActive) {
+            val loginIntent = PageActivity.intent(this, Route.Login)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            startActivity(loginIntent)
+        } else {
+            openResolvedRoute(Route.Login)
+        }
+        finish()
+    }
+
     private fun openResolvedRoute(route: Route) {
-        val mainIntent = Intent(this, MainActivity::class.java)
+        val mainIntent = Intent(this, MainActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+        )
         val pageIntent = PageActivity.intent(this, route)
-        TaskStackBuilder.create(this)
-            .addNextIntent(mainIntent)
-            .addNextIntent(pageIntent)
-            .startActivities()
+        startActivities(arrayOf(mainIntent, pageIntent))
         finish()
     }
 
@@ -189,6 +224,7 @@ class ExternalLinkActivity : ComponentActivity() {
         is ExternalPixivTarget.Work -> Route.Detail(kind, id)
         is ExternalPixivTarget.User -> Route.Author(id)
         is ExternalPixivTarget.UserBookmarks -> Route.UserBookmarks(id)
+        is ExternalPixivTarget.IllustSeries -> Route.Series("illust", seriesId, "")
         is ExternalPixivTarget.NovelSeries -> Route.Series("novel", seriesId, "")
         is ExternalPixivTarget.Tag -> Route.SearchResults(tag, "tag")
         is ExternalPixivTarget.Pixivision -> Route.Pixivision(id)
@@ -197,5 +233,17 @@ class ExternalLinkActivity : ComponentActivity() {
 
     companion object {
         private const val SHORT_LINK_TIMEOUT_MS = 10_000L
+
+        internal fun canAcceptOAuthCallback(
+            welcomeAccepted: Boolean,
+            hasPendingPkce: Boolean,
+        ): Boolean = welcomeAccepted && hasPendingPkce
     }
 }
+
+/**
+ * Dedicated exported launcher for external HTTP/HTTPS Pixiv links (`autoVerify="true"`).
+ * Kept separate from [ExternalLinkActivity] so toggling external web links never disables
+ * `pixiv://account/login` OAuth callbacks or `ACTION_PROCESS_TEXT`.
+ */
+class ExternalWebLinkActivity : ExternalLinkActivity()

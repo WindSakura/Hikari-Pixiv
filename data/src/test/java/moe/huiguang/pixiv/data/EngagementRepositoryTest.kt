@@ -27,21 +27,28 @@ class EngagementRepositoryTest {
     private var baseUrl = ""
     private var failNext = false
     private val touchHits = AtomicInteger()
+    @Volatile
+    private var lastTouchBody = ""
+    @Volatile
+    private var lastBookmarkBody = ""
 
     @Before
     fun setUp() {
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
             val path = exchange.requestURI.path
-            exchange.requestBody.readBytes()
+            val bodyText = exchange.requestBody.readBytes().toString(Charsets.UTF_8)
             val (code, body) = when (path) {
                 "/" -> 200 to """<meta name="global-data" id="meta-global-data" content="{&quot;token&quot;:&quot;0123456789abcdef0123456789abcdef&quot;}">"""
                 "/touch/ajax_api/ajax_api.php" -> {
+                    lastTouchBody = bodyText
                     touchHits.incrementAndGet()
                     if (failNext) 500 to "error" else 200 to """{"isSucceed":true}"""
                 }
-                "/ajax/illusts/bookmarks/add" ->
+                "/ajax/illusts/bookmarks/add" -> {
+                    lastBookmarkBody = bodyText
                     if (failNext) 500 to "error" else 200 to """{"error":false,"body":{"last_bookmark_id":"55501"}}"""
+                }
                 "/ajax/illusts/bookmarks/delete" ->
                     if (failNext) 500 to "error" else 200 to """{"error":false,"body":[]}"""
                 else -> 404 to "{}"
@@ -59,10 +66,20 @@ class EngagementRepositoryTest {
         server.stop(0)
     }
 
-    private fun repo(): EngagementRepository {
+    private fun repo(
+        defaultPrivateFollow: Boolean = false,
+        defaultPrivateBookmark: Boolean = false,
+    ): EngagementRepository {
         val api = PixivApi(baseUrl = baseUrl, cookieProvider = { "PHPSESSID=123_ok" })
         val fav = FavoriteStore(InMemoryKeyValueStore())
-        return EngagementRepository(api = api, favorites = fav, minGapMs = 0L, cooldownMs = 100L)
+        return EngagementRepository(
+            api = api,
+            favorites = fav,
+            minGapMs = 0L,
+            cooldownMs = 100L,
+            defaultPrivateFollowProvider = { defaultPrivateFollow },
+            defaultPrivateBookmarkProvider = { defaultPrivateBookmark },
+        )
     }
 
     @Test
@@ -121,5 +138,63 @@ class EngagementRepositoryTest {
         delay(300)
         assertEquals(0, touchHits.get())
         assertFalse(r.isFollowed("88"))
+    }
+
+    @Test
+    fun `ensureBookmarked and ensureFollowed are idempotent and flag auto download`() = runBlocking {
+        val r = repo()
+        val entry = FavoriteEntry(
+            id = "777",
+            title = "art",
+            thumbUrl = "",
+            userName = "Artist42",
+            userId = "42",
+            kind = "illust",
+            savedAt = 1L,
+        )
+        val firstEvent = async { r.events.first() }
+        r.ensureBookmarked(entry, fromAutoDownload = true)
+        val ev1 = firstEvent.await()
+        assertTrue(ev1 is EngagementEvent.Succeeded)
+        ev1 as EngagementEvent.Succeeded
+        assertTrue(ev1.active)
+        assertEquals("42", ev1.userId)
+        assertTrue(ev1.fromAutoDownload)
+
+        val secondEvent = async { r.events.first() }
+        r.ensureFollowed("42")
+        val ev2 = secondEvent.await()
+        assertTrue(ev2 is EngagementEvent.Succeeded && ev2.kind == EngagementKind.FOLLOW && ev2.active)
+
+        val hitsBeforeDuplicate = touchHits.get()
+        r.ensureFollowed("42")
+        r.ensureBookmarked(entry, fromAutoDownload = false)
+        delay(200)
+        assertEquals(hitsBeforeDuplicate, touchHits.get())
+    }
+
+    @Test
+    fun `privacy automation providers apply private follow and bookmark restrict flags`() = runBlocking {
+        val r = repo(defaultPrivateFollow = true, defaultPrivateBookmark = true)
+        val entry = FavoriteEntry(
+            id = "777",
+            title = "art",
+            thumbUrl = "",
+            userName = "Artist42",
+            userId = "42",
+            kind = "illust",
+            savedAt = 1L,
+        )
+        val ev1 = async { r.events.first() }
+        r.toggleFollow("42")
+        assertTrue(ev1.await() is EngagementEvent.Succeeded)
+        assertTrue(
+            Regex("""name="restrict"[\r\n]+1""").containsMatchIn(lastTouchBody),
+        )
+
+        val ev2 = async { r.events.first() }
+        r.toggleBookmark(entry)
+        assertTrue(ev2.await() is EngagementEvent.Succeeded)
+        assertTrue(lastBookmarkBody.contains("\"restrict\":1"))
     }
 }

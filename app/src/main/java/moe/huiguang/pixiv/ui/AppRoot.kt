@@ -120,8 +120,8 @@ fun AppRoot(container: AppContainer) {
     var page by rememberSaveable { mutableIntStateOf(0) }
     val scrollToTopTicks = remember { mutableStateListOf(0, 0, 0) }
     val pageStates = rememberSaveableStateHolder()
-    val homeTabState = rememberHomeTabState()
-    val searchTabState = rememberSearchTabState()
+    val homeTabState = rememberHomeTabState(container.settings)
+    val searchTabState = rememberSearchTabState(container.settings)
     val profileScrollState = rememberScrollState()
     val colors = CouiPageDefaults.themeColors()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -344,6 +344,7 @@ fun AppRoot(container: AppContainer) {
                 staticBackdrop = staticBackdrop,
                 statusTop = statusTop,
                 leftHanded = settingsState.leftHanded,
+                settings = container.settings,
             )
 
             1 -> SearchTopBar(
@@ -353,6 +354,7 @@ fun AppRoot(container: AppContainer) {
                 staticBackdrop = staticBackdrop,
                 statusTop = statusTop,
                 onSubmit = { query, mode -> searchRoute(query, mode)?.let(open) },
+                settings = container.settings,
             )
 
             else -> ProfileTopBar(

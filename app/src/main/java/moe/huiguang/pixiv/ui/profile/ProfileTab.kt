@@ -127,10 +127,11 @@ fun ProfileTab(
             worksCount = it.worksCount
         }
         val loaded = runCatching { api.user(uid) }.getOrNull() ?: return@LaunchedEffect
-        val works = runCatching { api.userWorkIds(uid).size }.getOrDefault(0)
+        val works = runCatching { api.userWorkCount(uid) }.getOrDefault(0)
         profile = loaded
         worksCount = works
         profileCache.put(uid, SelfProfileCache.Entry(loaded, works))
+        settings.setSessionUserName(loaded.name)
     }
 
     val effectDark = isDarkBackdrop(colors.background)

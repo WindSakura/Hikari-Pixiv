@@ -10,11 +10,12 @@
 
 | 类型 | 文件 | 职责与约定 |
 | --- | --- | --- |
-| `PixivApi` | `net/PixivApi.kt` | Web Ajax 客户端，支持注入 `baseUrl`、`cookieProvider` 与 `debugLogging`。涵盖首页推荐、榜单、关注新作、搜索、作品/作者/系列详情、收藏与关注写操作及 `pixiv.me` 重定向解析，所有响应读取与解析均在 `Dispatchers.IO` 完成 |
+| `PixivApi` | `net/PixivApi.kt` | Web Ajax + `app-api.pixiv.net` 双轨客户端，支持注入 `baseUrl`、`appApiBaseUrl`、`cookieProvider`、`oauthTokenProvider` 与 `debugLogging`。涵盖首页推荐、榜单、关注新作、搜索、作品/作者/系列详情、收藏与关注写操作及 `pixiv.me` 重定向解析，所有响应读取与解析均在 `Dispatchers.IO` 完成 |
+| `PixivOAuthClient` / `PixivAppApi` | `net/PixivOAuthClient.kt`、`net/PixivAppApi.kt` | Pixiv OAuth2 PKCE 授权 URL 构造、回调链接/code 解析、`/auth/token` 交换与单飞自动刷新，以及 OAuth 登录态下的 `app-api.pixiv.net` 接口适配 |
 | `PixivException` | `net/PixivApi.kt` | 传输或服务端异常类型（区分于「资源不存在」，404 等场景返回 `null`） |
-| `Session` / `SessionHolder` | `net/Session.kt` | 登录态凭证持有者与 Cookie 头规范化工具（`normalizeCookieHeader`） |
+| `Session` / `SessionHolder` | `net/Session.kt` | 登录态凭证持有者（OAuth2 Token 与兼容 Cookie）与 Cookie 头规范化工具（`normalizeCookieHeader`） |
 | `PixivisionParser` | `net/PixivisionParser.kt` | Pixivision 列表与特辑详情页面解析及官方封面回退构造 |
-| `AppUpdateService` | `net/AppUpdateService.kt` | 版本更新检查（GitHub Releases API / Atom 回退）、四语更新日志解析（支持标题与 HTML 语言注释标记）、APK 魔数校验与流式下载 |
+| `AppUpdateService` | `net/AppUpdateService.kt` | 版本更新检查（GitHub Releases API / Atom 回退）、四语更新日志解析（支持 `<details><summary>` 折叠语言切换、标题与 HTML 语言注释标记）、APK 魔数校验与流式下载 |
 
 ### 1.2 领域模型与文本解析（`model/`、`text/`）
 
@@ -33,8 +34,8 @@
 
 | 类型 | 文件 | 职责与约定 |
 | --- | --- | --- |
-| `KeyValueStore` | `store/KeyValueStore.kt` | 键值对持久化抽象；生产实现为 `SharedPreferencesStore`，测试实现为 `InMemoryKeyValueStore`（应用壳层另通过装饰器对 `session_cookie` 进行 Android Keystore AES-256-GCM 加密） |
-| `SettingsStore` | `store/SettingsStore.kt` | 管理语言、深浅主题、轮廓光、左手布局、内容过滤策略、三级画质、外链开关、下载规则、阅读排版参数、标签收藏与浏览历史，暴露 `StateFlow<SettingsState>` |
+| `KeyValueStore` | `store/KeyValueStore.kt` | 键值对持久化抽象；生产实现为 `SharedPreferencesStore`，测试实现为 `InMemoryKeyValueStore`（应用壳层另通过装饰器对 OAuth2 令牌、PKCE 验证器、账号 ID/昵称及兼容会话凭证进行 Android Keystore AES-256-GCM 加密） |
+| `SettingsStore` | `store/SettingsStore.kt` | 管理语言、深浅主题、轮廓光、左手布局、当前登录用户昵称（`sessionUserName`）、关注页作者作品预览开关（`showFollowingAuthorWorks`）、通知管理开关（含追更连载与 Pixivision 特辑检测）与增量基线、五项自动化与隐私默认开关（默认关闭）、通过 `Menu` 切换的列表/瀑布流视图与分类/排序持久化状态、内容过滤策略、三级画质、外链开关、下载规则、阅读排版参数、标签收藏与浏览历史，暴露 `StateFlow<SettingsState>` |
 | `FavoriteStore` | `store/FavoriteStore.kt` | 管理本地/云端同步状态缓存（收藏作品、关注作者与追更系列） |
 | `ReadingStore` | `store/ReadingStore.kt` | 保存每部小说的阅读进度（`ReadingMark`）与中心段落书签列表（`ReaderBookmark`） |
 | `HomeFeedCache` | `store/HomeFeedCache.kt` | 按当前账号隔离的首页首屏离线缓存，退出登录时同步清理 |
@@ -44,7 +45,7 @@
 
 | 类型 | 文件 | 职责与约定 |
 | --- | --- | --- |
-| `DownloadManager` | `media/DownloadManager.kt` | 下载队列调度、并发数控制、暂停/继续/重试/取消、批量系列下载、下载历史记录及保存后通知 `OfflineWorkStore` |
+| `DownloadManager` | `media/DownloadManager.kt` | 下载队列调度、并发数控制、暂停/继续/重试/取消、批量系列下载、下载历史记录、入队回调（驱动前台通知服务）及保存后通知 `OfflineWorkStore` |
 | `DownloadFormatting` | `media/DownloadFormatting.kt` | 下载文件自定义命名模板（`DownloadNameFormatter`）、目录规则（`DownloadFolderRule`）及安全文件名清洗 |
 | `ImageDownloader` | `media/ImageDownloader.kt` | 主机白名单校验，支持通过 `MediaStore.Downloads` 写入 `Download/Hikari` 或通过 SAF 持久化目录树授权写入自定义目录 |
 | `OfflineWorkStore` | `media/OfflineWorkStore.kt` | 持久化已下载作品的离线元数据与本地文件 URI 快照，支持无网络或重启后离线查看本地原图与作品详情 |
@@ -55,9 +56,9 @@
 
 ## 2. 网络传输与安全边界
 
-- **连接与并发**：`PixivApi.client` 配置 `Dispatcher(maxRequests = 64, maxRequestsPerHost = 12)`、`ConnectionPool(16, 5, TimeUnit.MINUTES)`、`connectTimeout = 20s`、`readTimeout = 60s`、`callTimeout = 120s`（适配多插图长篇小说 JSON 与原图下载），5xx 响应间隔 `700ms` 自动重试一次。
-- **HTTPS 与白名单校验**：`PixivApi` 网络拦截器仅允许向 `pixiv.net`、`pixiv.org`、`pximg.net`、`pixivision.net` 及 `pixiv.me` 的 HTTPS 地址发起正式请求；`ImageDownloader.isAllowedMediaUrl` 同样强制限定官方媒体域与 HTTPS 协议。
-- **凭证与请求头隔离**：仅针对 `pixiv.net` / `*.pixiv.net` 与 `pixiv.org` / `*.pixiv.org` 的 HTTPS 请求附加会话 `Cookie`；当请求或重定向指向其他主机时，拦截器在每跳网络转发前剥离 `Cookie`、`Referer`、`Accept-Language`、`Origin`、`X-Csrf-Token` 与 `X-Requested-With`；`User-Agent` 使用静态通用值，不读取任何设备或账号标识符。
+- **连接与并发**：`PixivApi.client` 配置 `Dispatcher(maxRequests = 64, maxRequestsPerHost = 12)`、`ConnectionPool(16, 5, TimeUnit.MINUTES)`、`connectTimeout = 15s`、`readTimeout = 30s`、`callTimeout = 45s`（`ImageDownloader` 为多 MB 原图下载单独派生 `readTimeout = 90s`、`callTimeout = 0` 客户端），5xx 或非超时断连间隔 `700ms` 自动重试一次，超时异常不循环重试以便界面快速给出「加载超时」与重试入口；`PixivOAuthClient` 默认客户端禁用自动重定向并锁死官方 HTTPS OAuth 端点。
+- **HTTPS 与白名单校验**：`PixivApi` 网络拦截器仅允许向 `pixiv.net`、`app-api.pixiv.net`、`oauth.secure.pixiv.net`、`pximg.net`、`pixivision.net` 及 `pixiv.me` 的 HTTPS 地址发起正式请求；`ImageDownloader.isAllowedMediaUrl` 同样强制限定官方媒体域与 HTTPS 协议。
+- **凭证与请求头隔离**：`Cookie` 仅附加到 Web 域名（`pixiv.net`，明确排除 `app-api.pixiv.net` 与 `oauth.secure.pixiv.net`），`Authorization` 与 `App-OS` 等 App API 头仅发往 `app-api.pixiv.net`；当请求或重定向指向其他主机时，拦截器在每跳网络转发前剥离对应凭证与敏感头；`User-Agent` 使用静态通用值，不读取任何设备或账号标识符。
 - **更新检查隔离客户端**：`AppUpdateService.publicHttp` 使用 `CookieJar.NO_COOKIES`，仅允许 HTTPS 访问 `api.github.com`、`github.com` 及 `*.githubusercontent.com`，显式移除 `Referer`、`Cookie`、`Accept-Language` 并固定 `User-Agent` 为 `Hikari`。
 
 ---
@@ -76,22 +77,24 @@
 .\gradlew.bat :data:testDebugUnitTest --offline
 ```
 
-当前共包含 **16 个测试类、146 项测试用例**：
+当前共包含 **18 个测试类、165 项测试用例**：
 
 | 测试类 | 用例数 | 覆盖范围 |
 | --- | --- | --- |
-| `PixivApiHttpTest` | 32 | Ajax 接口解析、系列列表与回退、5xx 重试、跨站重定向脱敏、主机白名单、并发解析与取消语义 |
+| `PixivApiHttpTest` | 35 | Ajax 接口解析、系列列表与回退、5xx 重试、跨站重定向脱敏、主机白名单、并发解析与取消语义 |
 | `StoreTest` | 29 | 设置项与阅读排版持久化、登出清理、历史与书签去重与上限控制 |
 | `NovelBlocksTest` | 14 | 小说章节、`[newpage]`、内嵌插图、注音、空白缩进及全文搜索命中 |
+| `AppUpdateServiceTest` | 12 | 版本比较、GitHub Release JSON / Atom 解析、折叠语言切换与四语日志提取及下载校验 |
 | `SearchIntentTest` | 12 | 数字 PID、各类 Pixiv URL 与纯关键词识别 |
-| `AppUpdateServiceTest` | 11 | 版本比较、GitHub Release JSON / Atom 解析、四语日志提取与下载校验 |
 | `LinkedWorksTest` | 10 | 简介 HTML 清洗、关联作品与作者链接提取及去重 |
-| `ExternalPixivLinkParserTest` | 6 | 外部深链、短链、`userinfo` 拒绝与路径参数验证 |
+| `ExternalPixivLinkParserTest` | 9 | 外部深链、插画/漫画系列、短链、`userinfo` 拒绝与超时错误识别 |
+| `EngagementRepositoryTest` | 6 | 收藏/关注请求节流与 429 退避策略 |
 | `FavoriteStoreTest` | 6 | 作品收藏、作者关注、系列追更的持久化与迁移 |
+| `PixivOAuthClientTest` | 6 | OAuth2 PKCE、Client Hash、Token 交换/刷新、重定向禁用与官方域名校验 |
 | `HomeFeedCacheTest` | 5 | 按账号隔离缓存与跨账号清理 |
 | `DownloadFormattingTest` | 4 | 自定义命名模板与按作者/标签/日期分目录规则 |
-| `EngagementRepositoryTest` | 4 | 收藏/关注请求节流与 429 退避策略 |
 | `ShareFormatAndStorageTest` | 4 | 自定义分享格式与 SAF 目录树路径展示 |
+| `UrlTest` | 4 | 缩略图与 URL 规范化处理 |
 | `ChineseScriptConverterTest` | 3 | 本地简繁字符与常见词组双向转换 |
 | `HomeFeedTest` | 2 | 登录态首页聚合与未登录 400 降级逻辑 |
 | `NovelLanguageDetectorTest` | 2 | 中文/日语/其他语种小说识别 |

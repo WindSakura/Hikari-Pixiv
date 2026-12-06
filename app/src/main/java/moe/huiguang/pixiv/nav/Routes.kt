@@ -14,6 +14,8 @@ sealed interface Route {
     // Secondary pages, each hosted by its own PageActivity.
     data object Login : Route
     data object Settings : Route
+    data object LanguageSettings : Route
+    data object AutomationSettings : Route
     data object ContentFilter : Route
     data object QualitySettings : Route
     data object ShareFormat : Route
@@ -21,6 +23,7 @@ sealed interface Route {
     data object DownloadHistory : Route
     data object DownloadNameFormat : Route
     data object DownloadFolderRule : Route
+    data object NotificationSettings : Route
     data object History : Route
     data object Bookmarks : Route
     data object About : Route
@@ -64,6 +67,8 @@ object RouteCodec {
         Route.Profile -> "profile"
         Route.Login -> "login"
         Route.Settings -> "settings"
+        Route.LanguageSettings -> "languagesettings"
+        Route.AutomationSettings -> "automationsettings"
         Route.ContentFilter -> "contentfilter"
         Route.QualitySettings -> "qualitysettings"
         Route.ShareFormat -> "shareformat"
@@ -71,6 +76,7 @@ object RouteCodec {
         Route.DownloadHistory -> "downloadhistory"
         Route.DownloadNameFormat -> "downloadnameformat"
         Route.DownloadFolderRule -> "downloadfolderrule"
+        Route.NotificationSettings -> "notificationsettings"
         Route.History -> "history"
         Route.Bookmarks -> "bookmarks"
         Route.About -> "about"
@@ -97,6 +103,8 @@ object RouteCodec {
             "profile" -> Route.Profile
             "login" -> Route.Login
             "settings" -> Route.Settings
+            "languagesettings" -> Route.LanguageSettings
+            "automationsettings" -> Route.AutomationSettings
             "contentfilter" -> Route.ContentFilter
             "qualitysettings" -> Route.QualitySettings
             "shareformat" -> Route.ShareFormat
@@ -104,6 +112,7 @@ object RouteCodec {
             "downloadhistory" -> Route.DownloadHistory
             "downloadnameformat" -> Route.DownloadNameFormat
             "downloadfolderrule" -> Route.DownloadFolderRule
+            "notificationsettings" -> Route.NotificationSettings
             "history" -> Route.History
             "bookmarks" -> Route.Bookmarks
             "about" -> Route.About

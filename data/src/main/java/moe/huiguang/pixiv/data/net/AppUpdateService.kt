@@ -258,7 +258,14 @@ class AppUpdateService private constructor(
         )
         private val HTML_TAG_RE = Regex("""<[^>]+>""")
         private val HTML_BLOCK_BREAK_RE = Regex(
-            """</(?:h[1-6]|p|div|li|tr)>|<br\s*/?>""",
+            """</(?:h[1-6]|p|div|li|tr|summary|details)>|<br\s*/?>""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val HTML_DETAILS_OPEN_RE = Regex("""<details(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)
+        private val HTML_DETAILS_CLOSE_RE = Regex("""</details>""", RegexOption.IGNORE_CASE)
+        private val HTML_DETAILS_ANY_RE = Regex("""</?(?:details|summary)(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)
+        private val HTML_SUMMARY_TAG_RE = Regex(
+            """^\s*<summary(?:\s[^>]*)?>(.*?)</summary>\s*$""",
             RegexOption.IGNORE_CASE,
         )
         private val HTML_LI_OPEN_RE = Regex("""<li(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)
@@ -369,6 +376,7 @@ class AppUpdateService private constructor(
 
         internal fun formatChangelog(rawBody: String): String =
             HTML_LANG_COMMENT_RE.replace(rawBody, "")
+                .replace(HTML_DETAILS_ANY_RE, "\n")
                 .replace("[force-update]", "", ignoreCase = true)
                 .lines()
                 .map { it.trim() }
@@ -424,6 +432,11 @@ class AppUpdateService private constructor(
                     }
                     continue
                 }
+                if (HTML_DETAILS_OPEN_RE.matches(trimmed)) continue
+                if (HTML_DETAILS_CLOSE_RE.matches(trimmed)) {
+                    currentLang = null
+                    continue
+                }
                 val detectedHeaderLang = detectLanguageHeading(trimmed)
                 if (detectedHeaderLang != null) {
                     currentLang = detectedHeaderLang
@@ -445,8 +458,13 @@ class AppUpdateService private constructor(
         }
 
         private fun detectLanguageHeading(trimmedLine: String): String? {
-            if (trimmedLine.length > 64) return null
-            var candidate = trimmedLine.trimStart('#', ' ')
+            if (trimmedLine.length > 96) return null
+            var candidate = HTML_SUMMARY_TAG_RE.matchEntire(trimmedLine)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.trim()
+                ?: trimmedLine
+            candidate = HTML_TAG_RE.replace(candidate, "").trim().trimStart('#', ' ')
             if (candidate.startsWith("**") && candidate.endsWith("**") && candidate.length > 4) {
                 candidate = candidate.removeSurrounding("**").trim()
             } else if (candidate.startsWith("__") && candidate.endsWith("__") && candidate.length > 4) {
@@ -455,7 +473,10 @@ class AppUpdateService private constructor(
             if (candidate.startsWith("[") && candidate.endsWith("]") && candidate.length > 2) {
                 candidate = candidate.removeSurrounding("[", "]").trim()
             }
-            candidate = candidate.trimEnd(':', '：').trim()
+            candidate = candidate
+                .dropWhile { !it.isLetterOrDigit() && Character.getType(it) != Character.OTHER_LETTER.toInt() }
+                .trimEnd(':', '：')
+                .trim()
             return matchLanguageMarker(candidate)
         }
 

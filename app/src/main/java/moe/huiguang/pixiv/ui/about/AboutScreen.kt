@@ -737,7 +737,7 @@ private val OpenSourceComponents = listOf(
         copyright = "JetBrains s.r.o. and The Android Open Source Project",
     ),
     OpenSourceComponent(
-        name = "AndroidX & Jetpack Compose (Annotation / Activity / AppCompat / Arch Core / Autofill / Collection / Concurrent Futures / Core / DynamicAnimation / Emoji2 / ExifInterface / Graphics Path & Shapes / Interpolator / Lifecycle / ProfileInstaller / SavedState / Startup / Tracing / VectorDrawable / VersionedParcelable / Window)",
+        name = "AndroidX & Jetpack Compose (Annotation / Activity / AppCompat / Arch Core / Autofill / Browser / Collection / Concurrent Futures / Core / CustomView / DynamicAnimation / Emoji2 / ExifInterface / Graphics Path & Shapes / Interpolator / Lifecycle / ProfileInstaller / Room / SavedState / SQLite / Startup / Tracing / VectorDrawable / VersionedParcelable / Window / WorkManager)",
         licenseShort = "Apache-2.0",
         licenseAsset = "apache-2.0",
         homepageHost = "developer.android.com",

@@ -16,7 +16,7 @@
 | compileSdk / targetSdk | `37.1` / `37` | 满足 COUI-Kit `minCompileSdk` 要求 |
 | minSdk | `34` | 底栏、FAB、顶栏按钮、ChipTab 与阴影渲染均需 Android 14+ |
 | Java 字节码 | `17` | 跨模块统一 |
-| 网络 / 图片 / 异步 | `okhttp:5.5.0`、`coil:3.6.3`、`coroutines:1.11.0` | 全应用共享网络与图片客户端 |
+| 网络 / 图片 / 异步 | `okhttp:5.5.0`、`coil:3.6.3`、`coroutines:1.11.0`、`androidx.browser:1.8.0`、`androidx.work:work-runtime-ktx:2.10.0` | 全应用共享网络与图片客户端；使用 Chrome Custom Tabs 拉起官方 OAuth2 授权；WorkManager 承担后台下载前台通知与周期性更新检查 |
 
 **升级原则**：COUI-Kit 处于 alpha 阶段，公开 API 可能存在破坏性调整。升级前须对照上游变更说明并在 `design/` 适配层集中完成迁移，随后运行全量单元测试与 Lint 验证。
 
@@ -82,7 +82,7 @@
   - `GlowSurface` / `GlowChip` / `CircleTopBarButton` / `StatCapsule` / `TagButton`：统一承载浮动材质、阴影/焦散、轮廓光、跟手光及触摸回弹。其 `backdrop` 必须是不透明**兄弟源**，严禁对自身父级容器自采样；平坦底色场景启用 `staticSurface = true` 冻结底图以降低 GPU 开销；按采样背景亮度（`isDarkBackdrop`）而非仅全局主题决定材质明暗。
   - `DetailActionBar` / `SwipeRevealRows`：使用 `CouiFloatingRenderer.pair()` 与 `Modifier.couiFloatingPair` 实现双主体粘滞分离/融合及独立轮廓阴影。
   - `LabeledFloatingToolbar`：基于 `CouiFloatingToolbarDefaults` 与 `couiFloatingSurface` 扩展带文本标签的阅读器悬浮底栏。
-  - `PrimaryButton` / `SecondaryButton`、`ArtworkCard`、`WorkRow`、`UserCard`、`ExpandableText`、`IntroCard`、`LinkedWorksSection`、`SeriesSection`：全应用复用的通用视觉结构，保持一致的内边距与圆角比例。
+  - `PrimaryButton` / `SecondaryButton`、`ArtworkCard`、`WorkRow`、`UserCard`、`ExpandableText`、`IntroCard`、`LinkedWorksSection`、`SeriesSection`、`RetryErrorState`、`RetryableImage`：全应用复用的通用视觉结构，保持一致的内边距与圆角比例；其中 `RetryErrorState` 与 `RetryableImage` 区分超时错误与普通网络失败并展示对应说明及「重试」按钮，全页与分页底部均提供可重试入口。
 - **弹层与反馈**：`Dialog` / `LoadingDialog` / `BottomSheet` 均通过 `visible` 参数保持常驻组合以保留进出场动画，禁止使用 `if (visible)` 强行卸载。`Menu` 配合 `ProvideCouiMenuBackdrop(isolateContent = false)` 使用。点按反馈统一接入 `couiButtonFeedback` 与系统标准触感常数。
 - **滚动与列表**：普通 `Column` 使用 `couiVerticalScroll`；`LazyColumn` / `LazyVerticalStaggeredGrid` 传入 `overscrollEffect = rememberCouiOverscrollEffect()`，不额外嵌套 `couiVerticalScroll`。
 
@@ -102,7 +102,7 @@
 应用导航完全遵循系统原生任务栈与 COUI-Kit 示例模型，不自绘页面级过渡动画：
 
 - **三栏主外壳（`MainActivity`）**：包含「首页」「搜索」「我的」三个根视图，通过状态切换并使用 `SaveableStateHolder` 保留各栏输入与滚动状态；`NavigationBar` 不展示左侧附加按钮。
-- **二级页面（`PageActivity` 与独立入口 Activity）**：所有详情、浏览、下载管理、阅读与设置子页均以同任务栈标准 `Activity` 启动、`finish()` 退出，返回栈交由系统维护。
+- **二级页面（`PageActivity` 与独立入口 Activity）**：所有详情、浏览、下载管理、阅读与设置子页均以同任务栈标准 `Activity` 启动、`finish()` 退出，返回栈交由系统维护；外部链接由 `ExternalLinkActivity`（承接 `pixiv://` 回调与 `PROCESS_TEXT`）与 `ExternalWebLinkActivity`（独立 `exported` 且声明 `autoVerify="true"` 的网页域名入口，覆盖作品、作者、插画/漫画/小说系列与 `/n/{id}` 短链）通过 `FLAG_ACTIVITY_NEW_TASK` 将 `MainActivity` 与目标 `PageActivity` 压入应用自身任务栈。
 - **预测性返回**：`AndroidManifest.xml` 开启 `enableOnBackInvokedCallback="true"`，应用不覆盖 `windowAnimationStyle`，不使用自定义 `AnimatedContent` 替代系统转场，将窗口动画与预测性返回完整交由系统与 ROM 处理。
 - **页面内分段切换**：页内维度的分段过滤（如首页推荐/排行榜/关注、历史/收藏分类）使用 `SlideSwitcher` / `SegmentedControl` / `HorizontalPager`，与跨页导航解耦。
 
@@ -114,8 +114,9 @@
 - **搜索与结果页**：常驻浮动搜索框支持 300ms 防抖、数字 PID 直达、Pixiv 链接解析、历史记录清理及热门标签快捷跳转；结果页支持插画/漫画/小说/作者多维展示，横屏与竖屏分别适配顶栏或底部浮动切换栏；列表右下角展示作品类型/页数/字数角标，左上角按过滤策略显示状态标签（模糊态居中提示）。
 - **插画 / 漫画详情 & 大图查看器**：详情页封面避让状态栏与顶栏；底部 `DetailActionBar` 左侧集成下载/收藏/浏览器打开，右侧主按钮随滚动位置平滑在「查看大图」与「回顶」间粘滞切换。大图查看器支持纵向无缝浏览与左右翻页切换；纵向模式点击图片进入单图查看模式，支持多阶段双击缩放与双指自由缩放（缩放期间锁定外层翻页/滚动，加载指示器保持居中且不随底图放大），顶部控制栏采用渐进模糊并随底色切换材质。
 - **小说详情 & 阅读器**：小说详情页顶部标题随页面上滑渐进吸顶，正文展示两段数据胶囊、简介展开卡、官方系列上下话连读及关联作品列表，底部主按钮直达阅读。阅读器全屏适配系统与纸面主题，支持滚动与基于 `TextMeasurer` 精确测算的分页阅读；底部悬浮工具栏提供目录/系列（支持同时存在时的分段切换、正倒序、序章/纯文本章节识别、当前章节定位、已读置灰、追更与批量下载）、中心段落书签（带摘要与浮动材质删除/标记按钮）、收藏、日夜切换及设定半高弹窗（字体、字号、字重、行距、段落边距、页面四周边距、首行缩进、音量键翻页）；右上角菜单按语种自动提供全文搜索、中文简繁转换、日语振假名显隐及详情/导出/分享功能。
-- **作者 / 系列 / 历史 / 收藏**：作者页标题随滚动平顺过渡至顶栏，分类切换保持各自偏移；历史与收藏列表采用左滑显现操作的 `SwipeReveal` 行，支持快捷删除或公开/非公开切换。
-- **登录 / 设置 / 我的 / 关于**：登录完全通过官方 `WebView` 完成并在验证后即时清理临时会话；设置页全面覆盖内容分级过滤、多级画质控制、下载路径（SAF/Download）与命名/分文件夹规则、界面语言（简中/繁中香港/English/日本語）、外观主题（跟随系统/浅色/深色）、轮廓光与惯用左手布局开关；「关于」页提供检查更新弹窗（支持四语更新日志解析与证书校验安装）、开源许可原文阅读与社区链接。
+- **作者 / 系列 / 历史 / 收藏 / 关注**：作者页标题随滚动平顺过渡至顶栏，分类切换保持各自偏移；本人关注列表复用收藏页双分页结构，使用底部 `TabActionBar`（横屏分栏使用顶栏 `FloatingSegmentedControl`）在「公开关注」与「悄悄关注」间切换，采用 `UserCard` 展示作者头像、简介与最多 3 枚近期作品缩略图（点击直达作品详情），并支持 `SwipeReveal` 左滑将作者在公开/悄悄关注之间切换；历史与收藏列表同样采用 `SwipeReveal` 左滑操作。
+- **后台通知、通知管理与开发者测试**：设置「网络与储存」新增「通知管理」二级页，仅保留存在可用接口或本地服务的开关（「用户」：已追踪你、好P友申请已通过；「来自 pixiv」：追踪列表中的作品已更新、追更小说/漫画连载更新、Pixivision 特辑更新；「来自本应用」：下载通知、更新通知；无第三方接口的约稿、漫画/BOOTH/Sketch/FANBOX/珍藏册与待处理好P友申请已裁剪）。通知样式严格使用 Android 原生模板：单卡与整合展开卡片标题仅显示作者名称，右侧显示圆角矩形作品缩略图；多通知合并卡使用 `InboxStyle` 展示计数徽章与加粗作者摘要。
+- **登录 / 设置 / 我的 / 关于**：登录通过 `androidx.browser`（Chrome Custom Tabs / 系统浏览器）拉起 Pixiv OAuth2 PKCE 授权页（`app-api.pixiv.net`），通过 `pixiv://account/login` 回调 `code` 换取 `access_token` 与 `refresh_token`，凭证使用 Android Keystore AES-256-GCM 加密存储；设置页按「外观 / 浏览与画质 / 互动 / 下载与储存 / 其他」组织清晰语境文案，将语言收敛至「应用语言」二级页，在「互动」下提供「自动化」二级页（包含「连带操作」：收藏后关注画师、收藏时自动下载、下载时自动收藏；以及「隐私自动化」：默认悄悄关注、默认不公开收藏，均默认关闭），外部链接分组动态展示系统「默认打开方式」域名验证状态，全应用「复制链接」统一仅复制纯作品/作者链接而分享保留 `ShareFormatter` 自定义模板，首页/搜索/收藏/历史/下载历史中通过 `Menu` 切换的分类、视图与排序筛选持久化至 `SettingsStore`；「关于」页提供检查更新弹窗、开源许可原文阅读与社区链接。
 
 ---
 

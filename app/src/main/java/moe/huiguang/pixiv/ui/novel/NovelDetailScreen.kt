@@ -106,6 +106,7 @@ import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.StatValue
+import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
@@ -244,7 +245,7 @@ fun NovelDetailScreen(
                     }
                     error = null
                 } else if (novel == null) {
-                    error = err.message ?: resources.getString(R.string.error_load_failed)
+                    error = formatUiError(err, resources)
                 }
             }
         loading = false
@@ -480,18 +481,8 @@ fun NovelDetailScreen(
             },
             onCopyLink = {
                 current?.let { work ->
-                    val shareText = ShareFormatter.formatWork(
-                        template = settingsState.workShareFormat,
-                        title = work.title,
-                        userName = work.userName,
-                        userId = work.userId,
-                        illustId = work.id,
-                        url = PixivApi.NOVEL_PAGE_URL + work.id,
-                        tags = work.tags,
-                        fallbackTemplate = defaultWorkTemplate,
-                    )
                     val cm = context.getSystemService(ClipboardManager::class.java)
-                    cm?.setPrimaryClip(ClipData.newPlainText("pixiv", shareText))
+                    cm?.setPrimaryClip(ClipData.newPlainText("pixiv", PixivApi.NOVEL_PAGE_URL + work.id))
                     Toast.makeText(context, resources.getString(R.string.detail_link_copied), Toast.LENGTH_SHORT).show()
                 }
             },

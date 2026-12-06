@@ -166,12 +166,19 @@ class HomeTabState internal constructor(
 }
 
 @Composable
-fun rememberHomeTabState(): HomeTabState {
+fun rememberHomeTabState(settings: SettingsStore? = null): HomeTabState {
+    val initial = settings?.current
     val gridStates = List(3) { rememberLazyStaggeredGridState() }
     val sectionState = rememberSaveable { mutableIntStateOf(0) }
-    val recommendedFilterState = rememberSaveable { mutableIntStateOf(DEFAULT_HOME_WORK_FILTER) }
-    val rankingTabState = rememberSaveable { mutableIntStateOf(0) }
-    val followingFilterState = rememberSaveable { mutableIntStateOf(DEFAULT_HOME_WORK_FILTER) }
+    val recommendedFilterState = rememberSaveable {
+        mutableIntStateOf(initial?.homeRecommendedFilter ?: DEFAULT_HOME_WORK_FILTER)
+    }
+    val rankingTabState = rememberSaveable {
+        mutableIntStateOf(initial?.homeRankingTab ?: 0)
+    }
+    val followingFilterState = rememberSaveable {
+        mutableIntStateOf(initial?.homeFollowingFilter ?: DEFAULT_HOME_WORK_FILTER)
+    }
     return remember(gridStates) {
         HomeTabState(
             gridStates = gridStates,
@@ -190,6 +197,7 @@ fun HomeTopBar(
     staticBackdrop: CouiBackdrop = backdrop,
     statusTop: Dp,
     leftHanded: Boolean = false,
+    settings: SettingsStore? = null,
 ) {
     val section = tabState.section
     val rankingTab = tabState.rankingTab
@@ -244,14 +252,23 @@ fun HomeTopBar(
         categoryItems = categoryItems,
         onCategorySelected = { selectedKey ->
             when (section) {
-                1 -> tabState.rankingTab = selectedKey
+                1 -> {
+                    tabState.rankingTab = selectedKey
+                    settings?.setHomeRankingTab(selectedKey)
+                }
                 2 -> {
                     val next = tabState.followingFilter xor selectedKey
-                    if (next != 0) tabState.followingFilter = next
+                    if (next != 0) {
+                        tabState.followingFilter = next
+                        settings?.setHomeFollowingFilter(next)
+                    }
                 }
                 else -> {
                     val next = tabState.recommendedFilter xor selectedKey
-                    if (next != 0) tabState.recommendedFilter = next
+                    if (next != 0) {
+                        tabState.recommendedFilter = next
+                        settings?.setHomeRecommendedFilter(next)
+                    }
                 }
             }
         },
@@ -292,6 +309,7 @@ fun HomeScreen(
     val rankingErrors by vm.rankingErrors.collectAsState()
     val loadingMore by vm.loadingMore.collectAsState()
     val loadMoreErrors by vm.loadMoreErrors.collectAsState()
+    val loadMoreErrorMessages by vm.loadMoreErrorMessages.collectAsState()
     val endReached by vm.endReached.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
     val pendingRefreshFeed by vm.pendingRefreshFeed.collectAsState()
@@ -721,31 +739,32 @@ fun HomeScreen(
                             }
 
                             item(span = StaggeredGridItemSpan.FullLine, key = "footer-$selected-$activeCategory") {
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .height(44.dp)
-                                        .then(
-                                            if (hasLoadError) {
-                                                Modifier.clickable {
-                                                    vm.loadMore(selected, activeCategory, retryFromError = true)
-                                                }
-                                            } else {
-                                                Modifier
-                                            },
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = when {
-                                            hasLoadError -> stringResource(R.string.action_retry)
-                                            isLoadingMore -> stringResource(R.string.search_loading)
-                                            isEnd && visible.isNotEmpty() -> stringResource(R.string.search_end)
-                                            else -> ""
+                                if (hasLoadError) {
+                                    RetryErrorState(
+                                        error = loadMoreErrorMessages[selected to activeCategory],
+                                        onRetry = {
+                                            vm.loadMore(selected, activeCategory, retryFromError = true)
                                         },
-                                        kind = CouiTextKind.ItemSummary,
-                                        color = if (hasLoadError) colors.accent else colors.summary,
+                                        backdrop = staticBackdrop,
+                                        fillScreen = false,
                                     )
+                                } else {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(44.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                isLoadingMore -> stringResource(R.string.search_loading)
+                                                isEnd && visible.isNotEmpty() -> stringResource(R.string.search_end)
+                                                else -> ""
+                                            },
+                                            kind = CouiTextKind.ItemSummary,
+                                            color = colors.summary,
+                                        )
+                                    }
                                 }
                             }
                         }

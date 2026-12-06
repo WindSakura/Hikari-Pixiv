@@ -65,7 +65,7 @@
    - 许可协议：Apache-2.0
    - 版权归属：The Android Open Source Project
    - 主页：https://developer.android.com/jetpack/compose
-   - 说明：含 Annotation、Activity、AppCompat、Arch Core、Autofill、Collection、Concurrent Futures、Core、DynamicAnimation、Emoji2、ExifInterface、Graphics Path & Shapes、Interpolator、Lifecycle、ProfileInstaller、SavedState、Startup、Tracing、VectorDrawable、VersionedParcelable、Window 等支持库
+   - 说明：含 Annotation、Activity、AppCompat、Arch Core、Autofill、Browser、Collection、Concurrent Futures、Core、CustomView、DynamicAnimation、Emoji2、ExifInterface、Graphics Path & Shapes、Interpolator、Lifecycle、ProfileInstaller、Room、SavedState、SQLite、Startup、Tracing、VectorDrawable、VersionedParcelable、Window、WorkManager 等支持库
 
 7. AndroidX Navigation 3 & NavigationEvent
    - 许可协议：Apache-2.0
