@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -79,6 +80,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -137,6 +139,7 @@ import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
 import moe.huiguang.pixiv.design.components.ArtworkListCard
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
+import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
@@ -290,6 +293,7 @@ fun HomeTopBar(
         }
     }
     HomeOverlayHeader(
+        appTitle = stringResource(R.string.app_name),
         collapsed = collapsed,
         statusTop = statusTop,
         category = activeCategory,
@@ -527,7 +531,7 @@ fun HomeScreen(
         label = "homePullRefresh",
     )
 
-    val fixedGridTopPadding = statusTop + 52.dp + 52.dp
+    val fixedGridTopPadding = statusTop + 60.dp + 54.dp
 
     val statePhase = when (state) {
         is HomeUiState.Loading -> 0
@@ -1041,7 +1045,7 @@ fun HomeScreen(
                                 dark = dark,
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
-                                    .padding(top = statusTop + 52.dp + 8.dp)
+                                    .padding(top = statusTop + 60.dp + 8.dp)
                                     .height(34.dp),
                                 shape = CouiCapsuleShape,
                                 cornerWeight = 1f,
@@ -1106,6 +1110,7 @@ private fun LoginRequiredPrompt(
 
 @Composable
 private fun HomeOverlayHeader(
+    appTitle: String,
     collapsed: Boolean,
     statusTop: Dp,
     category: SearchCategory,
@@ -1120,12 +1125,18 @@ private fun HomeOverlayHeader(
     val colors = CouiPageDefaults.themeColors()
     val dark = CouiTheme.isDark
     val density = LocalDensity.current
-    val haptics = LocalHapticFeedback.current
     val collapseProgressState = animateFloatAsState(
         targetValue = if (collapsed) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
         label = "homeHeaderCollapse",
     )
+    val titleStyle = remember(colors.title) {
+        TextStyle(
+            color = colors.title,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
     val categoryLabels = listOf(
         stringResource(R.string.filter_illust),
         stringResource(R.string.filter_manga),
@@ -1142,7 +1153,11 @@ private fun HomeOverlayHeader(
         SearchCategory.NOVEL -> CouiIcons.Filled.BookOpen
     }
 
-    val topRowHeight = 52.dp
+    val textMeasurer = rememberTextMeasurer()
+    val titleWidthDp = remember(appTitle, titleStyle, density) {
+        with(density) { textMeasurer.measure(appTitle, titleStyle).size.width.toDp() }
+    }
+    val topRowHeight = 60.dp
     val collapsedBarHeight = 56.dp
     val sectionBaseTopPx = with(density) { (statusTop + topRowHeight + 2.dp).roundToPx() }
     val sectionCollapsedTopPx = with(density) { (statusTop + 8.dp).roundToPx() }
@@ -1167,64 +1182,40 @@ private fun HomeOverlayHeader(
                 .pointerInput(Unit) {},
         )
 
-        // Tier 1 (expanded): Clean typographic single-category title tabs (插画 / 漫画 / 小说).
-        // Aligned to 20.dp start padding to match TabTopBar on Search & Profile, with no competing capsule/shadow.
+        // Row 1 (expanded): Brand title + single-select category switcher (插画 | 漫画 | 小说).
         if (collapsedProgress < 0.92f) {
-            Row(
+            BoxWithConstraints(
                 Modifier
                     .fillMaxWidth()
                     .padding(top = statusTop)
                     .height(topRowHeight)
-                    .padding(horizontal = 20.dp)
+                    .padding(start = 20.dp, end = 16.dp)
                     .graphicsLayer {
                         val p = collapseProgressState.value.coerceIn(0f, 1f)
                         alpha = (1f - p * 1.4f).coerceIn(0f, 1f)
                         translationY = topRowShiftYPx * p
                     },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                categoryLabels.forEachIndexed { idx, label ->
-                    val selected = idx == categoryIndex
-                    val textColor by animateColorAsState(
-                        targetValue = if (selected) colors.title else colors.summary,
-                        animationSpec = tween(180),
-                        label = "catTabColor$idx",
+                val switcherMaxW = (maxWidth - titleWidthDp - 16.dp).coerceAtLeast(160.dp)
+                Row(
+                    Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(
+                        text = appTitle,
+                        style = titleStyle,
+                        maxLines = 1,
+                        softWrap = false,
                     )
-                    val fontSizeSp by animateFloatAsState(
-                        targetValue = if (selected) 26f else 18f,
-                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 500f),
-                        label = "catTabSize$idx",
+                    Spacer(Modifier.weight(1f))
+                    FloatingSegmentedControl(
+                        labels = categoryLabels,
+                        selectedIndex = categoryIndex,
+                        onSelected = onCategorySelected,
+                        backdrop = staticBackdrop,
+                        dark = dark,
+                        maxWidth = switcherMaxW,
                     )
-                    val interaction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .clickable(
-                                interactionSource = interaction,
-                                indication = null,
-                                role = Role.Tab,
-                                onClick = {
-                                    if (!selected) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onCategorySelected(idx)
-                                    }
-                                },
-                            )
-                            .padding(vertical = 4.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        BasicText(
-                            text = label,
-                            maxLines = 1,
-                            softWrap = false,
-                            style = TextStyle(
-                                color = textColor,
-                                fontSize = fontSizeSp.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                        )
-                    }
                 }
             }
         }
