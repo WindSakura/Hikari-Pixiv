@@ -37,6 +37,15 @@ val signingValues = if (hasSigningEnvironment || signingPropertiesFile.isFile) {
     emptyMap()
 }
 
+val baseVersionCode = 26
+val baseVersionName = "0.3.0"
+val resolvedVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
+    ?: providers.environmentVariable("CI_VERSION_CODE").orNull?.toIntOrNull()
+    ?: baseVersionCode
+val resolvedVersionName = providers.gradleProperty("appVersionName").orNull?.trim()?.takeIf { it.isNotEmpty() }
+    ?: providers.environmentVariable("CI_VERSION_NAME").orNull?.trim()?.takeIf { it.isNotEmpty() }
+    ?: baseVersionName
+
 android {
     namespace = "moe.huiguang.pixiv"
     compileSdk {
@@ -47,8 +56,8 @@ android {
         applicationId = "moe.huiguang.pixiv"
         minSdk = 34
         targetSdk = 37
-        versionCode = 26
-        versionName = "0.3.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
     }
 
     val releaseSigning = if (signingValues.isNotEmpty()) {

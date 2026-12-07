@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -41,6 +41,24 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Compute CI version
+        id: version
+        run: |
+          BASE_CODE=$(grep -E 'val baseVersionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          BASE_NAME=$(grep -E 'val baseVersionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          BASE_CODE="${BASE_CODE:-26}"
+          BASE_NAME="${BASE_NAME:-0.3.0}"
+          RUN_NUM="${GITHUB_RUN_NUMBER}"
+          VERSION_CODE=$((BASE_CODE + RUN_NUM))
+          VERSION_NAME="${BASE_NAME}.${RUN_NUM}"
+          RELEASE_TAG="v${VERSION_NAME}"
+          APK_NAME="Hikari-Pixiv-${RELEASE_TAG}.apk"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+          echo "CI Version: $VERSION_NAME (versionCode=$VERSION_CODE, tag=$RELEASE_TAG, apk=$APK_NAME)"
+
       - name: Run unit tests
         run: ./gradlew :data:testDebugUnitTest :app:testDebugUnitTest --stacktrace
 
@@ -58,6 +76,7 @@ jobs:
           fi
 
       - name: Build Signed Release APK
+        id: build_apk
         if: steps.signing.outputs.signed == 'true'
         env:
           KEYSTORE_FILE: signing/huiguang-release.jks
@@ -65,17 +84,34 @@ jobs:
           KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
           KEYSTORE_ALIAS_PASSWORD: ${{ secrets.KEYSTORE_ALIAS_PASSWORD }}
         run: |
-          ./gradlew :app:assembleRelease --stacktrace
-          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          echo "Built APK: $APK"
+          ./gradlew :app:assembleRelease \
+            -PappVersionCode="${{ steps.version.outputs.version_code }}" \
+            -PappVersionName="${{ steps.version.outputs.version_name }}" \
+            --stacktrace
+          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$RAW_APK" ]; then
+            echo "No release APK produced" >&2
+            exit 1
+          fi
+          mkdir -p dist
+          APK_PATH="dist/${{ steps.version.outputs.apk_name }}"
+          cp "$RAW_APK" "$APK_PATH"
+          echo "Built APK: $APK_PATH"
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$APK"
+            "$APKSIGNER" verify --print-certs "$APK_PATH"
           fi
+          APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK (fallback when signing secrets unavailable)
         if: steps.signing.outputs.signed != 'true'
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: |
+          ./gradlew :app:assembleDebug \
+            -PappVersionCode="${{ steps.version.outputs.version_code }}" \
+            -PappVersionName="${{ steps.version.outputs.version_name }}" \
+            --stacktrace
 
       - name: Clean up decoded keystore
         if: always()
@@ -85,9 +121,37 @@ jobs:
         if: steps.signing.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: Hikari-Pixiv-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: Hikari-Pixiv-${{ steps.version.outputs.release_tag }}-apk
+          path: ${{ steps.build_apk.outputs.apk_path }}
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: steps.signing.outputs.signed == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APK_PATH: ${{ steps.build_apk.outputs.apk_path }}
+          APK_SHA256: ${{ steps.build_apk.outputs.apk_sha256 }}
+        run: |
+          NOTES=$(cat <<EOF
+          Automated signed Release build from GitHub Actions.
+
+          - **Version**: \`${VERSION_NAME}\` (\`versionCode: ${VERSION_CODE}\`)
+          - **Commit**: \`${GITHUB_SHA}\`
+          - **CI Run**: #${GITHUB_RUN_NUMBER} (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})
+          - **APK SHA-256**: \`${APK_SHA256}\`
+          EOF
+          )
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$APK_PATH" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$APK_PATH" \
+              --title "Hikari-Pixiv ${RELEASE_TAG}" \
+              --target "${GITHUB_SHA}" \
+              --notes "$NOTES"
+          fi
 
       - name: Upload Debug APK
         if: steps.signing.outputs.signed != 'true'
