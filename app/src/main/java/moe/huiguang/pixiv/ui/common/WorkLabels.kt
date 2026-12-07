@@ -2,6 +2,8 @@ package moe.huiguang.pixiv.ui.common
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.res.Resources
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +33,7 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -46,15 +49,20 @@ private val DateFallbackRegex = Regex("""(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})""")
 fun workTypeLabel(kind: String, illustType: Int): String = when {
     kind == HistoryEntry.KIND_NOVEL -> stringResource(R.string.filter_novel)
     kind == HistoryEntry.KIND_AUTHOR -> stringResource(R.string.work_type_author)
+    kind == HistoryEntry.KIND_PIXIVISION -> stringResource(R.string.pixivision_title)
     illustType == 1 -> stringResource(R.string.filter_manga)
     illustType == 2 -> stringResource(R.string.work_type_ugoira)
     else -> stringResource(R.string.filter_illust)
 }
 
-/** `插画 · PID 123` / `Novel · PID 123` / `Author · UID 456`. */
+/** `插画 · PID 123` / `Novel · PID 123` / `Author · UID 456` / `特辑 · ID 789`. */
 @Composable
 fun workMeta(kind: String, illustType: Int, id: String): String {
-    val prefix = if (kind == HistoryEntry.KIND_AUTHOR) "UID" else "PID"
+    val prefix = when (kind) {
+        HistoryEntry.KIND_AUTHOR -> "UID"
+        HistoryEntry.KIND_PIXIVISION -> "ID"
+        else -> "PID"
+    }
     return "${workTypeLabel(kind, illustType)} · $prefix $id"
 }
 
@@ -147,4 +155,24 @@ internal fun formatWorkDate(raw: String): String {
     val month = match.groupValues[2].padStart(2, '0')
     val day = match.groupValues[3].padStart(2, '0')
     return "$year.$month.$day"
+}
+
+/** Toggles blocked state for [tag] and shows a confirmation toast. */
+internal fun toggleBlockedTagWithToast(
+    context: Context,
+    resources: Resources,
+    settings: SettingsStore,
+    tag: String,
+) {
+    val normalized = tag.trim()
+    if (normalized.isEmpty()) return
+    val nowBlocked = settings.toggleBlockedTag(normalized)
+    Toast.makeText(
+        context,
+        resources.getString(
+            if (nowBlocked) R.string.tag_blocked_toast else R.string.tag_manager_unblocked,
+            normalized,
+        ),
+        Toast.LENGTH_SHORT,
+    ).show()
 }

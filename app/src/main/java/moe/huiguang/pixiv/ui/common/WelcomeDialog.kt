@@ -7,8 +7,6 @@ import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -35,10 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -48,7 +44,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,18 +52,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.itos.coui.button.Button
+import com.itos.coui.button.CouiButtonDefaults
+import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.effect.CouiContour
 import com.itos.coui.effect.CouiContourStyle
 import com.itos.coui.effect.LocalCouiContourGlowEnabled
-import com.itos.coui.effect.SpotlightPreset
-import com.itos.coui.effect.couiButtonFeedback
-import com.itos.coui.effect.rememberCouiSpotlight
-import com.itos.coui.motion.couiPressMotion
-import com.itos.coui.motion.couiTouchMotion
-import com.itos.coui.motion.rememberCouiPressMotion
-import com.itos.coui.motion.rememberCouiTouchMotion
-import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
@@ -87,6 +77,7 @@ fun WelcomeConsentDialog(
     val accent = CouiTheme.colorScheme.controlAccent
     val contourEnabled = LocalCouiContourGlowEnabled.current
     val density = LocalDensity.current.density
+    val haptics = LocalHapticFeedback.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val sheetCornerRadius = 38.dp
@@ -225,116 +216,34 @@ fun WelcomeConsentDialog(
                         .fillMaxWidth()
                         .padding(start = 24.dp, end = 24.dp, bottom = navBottom + 24.dp, top = 4.dp),
                 ) {
-                    WelcomeActionButton(
+                    Button(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
                         text = stringResource(R.string.welcome_agree),
-                        primary = true,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAgree()
+                        },
                         dark = dark,
-                        surfaceColor = accent,
-                        textColor = Color.White,
-                        onClick = onAgree,
+                        style = CouiButtonStyle.Primary,
+                        colors = CouiButtonDefaults.primaryColors(accent),
                     )
                     Spacer(Modifier.height(12.dp))
-                    WelcomeActionButton(
+                    Button(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
                         text = stringResource(R.string.welcome_disagree),
-                        primary = false,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDisagree()
+                        },
                         dark = dark,
-                        surfaceColor = if (dark) Color(0xFF353535) else Color(0xFFEBEBEB),
-                        textColor = dialogColors.title,
-                        onClick = onDisagree,
+                        style = CouiButtonStyle.Secondary,
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun WelcomeActionButton(
-    text: String,
-    primary: Boolean,
-    dark: Boolean,
-    surfaceColor: Color,
-    textColor: Color,
-    onClick: () -> Unit,
-) {
-    val source = remember { MutableInteractionSource() }
-    val motion = rememberCouiTouchMotion(true)
-    val press = rememberCouiPressMotion()
-    val haptics = LocalHapticFeedback.current
-    val glow = LocalCouiContourGlowEnabled.current
-    val density = LocalDensity.current.density
-    val contour = remember(glow) {
-        if (glow && Build.VERSION.SDK_INT >= 33) CouiContour(style = CouiContourStyle.Button) else null
-    }
-    val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
-    val (spotlightInput, drawSpotlight) = rememberCouiSpotlight(
-        interactive = true,
-        dark = dark,
-        preset = if (primary) SpotlightPreset.OpaqueMedium1 else SpotlightPreset.OpaqueMedium2,
-        cancelOnConsumedMove = true,
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .graphicsLayer {
-                scaleX = motion.scaleX.value + press.scale.value - 1f
-                scaleY = motion.scaleY.value + press.scale.value - 1f
-                translationX = motion.translationX.value
-                translationY = motion.translationY.value
-            }
-            .couiTouchMotion(motion, true)
-            .couiPressMotion(press, true)
-            .then(spotlightInput)
-            .clip(CouiCapsuleShape)
-            .drawWithContent {
-                drawRect(surfaceColor)
-                if (Build.VERSION.SDK_INT >= 33 && contour != null) {
-                    val alpha = if (primary) {
-                        if (dark) 0.25f else 0.3f
-                    } else if (dark) {
-                        0.1f
-                    } else {
-                        0.8f
-                    }
-                    val inner = if (primary) 0.1f else if (dark) 0.01f else 0.05f
-                    paint.shader = contour.shader(
-                        size = size,
-                        density = density,
-                        radiusPx = size.minDimension / 2f,
-                        cornerWeight = 1f,
-                        surfaceColor = Color.Transparent,
-                        innerGlowAlpha = inner,
-                        lineAlpha = alpha,
-                        effectAlpha = 1f,
-                        lineWidthPx = (if (primary) 2.5f else 3f) * density,
-                    )
-                    drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint) }
-                }
-                drawContent()
-                drawSpotlight?.invoke(this)
-            }
-            .couiButtonFeedback(dark, source, true)
-            .clickable(
-                interactionSource = source,
-                indication = null,
-                role = Role.Button,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        BasicText(
-            text = text,
-            style = TextStyle(
-                color = textColor,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            maxLines = 1,
-        )
     }
 }

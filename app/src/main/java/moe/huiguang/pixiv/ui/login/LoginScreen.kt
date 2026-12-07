@@ -69,6 +69,7 @@ import moe.huiguang.pixiv.OAuthCallbackRelay
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.net.OAuthTokenResponse
 import moe.huiguang.pixiv.data.net.PixivOAuthClient
+import moe.huiguang.pixiv.data.net.sanitizeUserFacingError
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.NextChevron
@@ -183,8 +184,7 @@ fun LoginScreen(
                 throw e
             } catch (e: Exception) {
                 verifying = false
-                problem = e.message?.takeIf { it.isNotBlank() }
-                    ?: resources.getString(R.string.login_failed_title)
+                problem = sanitizeUserFacingError(e.message, resources.getString(R.string.login_failed_title))
             }
         }
     }
@@ -215,8 +215,7 @@ fun LoginScreen(
                 throw e
             } catch (e: Exception) {
                 verifying = false
-                problem = e.message?.takeIf { it.isNotBlank() }
-                    ?: resources.getString(R.string.login_failed_title)
+                problem = sanitizeUserFacingError(e.message, resources.getString(R.string.login_failed_title))
             }
         }
     }
@@ -309,7 +308,9 @@ fun LoginScreen(
                         onClick = ::launchBrowserAuthorize,
                         enabled = !verifying,
                         backdrop = staticBackdrop,
-                        modifier = Modifier.padding(horizontal = 16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
                     )
 
                     Spacer(Modifier.height(20.dp))

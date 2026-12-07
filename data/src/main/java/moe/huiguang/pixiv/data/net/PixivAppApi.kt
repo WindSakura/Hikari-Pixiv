@@ -67,11 +67,13 @@ internal class PixivAppApi(
 ) {
     private val refreshMutex = Mutex()
     private val nextUrlCache = ConcurrentHashMap<String, String>()
+    private val exhaustedCursors = ConcurrentHashMap.newKeySet<String>()
     private val relatedOverflowCache = ConcurrentHashMap<String, SearchItem>()
     private val bookmarkNextCursor = ConcurrentHashMap<String, String>()
 
     fun clearSessionCaches() {
         nextUrlCache.clear()
+        exhaustedCursors.clear()
         relatedOverflowCache.clear()
         bookmarkNextCursor.clear()
     }
@@ -149,6 +151,7 @@ internal class PixivAppApi(
         includePixivision: Boolean,
         pixivisionProvider: suspend () -> List<PixivisionSummary>,
     ): HomeFeed? = withContext(Dispatchers.IO) {
+        exhaustedCursors.clear()
         val (artPair, novelPair, followIllustPair, followNovelPair, tagsPair, features) = coroutineScope {
             val art = async { runCatching { getAppJson("/v1/illust/recommended?include_ranking_illusts=true&filter=for_android") }.getOrNull() }
             val novel = async { runCatching { getAppJson("/v1/novel/recommended?include_ranking_novels=true&filter=for_android") }.getOrNull() }
@@ -255,11 +258,17 @@ internal class PixivAppApi(
 
             else -> {
                 val isNovel = category == 3
-                val key = if (isNovel) "home_rec_novel" else "home_rec_illust"
-                val defaultPath = if (isNovel) {
-                    "/v1/novel/recommended?filter=for_android"
-                } else {
-                    "/v1/illust/recommended?filter=for_android"
+                val key = when (category) {
+                    3 -> "home_rec_novel"
+                    2 -> "home_rec_manga"
+                    1 -> "home_rec_illust_only"
+                    else -> "home_rec_illust"
+                }
+                val defaultPath = when (category) {
+                    3 -> "/v1/novel/recommended?filter=for_android"
+                    2 -> "/v1/illust/recommended?content_type=manga&filter=for_android"
+                    1 -> "/v1/illust/recommended?content_type=illust&filter=for_android"
+                    else -> "/v1/illust/recommended?filter=for_android"
                 }
                 fetchPagedByCursor(key, page, defaultPath, isNovel)
             }
@@ -272,6 +281,8 @@ internal class PixivAppApi(
         fallbackPath: String,
         isNovel: Boolean,
     ): List<SearchItem> {
+        if (page > 1 && cursorKey in exhaustedCursors) return emptyList()
+        if (page <= 1) exhaustedCursors.remove(cursorKey)
         val target = if (page > 1) {
             nextUrlCache[cursorKey] ?: fallbackPath
         } else {
@@ -537,17 +548,24 @@ internal class PixivAppApi(
         val userObj = root.optJSONObject("user") ?: return@withContext null
         val profile = root.optJSONObject("profile")
         val avatar = userObj.optJSONObject("profile_image_urls")?.optString("medium").orEmpty()
+        val socialLinks = buildList {
+            profile?.optString("twitter_url")?.takeIf { it.isNotEmpty() && it != "null" }?.let(::add)
+            profile?.optString("pawoo_url")?.takeIf { it.isNotEmpty() && it != "null" }?.let(::add)
+        }
+        val comment = userObj.optString("comment").takeIf { it != "null" }.orEmpty()
+            .ifBlank { profile?.optString("comment").orEmpty().takeIf { it != "null" }.orEmpty() }
         UserProfile(
             id = userObj.optString("id").ifEmpty { id },
             name = userObj.optString("name"),
             avatarUrl = avatar,
             backgroundUrl = profile?.optString("background_image_url").orEmpty().takeIf { it != "null" }.orEmpty(),
-            comment = userObj.optString("comment"),
+            comment = comment,
             following = profile?.optInt("total_follow_users") ?: 0,
             mypixivCount = profile?.optInt("total_mypixiv_users") ?: 0,
             premium = profile?.optBoolean("is_premium") ?: false,
             webpage = profile?.optString("webpage")?.takeIf { it.isNotEmpty() && it != "null" },
             isFollowed = userObj.optBoolean("is_followed", false),
+            socialLinks = socialLinks,
         )
     }
 
@@ -1002,6 +1020,12 @@ internal class PixivAppApi(
                         seriesTitle = o.optJSONObject("series")?.optString("title")
                             ?.takeIf { it.isNotEmpty() && it != "null" },
                         aiType = o.optInt("illust_ai_type", 0),
+                        bookmarkCount = if (o.has("total_bookmarks")) o.optInt("total_bookmarks", -1) else -1,
+                        viewCount = if (o.has("total_view")) o.optInt("total_view", -1) else -1,
+                        sanityLevel = o.optInt("sanity_level", 0),
+                        isBookmarked = o.optBoolean("is_bookmarked", false),
+                        isMuted = o.optBoolean("is_muted", false),
+                        createDate = o.optString("create_date"),
                     ),
                 )
             }
@@ -1041,6 +1065,12 @@ internal class PixivAppApi(
                         description = plainSnippet(o.optString("caption")),
                         readingTime = if (length > 0) (length / 400).coerceAtLeast(1) * 60 else 0,
                         aiType = o.optInt("novel_ai_type", o.optInt("ai_type", 0)),
+                        bookmarkCount = if (o.has("total_bookmarks")) o.optInt("total_bookmarks", -1) else -1,
+                        viewCount = if (o.has("total_view")) o.optInt("total_view", -1) else -1,
+                        sanityLevel = o.optInt("sanity_level", 0),
+                        isBookmarked = o.optBoolean("is_bookmarked", false),
+                        isMuted = o.optBoolean("is_muted", false),
+                        createDate = o.optString("create_date"),
                     ),
                 )
             }
@@ -1364,7 +1394,9 @@ internal class PixivAppApi(
         val next = json.optString("next_url").trim()
         if (next.isEmpty() || next == "null") {
             nextUrlCache.remove(key)
+            exhaustedCursors.add(key)
         } else {
+            exhaustedCursors.remove(key)
             nextUrlCache[key] = toRelativeCursorPath(next)
         }
     }

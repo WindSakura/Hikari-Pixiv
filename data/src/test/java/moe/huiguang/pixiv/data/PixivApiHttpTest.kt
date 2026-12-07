@@ -17,6 +17,7 @@ import moe.huiguang.pixiv.data.net.PixivOAuthClient
 import moe.huiguang.pixiv.data.net.SessionHolder
 import moe.huiguang.pixiv.data.net.extractTrendingTags
 import moe.huiguang.pixiv.data.net.normalizeCookieHeader
+import moe.huiguang.pixiv.data.net.sanitizeUserFacingError
 import okhttp3.Request
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -354,14 +355,20 @@ class PixivApiHttpTest {
     }
 
     @Test
-    fun `user parses background url when present and empty when null`() = runBlocking {
+    fun `user parses background url social links and webpage`() = runBlocking {
         val withBg = api().user("42")
         assertNotNull(withBg)
         assertEquals("https://i.pximg.net/c/1920x960_80_a2_g5/background/img/2026/bg.jpg", withBg!!.backgroundUrl)
+        assertEquals("https://mobile.twitter.com/springcat_nyan", withBg.webpage)
+        assertEquals(
+            listOf("https://twitter.com/springcat_nyan", "https://pawoo.net/@springcat"),
+            withBg.socialLinks,
+        )
 
         val noBg = api().user("43")
         assertNotNull(noBg)
         assertEquals("", noBg!!.backgroundUrl)
+        assertTrue(noBg.socialLinks.isEmpty())
     }
 
     @Test
@@ -472,9 +479,8 @@ class PixivApiHttpTest {
     fun `production api never sends session cookie to loopback hosts`() {
         val prodApi = PixivApi(cookieProvider = { "PHPSESSID=secret_token" })
         val req = okhttp3.Request.Builder().url("$baseUrl/ajax/illust/777").get().build()
-        prodApi.client.newCall(req).execute().use { resp ->
-            assertEquals(200, resp.code)
-        }
+        val err = runCatching { prodApi.client.newCall(req).execute().close() }.exceptionOrNull()
+        assertTrue(err is java.io.IOException)
         assertNull(lastCookie["/ajax/illust/777"])
     }
 
@@ -490,6 +496,48 @@ class PixivApiHttpTest {
         assertEquals(180, meta.novelTotal)
         assertEquals(4380, meta.totalWorks)
         assertEquals("https://i.pximg.net/c/540x540_70/img-master/img/tag_cover.jpg", meta.officialCoverUrl)
+    }
+
+    @Test
+    fun `signed-in OAuth searchPage still loads tag work totals and official cover`() = runBlocking {
+        val oauthServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        oauthServer.createContext("/") { ex ->
+            val p = ex.requestURI.rawPath
+            val (code, payload) = when {
+                p == "/v1/search/illust" -> 200 to """{"illusts":[{"id":"501","title":"Illust 501","type":"illust","x_restrict":0,"image_urls":{"square_medium":"https://i.pximg.net/s501.jpg","medium":"https://i.pximg.net/m501.jpg","large":"https://i.pximg.net/l501.jpg"},"user":{"id":"10","name":"Auth"},"width":800,"height":1000,"page_count":1,"tags":[]}]}"""
+                p == "/v1/search/novel" -> 200 to """{"novels":[]}"""
+                p.startsWith("/ajax/search/artworks/") -> 200 to """{"error":false,"body":{"illustManga":{"data":[],"total":4200},"tagTranslation":{"風景":{"en":"scenery"}}}}"""
+                p.startsWith("/ajax/search/novels/") -> 200 to """{"error":false,"body":{"novel":{"data":[],"total":180}}}"""
+                p.startsWith("/ajax/search/tags/") -> 200 to SEARCH_TAG_INFO_JSON
+                else -> 404 to "{}"
+            }
+            val bytes = payload.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+            ex.sendResponseHeaders(code, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        oauthServer.start()
+        try {
+            val url = "http://127.0.0.1:${oauthServer.address.port}"
+            val appApi = PixivApi(
+                baseUrl = url,
+                appApiBaseUrl = url,
+                oauthTokenProvider = { "oauth-access-token" },
+                oauthRefreshTokenProvider = { "oauth-refresh-token" },
+                oauthExpiresAtProvider = { Long.MAX_VALUE },
+                oauthUserIdProvider = { "1001" },
+            )
+            val result = appApi.searchPage("風景", SearchMode.TAG)
+            assertEquals(listOf("501"), result.items.map { it.id })
+            val meta = result.tagMetadata
+            assertNotNull(meta)
+            assertEquals("風景", meta!!.tag)
+            assertEquals("scenery", meta.englishName)
+            assertEquals(4380, meta.totalWorks)
+            assertEquals("https://i.pximg.net/c/540x540_70/img-master/img/tag_cover.jpg", meta.officialCoverUrl)
+        } finally {
+            oauthServer.stop(0)
+        }
     }
 
     @Test
@@ -593,11 +641,24 @@ class PixivApiHttpTest {
         val blockedOrg = runCatching { prodApi.client.newCall(unusedDomainReq).execute().close() }.exceptionOrNull()
         assertTrue(blockedOrg is java.io.IOException)
 
+        val prodLoopbackReq = okhttp3.Request.Builder().url("http://127.0.0.1:8080/ajax/user/1").get().build()
+        val blockedLoopback = runCatching { prodApi.client.newCall(prodLoopbackReq).execute().close() }.exceptionOrNull()
+        assertTrue(blockedLoopback is java.io.IOException)
+
         assertTrue(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("https://i.pximg.net/img-original/img/1_p0.jpg"))
         assertTrue(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("https://embed.pixiv.net/pixivision/1.jpg"))
-        assertTrue(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("http://127.0.0.1:8080/test.png"))
+        assertFalse(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("http://127.0.0.1:8080/test.png"))
+        assertTrue(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("http://127.0.0.1:8080/test.png", allowLoopbackForTest = true))
         assertFalse(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("http://i.pximg.net/img-original/img/1_p0.jpg"))
         assertFalse(moe.huiguang.pixiv.data.media.ImageDownloader.isAllowedMediaUrl("https://evil.example/track.png"))
+
+        val sanitized = sanitizeUserFacingError(
+            "Failed https://app-api.pixiv.net/auth?code=secret123&token=abc PHPSESSID=xyz123 Bearer tok_999",
+        )
+        assertFalse(sanitized.contains("secret123"))
+        assertFalse(sanitized.contains("xyz123"))
+        assertFalse(sanitized.contains("tok_999"))
+        assertTrue(sanitized.contains("https://app-api.pixiv.net/auth?…"))
     }
 
     @Test
@@ -1053,6 +1114,8 @@ class PixivApiHttpTest {
         {"error":false,"body":{
           "userId":"42","name":"絵師42","imageBig":"https://i.pximg.net/42.png",
           "comment":"bio","following":5,"mypixivCount":1,"premium":false,"isFollowed":false,
+          "webpage":"https://mobile.twitter.com/springcat_nyan",
+          "social":{"twitter":{"url":"https://twitter.com/springcat_nyan"},"pawoo":{"url":"https://pawoo.net/@springcat"}},
           "background":{"url":"https://i.pximg.net/c/1920x960_80_a2_g5/background/img/2026/bg.jpg"}
         }}
         """

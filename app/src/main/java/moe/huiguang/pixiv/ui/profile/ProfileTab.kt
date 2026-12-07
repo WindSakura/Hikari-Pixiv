@@ -100,6 +100,7 @@ fun ProfileTab(
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenBookmarks: () -> Unit,
+    onOpenTagBookmarks: () -> Unit = {},
     onOpenContentFilter: () -> Unit = {},
     onOpenProfileList: (uid: String, kind: String) -> Unit = { _, _ -> },
 ) {
@@ -250,7 +251,18 @@ fun ProfileTab(
                 trailing = { NextChevron() },
             ) {
                 Text(
-                    text = stringResource(R.string.bookmarks_title),
+                    text = stringResource(R.string.profile_bookmarks),
+                    kind = CouiTextKind.ItemTitle,
+                    color = colors.title,
+                )
+            }
+            Divider()
+            Item(
+                onClick = onOpenTagBookmarks,
+                trailing = { NextChevron() },
+            ) {
+                Text(
+                    text = stringResource(R.string.tag_manager_tab_favorite),
                     kind = CouiTextKind.ItemTitle,
                     color = colors.title,
                 )

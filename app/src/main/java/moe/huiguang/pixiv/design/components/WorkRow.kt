@@ -55,6 +55,8 @@ fun WorkRow(
     listQuality: ImageQuality = ImageQuality.MEDIUM,
     xRestrict: Int = 0,
     aiType: Int = 0,
+    tags: List<String> = emptyList(),
+    maskBlockedTags: Boolean = false,
     contentFilter: ContentFilter = ContentFilter(),
 ) {
     val dark = CouiTheme.isDark
@@ -94,6 +96,8 @@ fun WorkRow(
         listQuality = listQuality,
         xRestrict = xRestrict,
         aiType = aiType,
+        tags = tags,
+        maskBlockedTags = maskBlockedTags,
         contentFilter = contentFilter,
         modifier = modifier
             .fillMaxWidth()
@@ -114,32 +118,27 @@ internal fun WorkRowBody(
     listQuality: ImageQuality = ImageQuality.MEDIUM,
     xRestrict: Int = 0,
     aiType: Int = 0,
+    tags: List<String> = emptyList(),
+    maskBlockedTags: Boolean = false,
     contentFilter: ContentFilter = ContentFilter(),
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val thumbShape = WorkRowThumbShape
-    val maskBlur = contentFilter.shouldBlur(xRestrict, aiType)
-    val badges = contentFilter.activeBadges(xRestrict, aiType)
+    val maskBlur = contentFilter.shouldBlur(xRestrict, aiType, tags, maskBlockedTags)
+    val badges = contentFilter.activeBadges(xRestrict, aiType, tags, maskBlockedTags)
     val resolvedThumb = resolveListThumbUrl(thumbUrl, listQuality)
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (resolvedThumb.isBlank()) {
-            Box(
-                Modifier
-                    .size(64.dp)
-                    .clip(thumbShape)
-                    .background(colors.background),
-            )
-        } else {
-            Box(
-                Modifier
-                    .size(64.dp)
-                    .clip(thumbShape)
-                    .background(colors.background),
-            ) {
+        Box(
+            Modifier
+                .size(64.dp)
+                .clip(thumbShape)
+                .background(colors.background),
+        ) {
+            if (resolvedThumb.isNotBlank()) {
                 RetryableImage(
                     url = resolvedThumb,
                     contentDescription = null,
@@ -151,26 +150,26 @@ internal fun WorkRowBody(
                         .matchParentSize()
                         .then(if (maskBlur) Modifier.blur(6.dp) else Modifier),
                 )
-                if (maskBlur) {
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .background(Color(0x55000000)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val toShow = badges.ifEmpty { listOf(ContentBadgeKind.R18) }.take(1)
-                        ContentBadgeRow(badges = toShow, dark = dark, compact = true)
-                    }
-                } else if (badges.isNotEmpty()) {
-                    ContentBadgeRow(
-                        badges = badges,
-                        dark = dark,
-                        compact = true,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(3.dp),
-                    )
+            }
+            if (maskBlur) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(Color(0x55000000)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val toShow = badges.ifEmpty { listOf(ContentBadgeKind.R18) }.take(1)
+                    ContentBadgeRow(badges = toShow, dark = dark, compact = true)
                 }
+            } else if (badges.isNotEmpty() && resolvedThumb.isNotBlank()) {
+                ContentBadgeRow(
+                    badges = badges,
+                    dark = dark,
+                    compact = true,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(3.dp),
+                )
             }
         }
         Spacer(Modifier.width(12.dp))

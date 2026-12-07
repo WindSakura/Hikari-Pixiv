@@ -227,7 +227,6 @@ import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.RetryableImage
-import moe.huiguang.pixiv.design.components.SecondaryButton
 import moe.huiguang.pixiv.design.components.SwitchSettingItem
 import moe.huiguang.pixiv.design.components.WorkRow
 import moe.huiguang.pixiv.design.shape.CachedCouiShape

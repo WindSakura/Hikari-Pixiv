@@ -5,7 +5,7 @@ import java.net.URLDecoder
 /**
  * A work or author referenced from an artwork/novel description.
  *
- * Pixiv authors paste both real anchors (`<a href="/artworks/97689382">前回</a>`)
+ * Pixiv authors paste both real anchors (`<a href="/artworks/12345678">前回</a>`)
  * and bare URLs/ids, so the parser accepts either and keeps the anchor text as
  * the display label.
  */
@@ -94,7 +94,7 @@ fun parseLinkedWorks(
         val target = targetOf(unwrapPixivJump(decodeEntities(match.groupValues[1]))) ?: return@forEach
         // Pixiv often wraps the bare URL as the anchor text and puts the real
         // label ("前回") immediately before it:
-        // 前回<strong><a href=".../97653050">illust/97653050</a></strong>の続き
+        // 前回<strong><a href=".../12345678">illust/12345678</a></strong>の続き
         val anchorLabel = cleanLabel(match.groupValues[2])
         val label = if (URL_LIKE.containsMatchIn(anchorLabel)) {
             cleanLabel(TAGS.replace(html.substring(0, match.range.first), " "))
@@ -210,7 +210,7 @@ fun parseCaptionContent(rawHtml: String): CaptionContent {
         )
     }
 
-    // Bare inline Pixiv shorthands like illust/4034019, user/92806916, novel/29726268
+    // Bare inline Pixiv shorthands like illust/123456, user/234567, novel/345678
     INLINE_SHORTHAND.findAll(trimmed).forEach { match ->
         val start = match.range.first
         val end = match.range.last + 1

@@ -204,7 +204,7 @@ fun SearchTopBar(
         )
     }
 
-    // coui-0.0.1-alpha15's SearchBar passes blurRadius = 0f in systemMaterial(), so supply a
+    // COUI SearchBar passes blurRadius = 0f in systemMaterial(), so supply a
     // pre-blurred backdrop matching COUI's 14.dp frosted glass blur for both the SearchBar and
     // its Cancel capsule, while keeping SearchBar outside TopAppBarSurface's LocalCouiToolbarBackdrop.
     val searchBlurPx = with(density) { 14.dp.toPx() }
@@ -567,6 +567,8 @@ fun SearchTab(
                                 listQuality = state.listQuality,
                                 xRestrict = entry.xRestrict,
                                 aiType = entry.aiType,
+                                tags = entry.tags,
+                                maskBlockedTags = true,
                                 contentFilter = state.contentFilter,
                                 modifier = Modifier.fillMaxWidth().padding(10.dp),
                             )

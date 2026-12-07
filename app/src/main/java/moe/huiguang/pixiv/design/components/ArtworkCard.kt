@@ -171,6 +171,7 @@ fun ArtworkCard(
         r18 = if (revealR18) ContentFilterPolicy.SHOW else ContentFilterPolicy.BLUR,
         r18g = if (revealR18) ContentFilterPolicy.SHOW else ContentFilterPolicy.BLUR,
     ),
+    maskBlockedTags: Boolean = false,
     lowQualityThumb: Boolean = false,
     imageQuality: ImageQuality = if (lowQualityThumb) ImageQuality.LOW else ImageQuality.MEDIUM,
     colors: CouiPageColors = CouiPageDefaults.themeColors(),
@@ -192,8 +193,8 @@ fun ArtworkCard(
     val isManga = item.category == SearchCategory.MANGA
     // Novels do not report image pixel dimensions; Pixiv covers are ~427x600.
     val ratio = item.aspectRatio?.takeIf { it > 0.1f } ?: if (isNovel) 1.38f else 0.75f
-    val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType)
-    val contentBadges = contentFilter.activeBadges(item.xRestrict, item.aiType)
+    val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType, item.tags, maskBlockedTags)
+    val contentBadges = contentFilter.activeBadges(item.xRestrict, item.aiType, item.tags, maskBlockedTags)
     val imageUrl = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, imageQuality)
     val description = remember(item.title, item.userName) {
         when {
@@ -357,11 +358,13 @@ private fun ContentKindBadge(
         ContentBadgeKind.R18G -> "R-18G"
         ContentBadgeKind.R18 -> "R-18"
         ContentBadgeKind.AI -> "AI"
+        ContentBadgeKind.BLOCKED -> stringResource(R.string.content_badge_blocked)
     }
     val bg = when (kind) {
         ContentBadgeKind.R18G -> if (dark) Color(0xE07B2CBF) else Color(0xE05B189A)
         ContentBadgeKind.R18 -> if (dark) Color(0xDFD64545) else Color(0xD9C83A3A)
         ContentBadgeKind.AI -> if (dark) Color(0xDF0097A7) else Color(0xD900838F)
+        ContentBadgeKind.BLOCKED -> if (dark) Color(0xE0E67E22) else Color(0xE0D96B1B)
     }
     CornerBadge(
         text = label,

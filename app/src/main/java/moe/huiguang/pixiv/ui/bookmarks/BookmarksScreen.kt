@@ -404,6 +404,12 @@ fun BookmarksScreen(
                 )
             }.getOrDefault(false)
             if (ok) {
+                engagement?.syncBookmark(
+                    id = item.id,
+                    novel = item.kind == HistoryEntry.KIND_NOVEL,
+                    bookmarkId = item.bookmarkId.ifEmpty { item.id },
+                    isPrivate = makePrivate,
+                )
                 val msgRes = if (makePrivate) {
                     R.string.bookmarks_moved_private
                 } else {
@@ -826,6 +832,7 @@ private fun BookmarksContent(
                             ArtworkCard(
                                 item = item.toSearchItem(),
                                 contentFilter = contentFilter,
+                                maskBlockedTags = true,
                                 imageQuality = waterfallQuality,
                                 onClick = { onOpen(item.kind, item.id) },
                             )
@@ -925,6 +932,8 @@ private fun BookmarksContent(
                                             listQuality = listQuality,
                                             xRestrict = item.xRestrict,
                                             aiType = item.aiType,
+                                            tags = item.tags,
+                                            maskBlockedTags = true,
                                             contentFilter = contentFilter,
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -940,6 +949,8 @@ private fun BookmarksContent(
                                         listQuality = listQuality,
                                         xRestrict = item.xRestrict,
                                         aiType = item.aiType,
+                                        tags = item.tags,
+                                        maskBlockedTags = true,
                                         contentFilter = contentFilter,
                                         onClick = { onOpen(item.kind, item.id) },
                                     )

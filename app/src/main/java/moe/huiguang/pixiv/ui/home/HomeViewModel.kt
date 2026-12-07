@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.huiguang.pixiv.data.model.HomeFeed
 import moe.huiguang.pixiv.data.model.RankingMode
+import moe.huiguang.pixiv.data.model.RecommendFilterConfig
+import moe.huiguang.pixiv.data.model.RecommendQualityEngine
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.SearchMode
@@ -37,10 +39,13 @@ class HomeViewModel(
     private val api: PixivApi,
     private val cache: HomeFeedCache,
     initialOwner: String?,
+    initialRecommendFilter: RecommendFilterConfig = RecommendFilterConfig(),
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<HomeUiState>(
-        cache.load(initialOwner)?.let { HomeUiState.Content(it.deduplicated()) } ?: HomeUiState.Loading,
+        cache.load(initialOwner)
+            ?.let { HomeUiState.Content(curateFeed(it.deduplicated(), initialRecommendFilter)) }
+            ?: HomeUiState.Loading,
     )
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
@@ -105,6 +110,7 @@ class HomeViewModel(
 
     private var loadedKey: String? = null
     private var owner: String? = initialOwner
+    private var recommendFilter: RecommendFilterConfig = initialRecommendFilter
     private var inFlight = false
     private var loadJob: Job? = null
     private var pixivisionJob: Job? = null
@@ -114,6 +120,28 @@ class HomeViewModel(
     private var recommendScrolledAway = false
     /** A cached feed paints instantly, then refreshes once per process. */
     private var refreshPending = _state.value is HomeUiState.Content
+
+    fun updateRecommendFilter(config: RecommendFilterConfig) {
+        if (config == recommendFilter) return
+        val relaxed = config.level.ordinal < recommendFilter.level.ordinal ||
+            (!config.hideBookmarked && recommendFilter.hideBookmarked)
+        recommendFilter = config
+        (_state.value as? HomeUiState.Content)?.feed?.let { current ->
+            val filtered = current.copy(
+                recommended = current.recommended.filter { RecommendQualityEngine.isEligible(it, config) },
+                novelRecommended = current.novelRecommended.filter { RecommendQualityEngine.isEligible(it, config) },
+            )
+            if (filtered != current) {
+                _state.value = HomeUiState.Content(filtered)
+            }
+        }
+        _pendingRefreshFeed.value?.let { pending ->
+            _pendingRefreshFeed.value = curateFeed(pending, config)
+        }
+        if (relaxed && !recommendScrolledAway && !inFlight) {
+            load(manual = false)
+        }
+    }
 
     fun setRecommendScrolledAway(away: Boolean) {
         recommendScrolledAway = away
@@ -247,7 +275,7 @@ class HomeViewModel(
         bucketJobs[bucket] = viewModelScope.launch {
             if (section == 1) {
                 val result = runCatching {
-                    fetchSectionBatch(section = 1, category = category, nextPage = nextPage, feed = current)
+                    fetchSectionBatch(section = 1, category = category, nextPage = nextPage)
                 }
                 result.onSuccess { fetched ->
                     val latest = (_state.value as? HomeUiState.Content)?.feed ?: current
@@ -286,7 +314,7 @@ class HomeViewModel(
                 val result = runCatching {
                     coroutineScope {
                         val artworkJob = if (wantsArtwork) {
-                            async { fetchSectionBatch(section, artworkApiCategory, nextPage, current) }
+                            async { fetchSectionBatch(section, artworkApiCategory, nextPage) }
                         } else {
                             null
                         }
@@ -303,21 +331,59 @@ class HomeViewModel(
                     val existingArtworks = if (section == 2) latest.following else latest.recommended
                     val existingNovels = if (section == 2) latest.novelFollowing else latest.novelRecommended
 
-                    var freshArtworks = if (wantsArtwork) filterFresh(existingArtworks, fetchedArtworks) else emptyList()
-                    if (wantsArtwork && freshArtworks.isEmpty() && section == 0) {
-                        val supplement = runCatching { fetchDiscoverySupplement(latest) }.getOrDefault(emptyList())
+                    var pageAdvance = 1
+                    var freshArtworks = if (wantsArtwork) {
+                        val deduped = filterFresh(existingArtworks, fetchedArtworks)
+                        if (section == 0) RecommendQualityEngine.curateBatch(deduped, recommendFilter) else deduped
+                    } else {
+                        emptyList()
+                    }
+                    if (wantsArtwork && section == 0 && freshArtworks.size < MIN_RECOMMENDED_ARTWORK_BATCH) {
+                        val extraRaw = if (fetchedArtworks.isNotEmpty()) {
+                            pageAdvance = 2
+                            runCatching {
+                                fetchSectionBatch(section, artworkApiCategory, nextPage + 1)
+                            }.getOrDefault(emptyList())
+                        } else {
+                            emptyList()
+                        }
+                        val curatedExtra = RecommendQualityEngine.curateBatch(
+                            filterFresh(existingArtworks + freshArtworks, extraRaw),
+                            recommendFilter,
+                        )
+                        if (curatedExtra.isNotEmpty()) {
+                            freshArtworks = freshArtworks + curatedExtra
+                        }
+                    }
+                    if (wantsArtwork && section == 0 && freshArtworks.size < MIN_RECOMMENDED_ARTWORK_BATCH) {
+                        val supplement = runCatching {
+                            fetchDiscoverySupplement(artworkApiCategory)
+                        }.getOrDefault(emptyList())
                         val filteredSupplement = when {
                             showIllust && !showManga -> supplement.filter { it.category == SearchCategory.ILLUST }
                             showManga && !showIllust -> supplement.filter { it.category == SearchCategory.MANGA }
                             else -> supplement
                         }
-                        freshArtworks = filterFresh(existingArtworks, filteredSupplement)
+                        val curatedSup = RecommendQualityEngine.curateBatch(
+                            filterFresh(existingArtworks + freshArtworks, filteredSupplement),
+                            recommendFilter,
+                        )
+                        freshArtworks = freshArtworks + curatedSup
                     }
-                    val freshNovels = if (showNovel) filterFresh(existingNovels, fetchedNovels) else emptyList()
+                    val freshNovels = if (showNovel) {
+                        val dedupedNovels = filterFresh(existingNovels, fetchedNovels)
+                        if (section == 0) {
+                            RecommendQualityEngine.curateBatch(dedupedNovels, recommendFilter)
+                        } else {
+                            dedupedNovels
+                        }
+                    } else {
+                        emptyList()
+                    }
 
                     if (freshArtworks.isNotEmpty() || freshNovels.isNotEmpty()) {
                         dryBatches[bucket] = 0
-                        pageByBucket[bucket] = nextPage
+                        pageByBucket[bucket] = (nextPage - 1) + pageAdvance
                         val updated = if (section == 2) {
                             _followingBatches.value = _followingBatches.value + (freshArtworks.size to freshNovels.size)
                             latest.copy(
@@ -354,7 +420,6 @@ class HomeViewModel(
         section: Int,
         category: Int,
         nextPage: Int,
-        feed: HomeFeed,
     ): List<SearchItem> {
         val raw = api.homeSectionMore(section, category, nextPage)
         // Lock the category match on filtered streams so filtered tabs actually get matching items.
@@ -362,10 +427,12 @@ class HomeViewModel(
             section == 0 && category == 1 -> raw.filter { it.category == SearchCategory.ILLUST }
             section == 0 && category == 2 -> {
                 val manga = raw.filter { it.category == SearchCategory.MANGA }
-                if (manga.isNotEmpty()) manga else {
-                    val tag = feed.tags.getOrNull(nextPage % feed.tags.size.coerceAtLeast(1)) ?: "漫画"
-                    api.search(tag, SearchMode.TAG, page = nextPage, limit = 30)
-                        .filter { it.category == SearchCategory.MANGA }
+                if (manga.size >= 4) manga else {
+                    val fallbackManga = runCatching {
+                        api.rankingPage(page = nextPage, category = SearchCategory.MANGA, mode = RankingMode.WEEKLY)
+                            .filter { it.category == SearchCategory.MANGA }
+                    }.getOrDefault(emptyList())
+                    (manga + fallbackManga).distinctBy { it.category to it.id }
                 }
             }
             section == 2 && category == 1 -> raw.filter { it.category == SearchCategory.ILLUST }
@@ -374,17 +441,22 @@ class HomeViewModel(
         }
     }
 
-    private suspend fun fetchDiscoverySupplement(feed: HomeFeed): List<SearchItem> {
-        val poolTags = (feed.tags + DEFAULT_DISCOVERY_TAGS).distinct()
+    private suspend fun fetchDiscoverySupplement(artworkApiCategory: Int = 0): List<SearchItem> {
         val cursor = discoveryFallbackCursor++
-        val batch = if (cursor % 3 == 0) {
-            val mode = if ((cursor / 3) % 2 == 0) RankingMode.WEEKLY else RankingMode.MONTHLY
-            val page = (cursor / 6) + 1
-            api.rankingPage(page = page, category = null, mode = mode)
+        val targetCategory = when (artworkApiCategory) {
+            1 -> SearchCategory.ILLUST
+            2 -> SearchCategory.MANGA
+            else -> null
+        }
+        val batch = if (targetCategory == null && cursor % 4 == 3) {
+            val milestoneTag = CURATED_MILESTONE_TAGS[(cursor / 4) % CURATED_MILESTONE_TAGS.size]
+            val page = (cursor / (4 * CURATED_MILESTONE_TAGS.size)) + 1
+            api.search(milestoneTag, SearchMode.TAG, page = page, limit = 30)
         } else {
-            val tag = poolTags[cursor % poolTags.size]
-            val page = (cursor / poolTags.size) + 1
-            api.search(tag, SearchMode.TAG, page = page, limit = 30)
+            val modes = listOf(RankingMode.WEEKLY, RankingMode.MONTHLY, RankingMode.DAILY, RankingMode.ROOKIE)
+            val mode = modes[cursor % modes.size]
+            val page = (cursor / modes.size) + 1
+            api.rankingPage(page = page, category = targetCategory, mode = mode)
         }
         return batch.filter { it.category != SearchCategory.NOVEL }
     }
@@ -398,7 +470,10 @@ class HomeViewModel(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             if (_state.value !is HomeUiState.Content) _state.value = HomeUiState.Loading
-            val result = runCatching { (api.homeFeed() ?: api.fallbackFeed()).deduplicated() }
+            val activeFilter = recommendFilter
+            val result = runCatching {
+                curateFeed((api.homeFeed() ?: api.fallbackFeed()).deduplicated(), activeFilter)
+            }
             result.onSuccess { feed ->
                 withContext(Dispatchers.IO) {
                     cache.save(owner, feed)
@@ -424,7 +499,24 @@ class HomeViewModel(
 
     private companion object {
         const val GUEST = "guest"
-        val DEFAULT_DISCOVERY_TAGS = listOf("オリジナル", "風景", "女の子", "創作", "ファンタジー", "初音ミク")
+        const val MIN_RECOMMENDED_ARTWORK_BATCH = 6
+        val CURATED_MILESTONE_TAGS = listOf("1000users入り", "500users入り", "5000users入り")
+
+        fun curateFeed(feed: HomeFeed, config: RecommendFilterConfig): HomeFeed {
+            var recommended = RecommendQualityEngine.curateBatch(feed.recommended, config)
+            if (feed.recommended.isNotEmpty() && recommended.size < 8 && feed.ranking.isNotEmpty()) {
+                val extra = filterFresh(recommended, feed.ranking)
+                    .filter { RecommendQualityEngine.isEligible(it, config) }
+                if (extra.isNotEmpty()) {
+                    recommended = recommended + extra.take(12 - recommended.size)
+                }
+            }
+            val novels = RecommendQualityEngine.curateBatch(feed.novelRecommended, config)
+            return feed.copy(
+                recommended = recommended,
+                novelRecommended = novels,
+            )
+        }
 
         fun filterFresh(existing: List<SearchItem>, fetched: List<SearchItem>): List<SearchItem> {
             val known = existing.mapTo(HashSet()) { it.category to it.id }

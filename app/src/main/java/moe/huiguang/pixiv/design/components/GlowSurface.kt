@@ -3,7 +3,9 @@ package moe.huiguang.pixiv.design.components
 import android.graphics.BlendMode
 import android.util.LruCache
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -65,6 +67,7 @@ import com.itos.coui.motion.couiTouchMotion
 import com.itos.coui.motion.rememberCouiPressMotion
 import com.itos.coui.motion.rememberCouiTouchMotion
 import com.itos.coui.navigation.CouiNavigationBarDefaults
+import com.itos.coui.segmentbutton.CouiSegmentedControlDefaults
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
@@ -103,13 +106,18 @@ fun GlowSurface(
     whiteMaterial: Boolean = false,
     /** Uses exact COUI FloatingToolbar material/blur/shadow parity when paired with FloatingToolbar. */
     toolbarMaterial: Boolean = false,
+    /** Uses exact COUI SegmentedControl live frosted glass material/blur parity when paired next to SegmentedControl. */
+    segmentMaterial: Boolean = false,
     /** Non-null paints a coloured FAB material (e.g. the selected mode chip). */
     colored: Color? = null,
+    /** Optional tinted border / caustic accent for light pastel surfaces (avoids white rim on pastel fills). */
+    contourColor: Color? = null,
     /** Uses COUI's unselected ChipTab shadow preset (no outer shadow) for dense tag groups. */
     chipTabShadow: Boolean = false,
     interactive: Boolean = true,
     cancelSpotlightOnScroll: Boolean = false,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     foregroundComposition: Boolean = true,
     /** Set true when [backdrop] is a flat uniform background colour so the chrome base caches cleanly once. */
     staticSurface: Boolean = false,
@@ -120,81 +128,39 @@ fun GlowSurface(
     val contour = LocalCouiContourGlowEnabled.current
     val themeTint = CouiTheme.materialTintFor(dark)
     val pageBackground = CouiPageDefaults.themeColors().background
-    val toolbarStyle = if (toolbarMaterial) CouiFloatingToolbarDefaults.style(dark) else null
-    val actionGlassStyle = if (toolbarMaterial) CouiNavigationBarDefaults.transparentActionStyle(dark) else null
     var bounds by remember { mutableStateOf(IntSize.Zero) }
     var fullyInViewport by remember { mutableStateOf(false) }
-    // Wide surfaces are capsules, square ones are circles; this also drives the
-    // material's stroke type the same way TopAppBarButton decides it.
-    val capsule = bounds.width != bounds.height
-    val material = remember(dark, capsule, search, colored, themeTint, density, blurRadius, whiteMaterial, toolbarMaterial, toolbarStyle) {
-        when {
-            toolbarStyle != null -> {
-                toolbarStyle.material.copy(
-                    strokeType = if (capsule) 1 else 2,
-                    extension = with(density) { 4.dp.roundToPx() },
-                    blurRadius = if (blurRadius > 0f) blurRadius else toolbarStyle.material.blurRadius,
-                )
-            }
 
-            whiteMaterial && !dark -> {
-                // Match the white glass of the standard COUI top bar: an almost
-                // opaque white frost over the blurred backdrop, not a grey tint.
-                CouiTopAppBarButtonDefaults.material(false, capsule, search = search).copy(
-                    firstColor = Color(0xCCFFFFFF),
-                    firstBlendMode = BlendMode.SRC_OVER,
-                    secondColor = Color(0x33FFFFFF),
-                    secondBlendMode = BlendMode.OVERLAY,
-                    blurRadius = if (blurRadius > 0f) blurRadius else 20f,
-                    edgeAlpha = 0.7f,
-                    innerGlowAlpha = 0.12f,
-                    index = 2,
-                    extension = with(density) { 4.dp.roundToPx() },
-                    themeTint = Color.Transparent,
-                )
-            }
-
-            colored != null -> {
-                val base = CouiFabDefaults.material(
-                    colored,
-                    dark,
-                    extension = with(density) { 4.dp.roundToPx() },
-                )
-                if (blurRadius > 0f) base.copy(blurRadius = blurRadius) else base
-            }
-
-            else -> {
-                CouiTopAppBarButtonDefaults.material(dark, capsule, search = search).copy(
-                    index = 2,
-                    extension = with(density) { 4.dp.roundToPx() },
-                    themeTint = themeTint,
-                    blurRadius = if (blurRadius > 0f) blurRadius else 0f,
-                )
-            }
-        }
+    val staticKey = if (staticSurface && bounds.width > 0 && bounds.height > 0) {
+        StaticGlowKey(
+            width = bounds.width,
+            height = bounds.height,
+            shapeKey = if (shape === CouiCapsuleShape) "capsule" else shape.toString(),
+            dark = dark,
+            whiteMaterial = whiteMaterial,
+            toolbarMaterial = toolbarMaterial,
+            segmentMaterial = segmentMaterial,
+            chipTabShadow = chipTabShadow,
+            coloredArgb = colored?.toArgb() ?: 0,
+            hasColored = colored != null,
+            contourColorArgb = contourColor?.toArgb() ?: 0,
+            hasContourColor = contourColor != null,
+            contour = contour,
+            blurRadius = blurRadius,
+            search = search,
+            foregroundComposition = foregroundComposition,
+            cornerWeight = cornerWeight,
+            themeTintArgb = themeTint.toArgb(),
+            pageBackgroundArgb = pageBackground.toArgb(),
+            density = density.density,
+        )
+    } else {
+        null
     }
-    val shadow = remember(dark, capsule, search, colored, chipTabShadow, density, contour, toolbarMaterial, toolbarStyle, actionGlassStyle) {
-        if (toolbarStyle != null) {
-            if (capsule) toolbarStyle.shadow else checkNotNull(actionGlassStyle).shadow
-        } else if (colored != null) {
-            CouiFabDefaults.shadow(colored, density.density, contour)
-        } else if (chipTabShadow) {
-            CouiChipTabDefaults.shadow(
-                dark = dark,
-                density = density.density,
-                checkedFraction = 0f,
-                caustic = contour,
-            )
-        } else {
-            CouiTopAppBarButtonDefaults.shadow(
-                dark = dark,
-                capsule = capsule,
-                density = density.density,
-                contour = contour,
-                search = search,
-            )
-        }
+    var capturedChrome by remember(staticKey) {
+        mutableStateOf(staticKey?.let { StaticGlowChromeCache.get(it) })
     }
+
     val motion = rememberCouiTouchMotion(interactive)
     val press = rememberCouiPressMotion()
     val interaction = remember { MutableInteractionSource() }
@@ -230,32 +196,139 @@ fun GlowSurface(
                 Modifier
             },
         )
-
-    val staticKey = if (staticSurface && bounds.width > 0 && bounds.height > 0) {
-        StaticGlowKey(
-            width = bounds.width,
-            height = bounds.height,
-            shapeKey = shape.toString(),
-            dark = dark,
-            whiteMaterial = whiteMaterial,
-            toolbarMaterial = toolbarMaterial,
-            chipTabShadow = chipTabShadow,
-            coloredArgb = colored?.toArgb() ?: 0,
-            hasColored = colored != null,
-            contour = contour,
-            blurRadius = blurRadius,
-            search = search,
-            foregroundComposition = foregroundComposition,
-            cornerWeight = cornerWeight,
-            themeTintArgb = themeTint.toArgb(),
-            pageBackgroundArgb = pageBackground.toArgb(),
-            density = density.density,
-        )
+    val borderModifier = if (contourColor != null) {
+        Modifier.border(0.9.dp, contourColor.copy(alpha = 0.34f), shape)
     } else {
-        null
+        Modifier
     }
-    var capturedChrome by remember(staticKey) {
-        mutableStateOf(staticKey?.let { StaticGlowChromeCache.get(it) })
+    val clickModifier = glowClickModifier(
+        interactive = interactive,
+        interaction = interaction,
+        onClick = onClick,
+        onLongClick = onLongClick,
+    )
+
+    // Fast path for static chrome cache hits: skip material/shadow allocations and scroll-frame coordinate walks.
+    val cachedEntry = if (staticSurface) capturedChrome else null
+    if (staticSurface && cachedEntry != null) {
+        BoxWithConstraints(modifier.onSizeChanged { bounds = it }) {
+            GlowInteractiveBox(
+                fillWidth = constraints.hasFixedWidth,
+                fillHeight = constraints.hasFixedHeight,
+                interactive = interactive,
+                cancelSpotlightOnScroll = cancelSpotlightOnScroll,
+                motion = motion,
+                press = press,
+                shape = shape,
+                touchMotionModifier = touchMotionModifier,
+                spotlightInput = spotlightInput,
+                borderModifier = borderModifier,
+                drawSpotlight = drawSpotlight,
+                feedback = feedback,
+                clickModifier = clickModifier,
+                chromeModifier = Modifier.drawBehind {
+                    drawImage(cachedEntry.bitmap, dstOffset = IntOffset(-cachedEntry.padH, -cachedEntry.padTop))
+                },
+                contentAlignment = contentAlignment,
+                content = content,
+            )
+        }
+        return
+    }
+
+    val toolbarStyle = if (toolbarMaterial) CouiFloatingToolbarDefaults.style(dark) else null
+    val actionGlassStyle = if (toolbarMaterial) CouiNavigationBarDefaults.transparentActionStyle(dark) else null
+    // Wide surfaces are capsules, square ones are circles; this also drives the
+    // material's stroke type the same way TopAppBarButton decides it.
+    val capsule = bounds.width != bounds.height
+    val material = remember(dark, capsule, search, colored, contourColor, themeTint, density, blurRadius, whiteMaterial, toolbarMaterial, segmentMaterial, toolbarStyle) {
+        when {
+            toolbarStyle != null -> {
+                toolbarStyle.material.copy(
+                    strokeType = if (capsule) 1 else 2,
+                    extension = with(density) { 4.dp.roundToPx() },
+                    blurRadius = if (blurRadius > 0f) blurRadius else toolbarStyle.material.blurRadius,
+                )
+            }
+
+            segmentMaterial -> {
+                val base = CouiSegmentedControlDefaults.material(dark)
+                base.copy(
+                    strokeType = if (capsule) 1 else 2,
+                    extension = with(density) { 4.dp.roundToPx() },
+                    themeTint = themeTint,
+                    blurRadius = if (blurRadius > 0f) blurRadius else base.blurRadius,
+                )
+            }
+
+            whiteMaterial && !dark -> {
+                // Match the white glass of the standard COUI top bar: an almost
+                // opaque white frost over the blurred backdrop, not a grey tint.
+                CouiTopAppBarButtonDefaults.material(false, capsule, search = search).copy(
+                    firstColor = Color(0xCCFFFFFF),
+                    firstBlendMode = BlendMode.SRC_OVER,
+                    secondColor = Color(0x33FFFFFF),
+                    secondBlendMode = BlendMode.OVERLAY,
+                    blurRadius = if (blurRadius > 0f) blurRadius else 20f,
+                    edgeAlpha = 0.7f,
+                    innerGlowAlpha = 0.12f,
+                    index = 2,
+                    extension = with(density) { 4.dp.roundToPx() },
+                    themeTint = Color.Transparent,
+                )
+            }
+
+            colored != null -> {
+                val base = CouiFabDefaults.material(
+                    colored,
+                    dark,
+                    extension = with(density) { 4.dp.roundToPx() },
+                )
+                val tinted = if (contourColor != null) {
+                    // Pastel light-theme pills turn white under CouiFloatingShader's overlay rim;
+                    // suppress the white shader rim and paint the explicit tinted border below.
+                    base.copy(
+                        secondColor = Color.Transparent,
+                        edgeAlpha = 0f,
+                        innerGlowAlpha = 0f,
+                    )
+                } else {
+                    base
+                }
+                if (blurRadius > 0f) tinted.copy(blurRadius = blurRadius) else tinted
+            }
+
+            else -> {
+                CouiTopAppBarButtonDefaults.material(dark, capsule, search = search).copy(
+                    index = 2,
+                    extension = with(density) { 4.dp.roundToPx() },
+                    themeTint = themeTint,
+                    blurRadius = if (blurRadius > 0f) blurRadius else 0f,
+                )
+            }
+        }
+    }
+    val shadow = remember(dark, capsule, search, colored, contourColor, chipTabShadow, density, contour, toolbarMaterial, toolbarStyle, actionGlassStyle) {
+        if (toolbarStyle != null) {
+            if (capsule) toolbarStyle.shadow else checkNotNull(actionGlassStyle).shadow
+        } else if (colored != null) {
+            CouiFabDefaults.shadow(contourColor ?: colored, density.density, contour)
+        } else if (chipTabShadow) {
+            CouiChipTabDefaults.shadow(
+                dark = dark,
+                density = density.density,
+                checkedFraction = 0f,
+                caustic = contour,
+            )
+        } else {
+            CouiTopAppBarButtonDefaults.shadow(
+                dark = dark,
+                capsule = capsule,
+                density = density.density,
+                contour = contour,
+                search = search,
+            )
+        }
     }
 
     if (staticSurface) {
@@ -281,43 +354,7 @@ fun GlowSurface(
         ) {
             val fillWidth = constraints.hasFixedWidth
             val fillHeight = constraints.hasFixedHeight
-            val bitmap = capturedChrome
-            if (bitmap != null) {
-                Box(
-                    Modifier
-                        .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
-                        .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
-                        .graphicsLayer {
-                            translationX = motion.translationX.value
-                            translationY = motion.translationY.value
-                            scaleX = motion.scaleX.value + press.scale.value - 1f
-                            scaleY = motion.scaleY.value + press.scale.value - 1f
-                        }
-                        .then(touchMotionModifier)
-                        .couiPressMotion(press, interactive, cancelOnConsumedMove = cancelSpotlightOnScroll)
-                        .drawBehind {
-                            drawImage(bitmap, dstOffset = IntOffset(-padH, -padTop))
-                        }
-                        .then(spotlightInput)
-                        .clip(shape)
-                        .drawBehind { drawSpotlight?.invoke(this) }
-                        .then(feedback)
-                        .then(
-                            if (onClick != null && interactive) {
-                                Modifier.clickable(
-                                    interactionSource = interaction,
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = onClick,
-                                )
-                            } else {
-                                Modifier
-                            },
-                        ),
-                    contentAlignment = contentAlignment,
-                    content = content,
-                )
-            } else if (bounds.width > 0 && bounds.height > 0) {
+            if (bounds.width > 0 && bounds.height > 0) {
                 val renderer = remember { CouiFloatingRenderer.standalone() }
                 val emptyContentLayer = rememberGraphicsLayer()
                 val captureLayer = rememberGraphicsLayer()
@@ -330,8 +367,9 @@ fun GlowSurface(
                             withFrameNanos { }
                             val bmp = runCatching { captureLayer.toImageBitmap() }.getOrNull()
                             if (bmp != null && hasVisibleChromePixels(bmp, padH, padTop, bounds.width, bounds.height)) {
-                                StaticGlowChromeCache.put(staticKey, bmp)
-                                capturedChrome = bmp
+                                val cached = CachedStaticGlowChrome(bmp, padH, padTop)
+                                StaticGlowChromeCache.put(staticKey, cached)
+                                capturedChrome = cached
                                 return@LaunchedEffect
                             }
                         }
@@ -397,34 +435,20 @@ fun GlowSurface(
                         placeable.placeRelative(-padH, -padTop)
                     }
                 }
-                Box(
-                    Modifier
-                        .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
-                        .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
-                        .graphicsLayer {
-                            translationX = motion.translationX.value
-                            translationY = motion.translationY.value
-                            scaleX = motion.scaleX.value + press.scale.value - 1f
-                            scaleY = motion.scaleY.value + press.scale.value - 1f
-                        }
-                        .then(touchMotionModifier)
-                        .couiPressMotion(press, interactive, cancelOnConsumedMove = cancelSpotlightOnScroll)
-                        .then(spotlightInput)
-                        .clip(shape)
-                        .drawBehind { drawSpotlight?.invoke(this) }
-                        .then(feedback)
-                        .then(
-                            if (onClick != null && interactive) {
-                                Modifier.clickable(
-                                    interactionSource = interaction,
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = onClick,
-                                )
-                            } else {
-                                Modifier
-                            },
-                        ),
+                GlowInteractiveBox(
+                    fillWidth = fillWidth,
+                    fillHeight = fillHeight,
+                    interactive = interactive,
+                    cancelSpotlightOnScroll = cancelSpotlightOnScroll,
+                    motion = motion,
+                    press = press,
+                    shape = shape,
+                    touchMotionModifier = touchMotionModifier,
+                    spotlightInput = spotlightInput,
+                    borderModifier = borderModifier,
+                    drawSpotlight = drawSpotlight,
+                    feedback = feedback,
+                    clickModifier = clickModifier,
                     contentAlignment = contentAlignment,
                     content = content,
                 )
@@ -433,18 +457,8 @@ fun GlowSurface(
                     Modifier
                         .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
                         .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
-                        .then(
-                            if (onClick != null && interactive) {
-                                Modifier.clickable(
-                                    interactionSource = interaction,
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = onClick,
-                                )
-                            } else {
-                                Modifier
-                            },
-                        ),
+                        .then(borderModifier)
+                        .then(clickModifier),
                     contentAlignment = contentAlignment,
                     content = content,
                 )
@@ -480,44 +494,95 @@ fun GlowSurface(
                 )
             },
     ) {
-        // A plain Box measures children with the minimum constraints zeroed, so
-        // a 22dp icon inside a 40dp circle would be recorded at the top-left.
-        // Fill whichever axis the caller fixed, and let the other wrap.
-        val fillWidth = constraints.hasFixedWidth
-        val fillHeight = constraints.hasFixedHeight
-        Box(
-            Modifier
-                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
-                .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
-                .graphicsLayer {
-                    translationX = motion.translationX.value
-                    translationY = motion.translationY.value
-                    scaleX = motion.scaleX.value + press.scale.value - 1f
-                    scaleY = motion.scaleY.value + press.scale.value - 1f
-                }
-                .then(touchMotionModifier)
-                .couiPressMotion(press, interactive, cancelOnConsumedMove = cancelSpotlightOnScroll)
-                .then(spotlightInput)
-                .drawWithContent { contentLayer.record { this@drawWithContent.drawContent() } }
-                .clip(shape)
-                .drawBehind { drawSpotlight?.invoke(this) }
-                .then(feedback)
-                .then(
-                    if (onClick != null && interactive) {
-                        Modifier.clickable(
-                            interactionSource = interaction,
-                            indication = null,
-                            role = Role.Button,
-                            onClick = onClick,
-                        )
-                    } else {
-                        Modifier
-                    },
-                ),
+        GlowInteractiveBox(
+            fillWidth = constraints.hasFixedWidth,
+            fillHeight = constraints.hasFixedHeight,
+            interactive = interactive,
+            cancelSpotlightOnScroll = cancelSpotlightOnScroll,
+            motion = motion,
+            press = press,
+            shape = shape,
+            touchMotionModifier = touchMotionModifier,
+            spotlightInput = spotlightInput,
+            borderModifier = borderModifier,
+            drawSpotlight = drawSpotlight,
+            feedback = feedback,
+            clickModifier = clickModifier,
+            recordContentModifier = Modifier.drawWithContent { contentLayer.record { this@drawWithContent.drawContent() } },
             contentAlignment = contentAlignment,
             content = content,
         )
     }
+}
+
+@Composable
+private fun GlowInteractiveBox(
+    fillWidth: Boolean,
+    fillHeight: Boolean,
+    interactive: Boolean,
+    cancelSpotlightOnScroll: Boolean,
+    motion: com.itos.coui.motion.CouiTouchMotion,
+    press: com.itos.coui.motion.CouiPressMotion,
+    shape: Shape,
+    touchMotionModifier: Modifier,
+    spotlightInput: Modifier,
+    borderModifier: Modifier,
+    drawSpotlight: (androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit)?,
+    feedback: Modifier,
+    clickModifier: Modifier,
+    chromeModifier: Modifier = Modifier,
+    recordContentModifier: Modifier = Modifier,
+    contentAlignment: Alignment,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    // A plain Box measures children with minimum constraints zeroed; fill whichever axis the caller fixed.
+    Box(
+        Modifier
+            .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+            .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
+            .graphicsLayer {
+                translationX = motion.translationX.value
+                translationY = motion.translationY.value
+                scaleX = motion.scaleX.value + press.scale.value - 1f
+                scaleY = motion.scaleY.value + press.scale.value - 1f
+            }
+            .then(touchMotionModifier)
+            .couiPressMotion(press, interactive, cancelOnConsumedMove = cancelSpotlightOnScroll)
+            .then(chromeModifier)
+            .then(spotlightInput)
+            .then(recordContentModifier)
+            .clip(shape)
+            .then(borderModifier)
+            .drawBehind { drawSpotlight?.invoke(this) }
+            .then(feedback)
+            .then(clickModifier),
+        contentAlignment = contentAlignment,
+        content = content,
+    )
+}
+
+private fun glowClickModifier(
+    interactive: Boolean,
+    interaction: MutableInteractionSource,
+    onClick: (() -> Unit)?,
+    onLongClick: (() -> Unit)?,
+): Modifier {
+    if (!interactive || (onClick == null && onLongClick == null)) return Modifier
+    if (onLongClick != null) {
+        return Modifier.combinedClickable(
+            interactionSource = interaction,
+            indication = null,
+            role = Role.Button,
+            onClick = { onClick?.invoke() },
+            onLongClick = onLongClick,
+        )
+    }
+    return Modifier.clickable(
+        interactionSource = interaction,
+        indication = null,
+        role = Role.Button,
+        onClick = onClick ?: return Modifier,
+    )
 }
 
 private data class StaticGlowKey(
@@ -527,9 +592,12 @@ private data class StaticGlowKey(
     val dark: Boolean,
     val whiteMaterial: Boolean,
     val toolbarMaterial: Boolean,
+    val segmentMaterial: Boolean,
     val chipTabShadow: Boolean,
     val coloredArgb: Int,
     val hasColored: Boolean,
+    val contourColorArgb: Int,
+    val hasContourColor: Boolean,
     val contour: Boolean,
     val blurRadius: Float,
     val search: Boolean,
@@ -540,11 +608,17 @@ private data class StaticGlowKey(
     val density: Float,
 )
 
+private data class CachedStaticGlowChrome(
+    val bitmap: ImageBitmap,
+    val padH: Int,
+    val padTop: Int,
+)
+
 private object StaticGlowChromeCache {
-    private val cache = LruCache<StaticGlowKey, ImageBitmap>(32)
-    fun get(key: StaticGlowKey): ImageBitmap? = cache[key]
-    fun put(key: StaticGlowKey, bitmap: ImageBitmap) {
-        cache.put(key, bitmap)
+    private val cache = LruCache<StaticGlowKey, CachedStaticGlowChrome>(96)
+    fun get(key: StaticGlowKey): CachedStaticGlowChrome? = cache[key]
+    fun put(key: StaticGlowKey, entry: CachedStaticGlowChrome) {
+        cache.put(key, entry)
     }
 }
 

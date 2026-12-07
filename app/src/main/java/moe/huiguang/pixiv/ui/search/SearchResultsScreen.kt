@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package moe.huiguang.pixiv.ui.search
 
+import android.widget.Toast
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -137,10 +141,11 @@ import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
 import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
+import moe.huiguang.pixiv.ui.common.toggleBlockedTagWithToast
 
-private val TagCardOuterRadius = 24.dp
+private val TagCardOuterRadius = 28.dp
 private val TagCardPadding = 12.dp
-private val TagCoverInnerRadius = 12.dp // Concentric: 24.dp outer radius - 12.dp padding == 12.dp
+private val TagCoverInnerRadius = 16.dp // Concentric with outer card AND 32dp pill button (28 - 12 == 16)
 private val TagCardShape = CachedCouiShape(TagCardOuterRadius, 3f)
 private val TagCoverShape = CachedCouiShape(TagCoverInnerRadius, 3f)
 
@@ -162,6 +167,7 @@ fun SearchResultsScreen(
     onOpenAuthor: (String) -> Unit,
     onLogin: () -> Unit,
 ) {
+    val context = LocalContext.current
     val resources = LocalResources.current
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
@@ -196,11 +202,15 @@ fun SearchResultsScreen(
             }
         }
     }
+
     val cacheKey = "${mode.name}|${sortOrder.name}|${ratingFilter.name}|$query"
     val cached = remember(cacheKey) { cache.get(cacheKey) }
 
     var items by remember(cacheKey) { mutableStateOf(cached?.items ?: emptyList()) }
     var tagMetadata by remember(cacheKey) { mutableStateOf(cached?.tagMetadata) }
+    var metadataLoading by remember(cacheKey) {
+        mutableStateOf(mode == SearchMode.TAG && cached?.tagMetadata == null)
+    }
     var nextPage by remember(cacheKey) { mutableIntStateOf(cached?.nextPage ?: 1) }
     var endReached by remember(cacheKey) { mutableStateOf(cached?.endReached ?: false) }
     var loading by remember(cacheKey) { mutableStateOf(cached == null) }
@@ -282,6 +292,9 @@ fun SearchResultsScreen(
                 if (tagMetadata == null && pageResult.tagMetadata != null) {
                     tagMetadata = pageResult.tagMetadata
                 }
+                if (pageToLoad == 1) {
+                    metadataLoading = false
+                }
                 endReached = fresh.isEmpty()
                 nextPage = pageToLoad + 1
                 cache.put(
@@ -293,6 +306,7 @@ fun SearchResultsScreen(
             } catch (e: Throwable) {
                 if (cacheKey == keyAtStart) {
                     error = formatUiError(e, resources, R.string.error_search_failed)
+                    if (pageToLoad == 1) metadataLoading = false
                 }
             } finally {
                 if (cacheKey == keyAtStart) {
@@ -342,7 +356,17 @@ fun SearchResultsScreen(
         inFlight = false
         loading = cached == null
         error = null
-        if (cached == null) triggerLoadNextPage(resetError = true)
+        if (cached == null) {
+            triggerLoadNextPage(resetError = true)
+        } else if (!isKeywordMode && tagMetadata == null) {
+            metadataLoading = true
+            val recovered = runCatching { api.tagMetadata(query, ratingFilter) }.getOrNull()
+            if (recovered != null) {
+                tagMetadata = recovered
+                cache.put(cacheKey, SearchResultsCache.Entry(items, nextPage, endReached, recovered))
+            }
+            metadataLoading = false
+        }
         gridStates.forEach { state ->
             if (state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0) {
                 scope.launch { state.scrollToItem(0) }
@@ -362,6 +386,25 @@ fun SearchResultsScreen(
             userRequiresLogin = false
             userEnded = false
             triggerLoadNextUsers(resetError = true)
+        }
+    }
+
+    val activeWorkFilter = if (isKeywordMode) contentFilter else contentFilter.withoutBlockedTag(query)
+    val trimmedQuery = query.trim()
+    val isTagFavorited = settingsState.favoriteTags.any { it.trim().equals(trimmedQuery, ignoreCase = true) }
+    val isTagBlocked = settingsState.blockedTags.any { it.trim().equals(trimmedQuery, ignoreCase = true) }
+
+    fun handleTagPreferenceMenuAction(value: Int) {
+        when (value) {
+            30 -> {
+                val nowFavorited = settings.toggleFavoriteTag(query)
+                Toast.makeText(
+                    context,
+                    resources.getString(if (nowFavorited) R.string.tag_favorite_added else R.string.tag_favorite_add),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            31 -> toggleBlockedTagWithToast(context, resources, settings, query)
         }
     }
 
@@ -497,7 +540,7 @@ fun SearchResultsScreen(
                                 else -> items.filter {
                                     it.category == SearchCategory.ILLUST || it.category == SearchCategory.MANGA
                                 }
-                            }.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }
+                            }.filterNot { activeWorkFilter.shouldHide(it.xRestrict, it.aiType, it.tags) }
                         }
                         SearchWorkGridPage(
                             visible = visible,
@@ -505,7 +548,7 @@ fun SearchResultsScreen(
                             loading = loading,
                             endReached = endReached,
                             error = error,
-                            contentFilter = contentFilter,
+                            contentFilter = activeWorkFilter,
                             waterfallQuality = waterfallQuality,
                             gridState = gridStates[selected],
                             overscroll = overscroll,
@@ -550,23 +593,23 @@ fun SearchResultsScreen(
                             onRetry = { triggerLoadNextUsers(resetError = true) },
                         )
                     } else {
-                        val visible = remember(items, selected, contentFilter) {
+                        val visible = remember(items, selected, activeWorkFilter) {
                             when (selected) {
                                 1 -> items.filter { it.category == SearchCategory.MANGA }
                                 2 -> items.filter { it.category == SearchCategory.NOVEL }
                                 else -> items.filter { it.category == SearchCategory.ILLUST }
-                            }.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }
+                            }.filterNot { activeWorkFilter.shouldHide(it.xRestrict, it.aiType, it.tags) }
                         }
-                        val tagCoverUrl = remember(tagMetadata, visible, items, contentFilter) {
+                        val tagCoverUrl = remember(tagMetadata, visible, items, activeWorkFilter) {
                             tagMetadata?.officialCoverUrl?.takeIf { it.isNotBlank() }
-                                ?: (visible.firstOrNull { !contentFilter.shouldBlur(it.xRestrict, it.aiType) && it.thumbUrl.isNotBlank() }
+                                ?: (visible.firstOrNull { !activeWorkFilter.shouldBlur(it.xRestrict, it.aiType) && it.thumbUrl.isNotBlank() }
                                     ?: items.firstOrNull {
-                                        !contentFilter.shouldHide(it.xRestrict, it.aiType) &&
-                                            !contentFilter.shouldBlur(it.xRestrict, it.aiType) &&
+                                        !activeWorkFilter.shouldHide(it.xRestrict, it.aiType, it.tags) &&
+                                            !activeWorkFilter.shouldBlur(it.xRestrict, it.aiType) &&
                                             it.thumbUrl.isNotBlank()
                                     }
                                     ?: visible.firstOrNull { it.thumbUrl.isNotBlank() }
-                                    ?: items.firstOrNull { !contentFilter.shouldHide(it.xRestrict, it.aiType) && it.thumbUrl.isNotBlank() })
+                                    ?: items.firstOrNull { !activeWorkFilter.shouldHide(it.xRestrict, it.aiType, it.tags) && it.thumbUrl.isNotBlank() })
                                     ?.thumbUrl
                                 ?: ""
                         }
@@ -576,7 +619,7 @@ fun SearchResultsScreen(
                             loading = loading,
                             endReached = endReached,
                             error = error,
-                            contentFilter = contentFilter,
+                            contentFilter = activeWorkFilter,
                             waterfallQuality = waterfallQuality,
                             gridState = gridStates[selected],
                             overscroll = overscroll,
@@ -596,10 +639,13 @@ fun SearchResultsScreen(
                                     tag = query,
                                     coverUrl = tagCoverUrl,
                                     metadata = tagMetadata,
-                                    favorited = query in settingsState.favoriteTags,
+                                    metadataLoading = metadataLoading,
+                                    favorited = isTagFavorited,
+                                    blocked = isTagBlocked,
                                     backdrop = surfaceBackdrop,
                                     dark = dark,
-                                    onToggleFavorite = { settings.toggleFavoriteTag(query) },
+                                    onToggleFavorite = { handleTagPreferenceMenuAction(30) },
+                                    onUnblock = { handleTagPreferenceMenuAction(31) },
                                 )
                             },
                         )
@@ -696,6 +742,27 @@ fun SearchResultsScreen(
                         value = 22,
                         text = stringResource(R.string.search_rating_r18),
                         selected = ratingFilter == SearchRatingFilter.R18,
+                    ),
+                )
+            }
+            if (!isKeywordMode) {
+                add(
+                    CouiMenuItem(
+                        value = 30,
+                        text = stringResource(
+                            if (isTagFavorited) R.string.tag_favorite_added else R.string.tag_favorite_add,
+                        ),
+                        selected = isTagFavorited,
+                        dividerBefore = true,
+                    ),
+                )
+                add(
+                    CouiMenuItem(
+                        value = 31,
+                        text = stringResource(
+                            if (isTagBlocked) R.string.tag_block_added else R.string.tag_block_add,
+                        ),
+                        selected = isTagBlocked,
                     ),
                 )
             }
@@ -796,6 +863,7 @@ fun SearchResultsScreen(
                                         selectedTagTab = item.value
                                         scope.launch { tagPagerState.animateScrollToPage(item.value) }
                                     }
+                                    30, 31 -> handleTagPreferenceMenuAction(item.value)
                                     else -> applySortOrRatingMenuOption(item.value)
                                 }
                             },
@@ -1350,20 +1418,23 @@ private fun TagHeaderCard(
     tag: String,
     coverUrl: String,
     metadata: TagMetadata?,
+    metadataLoading: Boolean,
     favorited: Boolean,
+    blocked: Boolean,
     backdrop: CouiBackdrop,
     dark: Boolean,
     onToggleFavorite: () -> Unit,
+    onUnblock: () -> Unit,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val englishName = metadata?.englishName?.trim()?.takeIf { it.isNotEmpty() }
-    val countText = if (metadata != null) {
-        stringResource(
+    val countText = when {
+        metadata != null -> stringResource(
             R.string.tag_header_works_count,
             NumberFormat.getIntegerInstance().format(metadata.totalWorks),
         )
-    } else {
-        stringResource(R.string.tag_header_works_loading)
+        metadataLoading -> stringResource(R.string.tag_header_works_loading)
+        else -> stringResource(R.string.tag_header_works_unavailable)
     }
 
     Box(
@@ -1377,64 +1448,83 @@ private fun TagHeaderCard(
                 .clip(TagCardShape)
                 .background(colors.card)
                 .padding(TagCardPadding),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
         ) {
-        if (coverUrl.isBlank()) {
-            Box(
-                Modifier
-                    .size(108.dp)
-                    .clip(TagCoverShape)
-                    .background(colors.background),
-            )
-        } else {
-            RetryableImage(
-                url = coverUrl,
-                contentDescription = tag,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(108.dp)
-                    .clip(TagCoverShape)
-                    .background(colors.background),
-            )
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = tag,
-                kind = CouiTextKind.ItemTitle,
-                color = colors.title,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (englishName != null) {
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = englishName,
-                    kind = CouiTextKind.ItemSummary,
-                    color = colors.summary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (coverUrl.isBlank()) {
+                Box(
+                    Modifier
+                        .size(108.dp)
+                        .clip(TagCoverShape)
+                        .background(colors.background),
+                )
+            } else {
+                RetryableImage(
+                    url = coverUrl,
+                    contentDescription = tag,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(108.dp)
+                        .clip(TagCoverShape)
+                        .background(colors.background),
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = countText,
-                kind = CouiTextKind.ItemSummary,
-                color = colors.summary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(10.dp))
-            GlowChip(
-                text = stringResource(if (favorited) R.string.tag_favorite_added else R.string.tag_favorite_add),
-                selected = favorited,
-                whiteMaterial = !favorited,
-                onClick = onToggleFavorite,
-                backdrop = backdrop,
-                dark = dark,
-                modifier = Modifier.align(Alignment.End),
-            )
-        }
+            Spacer(Modifier.width(14.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 108.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = tag,
+                        kind = CouiTextKind.ItemTitle,
+                        color = colors.title,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (englishName != null) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = englishName,
+                            kind = CouiTextKind.ItemSummary,
+                            color = colors.summary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = countText,
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.summary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                val blockedActionColor = if (blocked) {
+                    if (dark) Color(0xFFE67E22) else Color(0xFFD96B1B)
+                } else {
+                    null
+                }
+                GlowChip(
+                    text = stringResource(
+                        when {
+                            blocked -> R.string.content_badge_blocked
+                            favorited -> R.string.tag_favorite_added
+                            else -> R.string.tag_favorite_add
+                        },
+                    ),
+                    selected = !blocked && favorited,
+                    whiteMaterial = !blocked && !favorited,
+                    colored = blockedActionColor,
+                    onClick = if (blocked) onUnblock else onToggleFavorite,
+                    backdrop = backdrop,
+                    dark = dark,
+                    modifier = Modifier.align(Alignment.End),
+                )
+            }
         }
     }
 }

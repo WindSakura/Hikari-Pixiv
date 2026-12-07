@@ -74,7 +74,7 @@ private val DEV_MOCK_PAGES = listOf(
 )
 
 /**
- * Developer options screen unlocked by tapping the About version row 5 times.
+ * Developer options screen unlocked by tapping the About version row 7 times.
  * Lists completely offline simulated UI previews and background notification
  * style test cases.
  */

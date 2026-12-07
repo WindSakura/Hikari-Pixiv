@@ -83,6 +83,24 @@ fun isTimeoutThrowable(error: Throwable?): Boolean {
     return false
 }
 
+private val ERROR_QUERY_REGEX = Regex("""(https?://[^\s?#]+)\?[^\s]*""")
+private val ERROR_SECRET_KV_REGEX = Regex("""(?i)\b(PHPSESSID|access_token|refresh_token|code|code_verifier)=[^\s;,&]+""")
+private val ERROR_BEARER_REGEX = Regex("""(?i)\bBearer\s+[A-Za-z0-9._-]+""")
+
+/** Strips URL query parameters, cookies, and bearer tokens before displaying or persisting errors. */
+fun sanitizeUserFacingError(raw: String?, fallback: String = ""): String {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return fallback
+    val cleaned = trimmed
+        .replace(ERROR_QUERY_REGEX, "$1?…")
+        .replace(ERROR_SECRET_KV_REGEX, "$1=…")
+        .replace(ERROR_BEARER_REGEX, "Bearer …")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+    if (cleaned.isEmpty()) return fallback
+    return if (cleaned.length > 160) cleaned.take(159) + "…" else cleaned
+}
+
 /**
  * Thin client over the public Pixiv web ("ajax") endpoints.
  *
@@ -172,6 +190,12 @@ class PixivApi(
         return allowLoopbackTestHost && baseHost != null && host == baseHost
     }
 
+    private fun isConfiguredLoopbackHost(request: Request): Boolean {
+        if (!allowLoopbackTestHost && !allowAppApiLoopback) return false
+        val host = request.url.host.lowercase()
+        return host == "127.0.0.1" || host == "localhost" || host == "::1"
+    }
+
     private fun isAllowedOutboundHost(request: Request): Boolean {
         if (isAllowedPixivHost(request) || isAppApiHost(request)) return true
         val host = request.url.host.lowercase()
@@ -179,7 +203,7 @@ class PixivApi(
         if (host == "pixiv.me" || host.endsWith(".pixiv.me")) {
             return request.isHttps
         }
-        return host == "127.0.0.1" || host == "localhost" || host == "::1"
+        return isConfiguredLoopbackHost(request)
     }
 
     private fun isCookieAllowed(request: Request): Boolean {
@@ -210,8 +234,7 @@ class PixivApi(
         .addNetworkInterceptor { chain ->
             val request = chain.request()
             val host = request.url.host.lowercase()
-            val isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1"
-            if (!request.isHttps && !isLoopback) {
+            if (!request.isHttps && !isConfiguredLoopbackHost(request)) {
                 throw IOException("Blocked cleartext HTTP request")
             }
             if (!isAllowedOutboundHost(request)) {
@@ -449,12 +472,15 @@ class PixivApi(
             description = plainSnippet(o.optString("description")),
             readingTime = o.optInt("readingTime"),
             aiType = o.optInt("aiType", 0),
+            bookmarkCount = if (o.has("bookmarkCount")) o.optInt("bookmarkCount", -1) else -1,
+            isBookmarked = !o.isNull("bookmarkData"),
+            createDate = o.optString("createDate"),
         )
     }
 
     /**
      * Logged-out home: Pixiv hides the personalised page, so fall back to public
-     * discovery feeds plus curated tag searches.
+     * discovery feeds supplemented with curated Weekly/Daily ranking works.
      */
     suspend fun fallbackFeed(includePixivision: Boolean = false): HomeFeed = withContext(Dispatchers.IO) {
         val tags = listOf("オリジナル", "初音ミク", "風景", "女の子")
@@ -468,18 +494,23 @@ class PixivApi(
             }
             Triple(a.await(), n.await(), p?.await().orEmpty())
         }
+        val (rankingArt, weeklyArt) = coroutineScope {
+            val daily = async { runCatching { rankingPage(page = 1, category = null) }.getOrDefault(emptyList()) }
+            val weekly = async {
+                runCatching { rankingPage(page = 1, category = null, mode = RankingMode.WEEKLY) }
+                    .getOrDefault(emptyList())
+            }
+            daily.await() to weekly.await()
+        }
         val artworks = LinkedHashMap<String, SearchItem>()
         artDisc.forEach { artworks.putIfAbsent(it.id, it) }
-        if (artworks.size < 12) {
-            tags.forEach { tag ->
-                runCatching { search(tag, SearchMode.TAG, page = 1, limit = 12) }
-                    .getOrNull()
-                    ?.filter { it.category != SearchCategory.NOVEL }
-                    ?.forEach { artworks.putIfAbsent(it.id, it) }
-            }
+        if (artworks.size < 24) {
+            weeklyArt.forEach { artworks.putIfAbsent(it.id, it) }
         }
-        val rankingArt = runCatching { rankingPage(page = 1, category = null) }.getOrDefault(emptyList())
-        val extractedTags = extractTrendingTags(rankingArt, limit = 12)
+        if (artworks.size < 16) {
+            rankingArt.forEach { artworks.putIfAbsent(it.id, it) }
+        }
+        val extractedTags = extractTrendingTags(rankingArt.ifEmpty { weeklyArt }, limit = 12)
         HomeFeed(
             recommended = artworks.values.take(48),
             ranking = rankingArt,
@@ -512,7 +543,11 @@ class PixivApi(
             else -> rankingPage(page = page, category = null, mode = rankingMode)
         }
         2 -> followLatestPage(novel = category == 3, page = page)
-        else -> if (category == 3) novelDiscovery(limit = 24) else illustDiscovery(limit = 30)
+        else -> when (category) {
+            3 -> novelDiscovery(limit = 24)
+            2 -> rankingPage(page = page, category = SearchCategory.MANGA, mode = RankingMode.WEEKLY)
+            else -> illustDiscovery(limit = 30)
+        }
     }
 
     /** Fetches live popular search tags from public daily ranking items. */
@@ -648,6 +683,8 @@ class PixivApi(
                         tags = stringArray(o.optJSONArray("tags")),
                         seriesTitle = null,
                         aiType = o.optInt("aiType", o.optInt("ai_type", 0)),
+                        viewCount = if (o.has("view_count")) o.optInt("view_count", -1) else -1,
+                        isBookmarked = o.optBoolean("is_bookmarked", false),
                     ),
                 )
             }
@@ -696,6 +733,9 @@ class PixivApi(
             tags = stringArray(o.optJSONArray("tags")),
             seriesTitle = null,
             aiType = o.optInt("aiType", 0),
+            bookmarkCount = if (o.has("bookmarkCount")) o.optInt("bookmarkCount", -1) else -1,
+            isBookmarked = !o.isNull("bookmarkData"),
+            createDate = o.optString("createDate"),
         )
     }
 
@@ -906,6 +946,7 @@ class PixivApi(
             bookmarkId = b.optJSONObject("bookmarkData")?.optString("id")?.takeIf { it.isNotEmpty() },
             aiType = b.optInt("aiType", 0),
             language = b.optString("language"),
+            isBookmarkPrivate = b.optJSONObject("bookmarkData")?.takeIf { it.has("private") }?.optBoolean("private"),
         )
     }
 
@@ -1328,26 +1369,67 @@ class PixivApi(
     /** Returns the author profile, or `null` when Pixiv has no such user (HTTP 404). */
     suspend fun user(id: String): UserProfile? = withContext(Dispatchers.IO) {
         if (!isValidPathId(id)) return@withContext null
-        if (useAppApi()) return@withContext appApi.user(id)
+        if (!useAppApi()) return@withContext fetchWebUser(id)
+        coroutineScope {
+            val appDeferred = async { appApi.user(id) }
+            val webDeferred = async { runCatching { fetchWebUser(id) }.getOrNull() }
+            val appProfile = appDeferred.await()
+            val webProfile = webDeferred.await()
+            when {
+                appProfile != null && webProfile != null -> mergeUserProfile(appProfile, webProfile)
+                appProfile != null -> appProfile
+                else -> webProfile
+            }
+        }
+    }
+
+    private suspend fun fetchWebUser(id: String): UserProfile? {
         val (code, body) = getJson("$baseUrl/ajax/user/$id?full=1")
-        if (code == 404) return@withContext null
+        if (code == 404) return null
         if (code != 200) throw PixivException("HTTP $code", code)
         val json = JSONObject(body)
-        if (json.optBoolean("error")) return@withContext null
-        val b = json.optJSONObject("body") ?: return@withContext null
+        if (json.optBoolean("error")) return null
+        val b = json.optJSONObject("body") ?: return null
         val name = b.optString("name")
-        if (name.isEmpty() && b.optString("userId").isEmpty()) return@withContext null
-        UserProfile(
+        if (name.isEmpty() && b.optString("userId").isEmpty()) return null
+        return UserProfile(
             id = b.optString("userId", id),
             name = name,
             avatarUrl = b.optString("imageBig").ifEmpty { b.optString("image") },
             backgroundUrl = b.optJSONObject("background")?.optString("url").orEmpty(),
-            comment = b.optString("comment"),
+            comment = b.optString("comment").takeIf { it != "null" }.orEmpty(),
             following = b.optInt("following"),
             mypixivCount = b.optInt("mypixivCount"),
             premium = b.optBoolean("premium"),
-            webpage = b.optString("webpage").takeIf { it.isNotEmpty() },
+            webpage = b.optString("webpage").takeIf { it.isNotEmpty() && it != "null" },
             isFollowed = b.optBoolean("isFollowed", false),
+            socialLinks = extractWebSocialLinks(b.optJSONObject("social")),
+        )
+    }
+
+    private fun extractWebSocialLinks(social: JSONObject?): List<String> {
+        if (social == null) return emptyList()
+        return buildList {
+            val keys = social.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val obj = social.optJSONObject(key)
+                val url = obj?.optString("url") ?: social.optString(key)
+                if (url.isNotEmpty() && url != "null") add(url)
+            }
+        }
+    }
+
+    private fun mergeUserProfile(primary: UserProfile, web: UserProfile): UserProfile {
+        val mergedComment = when {
+            web.comment.isNotBlank() && web.comment.length >= primary.comment.length -> web.comment
+            else -> primary.comment
+        }
+        return primary.copy(
+            backgroundUrl = primary.backgroundUrl.ifEmpty { web.backgroundUrl },
+            comment = mergedComment,
+            webpage = primary.webpage ?: web.webpage,
+            socialLinks = (primary.socialLinks + web.socialLinks).distinct(),
         )
     }
 
@@ -1847,6 +1929,7 @@ class PixivApi(
             authorNeighborWorks = parseUserIllustNeighbors(b.optJSONObject("userIllusts"), currentId),
             smallUrl = small,
             aiType = b.optInt("aiType", b.optInt("illust_ai_type", 0)),
+            isBookmarkPrivate = b.optJSONObject("bookmarkData")?.takeIf { it.has("private") }?.optBoolean("private"),
         )
     }
 
@@ -1959,8 +2042,20 @@ class PixivApi(
         rating: SearchRatingFilter = SearchRatingFilter.ALL,
     ): SearchPageResult = withContext(Dispatchers.IO) {
         if (word.isBlank()) return@withContext SearchPageResult(emptyList())
-        if (useAppApi()) return@withContext appApi.searchPage(word, mode, page, limit, order, rating)
+        if (useAppApi()) {
+            return@withContext if (mode == SearchMode.TAG && page == 1) {
+                coroutineScope {
+                    val itemsJob = async { appApi.searchPage(word, mode, page, limit, order, rating) }
+                    val metaJob = async { runCatching { fetchWebTagMetadata(word, rating) }.getOrNull() }
+                    val appResult = itemsJob.await()
+                    appResult.copy(tagMetadata = metaJob.await())
+                }
+            } else {
+                appApi.searchPage(word, mode, page, limit, order, rating)
+            }
+        }
         val enc = URLEncoder.encode(word, "UTF-8")
+        val pathEnc = enc.replace("+", "%20")
         val sm = mode.sMode
         val ord = order.apiOrder
         val rMode = rating.apiMode
@@ -1968,16 +2063,23 @@ class PixivApi(
         val (artPair, novelPair, tagPair) = coroutineScope {
             val art = async {
                 getJson(
-                    "$baseUrl/ajax/search/artworks/$enc?word=$enc&order=$ord&mode=$rMode&p=$page&s_mode=$sm&type=all&lang=en",
+                    url = "$baseUrl/ajax/search/artworks/$pathEnc?word=$enc&order=$ord&mode=$rMode&p=$page&s_mode=$sm&type=all&lang=en",
+                    userAgent = DESKTOP_UA,
                 )
             }
             val novel = async {
                 getJson(
-                    "$baseUrl/ajax/search/novels/$enc?word=$enc&order=$ord&mode=$rMode&p=$page&s_mode=$sm&lang=en",
+                    url = "$baseUrl/ajax/search/novels/$pathEnc?word=$enc&order=$ord&mode=$rMode&p=$page&s_mode=$sm&lang=en",
+                    userAgent = DESKTOP_UA,
                 )
             }
             val tag = if (mode == SearchMode.TAG && page == 1) {
-                async { getJson("$baseUrl/ajax/search/tags/$enc") }
+                async {
+                    getJson(
+                        url = "$baseUrl/ajax/search/tags/$pathEnc",
+                        userAgent = DESKTOP_UA,
+                    )
+                }
             } else {
                 null
             }
@@ -1993,28 +2095,112 @@ class PixivApi(
         if (artCode == 200) items += parseArtworkSearch(artBody, limit)
         if (novelCode == 200) items += parseNovelSearch(novelBody, limit)
         val tagMeta = if (mode == SearchMode.TAG) {
-            val illustTotal = if (artCode == 200) parseSearchTotal(artBody, "illustManga") else 0
-            val novelTotal = if (novelCode == 200) parseSearchTotal(novelBody, "novel") else 0
-            val english = (if (artCode == 200) parseTagEnglishTranslation(artBody, word) else null)
-                ?: (if (novelCode == 200) parseTagEnglishTranslation(novelBody, word) else null)
-            val officialCoverUrl = if (tagPair != null) {
-                val (tagCode, tagBody) = tagPair
-                if (tagCode == 429) throw PixivException("HTTP 429", 429)
-                if (tagCode == 200) parseTagOfficialCover(tagBody) else null
-            } else {
-                null
-            }
-            TagMetadata(
-                tag = word,
-                englishName = english,
-                illustTotal = illustTotal,
-                novelTotal = novelTotal,
-                officialCoverUrl = officialCoverUrl,
+            parseWebTagMetadata(
+                word = word,
+                artCode = artCode,
+                artBody = artBody,
+                novelCode = novelCode,
+                novelBody = novelBody,
+                tagPair = tagPair,
+                throwOnTagRateLimit = true,
             )
         } else {
             null
         }
         SearchPageResult(items = items, tagMetadata = tagMeta)
+    }
+
+    /**
+     * Fetches public tag counts, English translation, and official Pixpedia cover
+     * independently of the search list (used for signed-in OAuth sessions & cache refresh).
+     */
+    suspend fun tagMetadata(
+        word: String,
+        rating: SearchRatingFilter = SearchRatingFilter.ALL,
+    ): TagMetadata? = withContext(Dispatchers.IO) {
+        if (word.isBlank()) return@withContext null
+        runCatching { fetchWebTagMetadata(word, rating) }.getOrNull()
+    }
+
+    private suspend fun fetchWebTagMetadata(
+        word: String,
+        rating: SearchRatingFilter,
+    ): TagMetadata? = coroutineScope {
+        val enc = URLEncoder.encode(word, "UTF-8")
+        val pathEnc = enc.replace("+", "%20")
+        val webRating = if (cookieProvider().isNullOrBlank()) "all" else rating.apiMode
+        val art = async {
+            runCatching {
+                getJson(
+                    url = "$baseUrl/ajax/search/artworks/$pathEnc?word=$enc&order=date_d&mode=$webRating&p=1&s_mode=s_tag&type=all&lang=en",
+                    userAgent = DESKTOP_UA,
+                )
+            }.getOrNull()
+        }
+        val novel = async {
+            runCatching {
+                getJson(
+                    url = "$baseUrl/ajax/search/novels/$pathEnc?word=$enc&order=date_d&mode=$webRating&p=1&s_mode=s_tag&lang=en",
+                    userAgent = DESKTOP_UA,
+                )
+            }.getOrNull()
+        }
+        val tag = async {
+            runCatching {
+                getJson(
+                    url = "$baseUrl/ajax/search/tags/$pathEnc",
+                    userAgent = DESKTOP_UA,
+                )
+            }.getOrNull()
+        }
+        val (artCode, artBody) = art.await() ?: (-1 to "")
+        val (novelCode, novelBody) = novel.await() ?: (-1 to "")
+        val tagPair = tag.await()
+        if (artCode != 200 && novelCode != 200 && tagPair?.first != 200) return@coroutineScope null
+        parseWebTagMetadata(
+            word = word,
+            artCode = artCode,
+            artBody = artBody,
+            novelCode = novelCode,
+            novelBody = novelBody,
+            tagPair = tagPair,
+            throwOnTagRateLimit = false,
+        )
+    }
+
+    private fun parseWebTagMetadata(
+        word: String,
+        artCode: Int,
+        artBody: String,
+        novelCode: Int,
+        novelBody: String,
+        tagPair: Pair<Int, String>?,
+        throwOnTagRateLimit: Boolean,
+    ): TagMetadata {
+        val illustTotal = if (artCode == 200) parseSearchTotal(artBody, "illustManga") else 0
+        val novelTotal = if (novelCode == 200) parseSearchTotal(novelBody, "novel") else 0
+        val english = (if (artCode == 200) parseTagEnglishTranslation(artBody, word) else null)
+            ?: (if (novelCode == 200) parseTagEnglishTranslation(novelBody, word) else null)
+        val officialCoverUrl = if (tagPair != null) {
+            val (tagCode, tagBody) = tagPair
+            if (throwOnTagRateLimit && tagCode == 429) throw PixivException("HTTP 429", 429)
+            parseTagOfficialCover(
+                tagBody = if (tagCode == 200) tagBody else null,
+                artBody = if (artCode == 200) artBody else null,
+            )
+        } else {
+            parseTagOfficialCover(
+                tagBody = null,
+                artBody = if (artCode == 200) artBody else null,
+            )
+        }
+        return TagMetadata(
+            tag = word,
+            englishName = english,
+            illustTotal = illustTotal,
+            novelTotal = novelTotal,
+            officialCoverUrl = officialCoverUrl,
+        )
     }
 
     /**
@@ -2416,6 +2602,9 @@ class PixivApi(
                         tags = stringArray(o.optJSONArray("tags")),
                         seriesTitle = null,
                         aiType = o.optInt("aiType", 0),
+                        bookmarkCount = if (o.has("bookmarkCount")) o.optInt("bookmarkCount", -1) else -1,
+                        isBookmarked = !o.isNull("bookmarkData"),
+                        createDate = o.optString("createDate"),
                     ),
                 )
             }
@@ -2489,14 +2678,32 @@ class PixivApi(
         return en.takeIf { it.isNotEmpty() && !it.equals(word, ignoreCase = true) }
     }
 
-    private fun parseTagOfficialCover(body: String): String? {
-        val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
-        if (json.optBoolean("error")) return null
-        return json.optJSONObject("body")
-            ?.optJSONObject("pixpedia")
-            ?.optString("image")
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+    private fun parseTagOfficialCover(tagBody: String?, artBody: String? = null): String? {
+        if (!tagBody.isNullOrBlank()) {
+            val json = runCatching { JSONObject(tagBody) }.getOrNull()
+            if (json != null && !json.optBoolean("error")) {
+                val pixpediaCover = json.optJSONObject("body")
+                    ?.optJSONObject("pixpedia")
+                    ?.optString("image")
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                if (pixpediaCover != null) return pixpediaCover
+            }
+        }
+        if (!artBody.isNullOrBlank()) {
+            val json = runCatching { JSONObject(artBody) }.getOrNull()
+            val popular = if (json != null && !json.optBoolean("error")) {
+                json.optJSONObject("body")?.optJSONObject("popular")
+            } else {
+                null
+            }
+            val candidate = popular?.optJSONArray("permanent")?.optJSONObject(0)?.optString("url")
+                ?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                ?: popular?.optJSONArray("recent")?.optJSONObject(0)?.optString("url")
+                    ?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            if (candidate != null) return candidate
+        }
+        return null
     }
 
     private fun plainSnippet(raw: String): String {

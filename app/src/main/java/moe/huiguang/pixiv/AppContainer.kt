@@ -293,7 +293,11 @@ class AppContainer(context: Context) {
 
     /** Drops in-memory/disk caches but keeps session, settings, history and favourites. */
     fun clearCaches() {
+        api.clearSeriesCache()
+        selfProfileCache.clear()
         bookmarksCache.clear()
+        artworkCache.clear()
+        novelCache.clear()
         searchCache.clear()
         homeFeedCache.clear()
         imageLoader.memoryCache?.clear()
@@ -304,7 +308,7 @@ class AppContainer(context: Context) {
     /** Clears stored session, WebView cookies/storage, and session-scoped caches. */
     fun logout() {
         settings.logout()
-        PixivNotificationPollWorker.syncSchedule(app, enabled = settings.current.notifPixivision)
+        PixivNotificationPollWorker.syncSchedule(app, settings.current)
         favorites.clear()
         engagement.clear()
         api.clearCsrfCache()

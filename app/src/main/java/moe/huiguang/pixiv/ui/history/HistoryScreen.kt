@@ -249,6 +249,8 @@ fun HistoryScreen(
                                         listQuality = state.listQuality,
                                         xRestrict = entry.xRestrict,
                                         aiType = entry.aiType,
+                                        tags = entry.tags,
+                                        maskBlockedTags = true,
                                         contentFilter = state.contentFilter,
                                         modifier = Modifier.fillMaxWidth().padding(10.dp),
                                     )

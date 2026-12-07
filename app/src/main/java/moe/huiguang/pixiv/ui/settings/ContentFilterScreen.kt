@@ -1,9 +1,13 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package moe.huiguang.pixiv.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -17,12 +21,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.layout.CouiPageDefaults
@@ -33,13 +40,16 @@ import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.data.model.RecommendQualityLevel
 import moe.huiguang.pixiv.data.store.ContentFilterPolicy
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.RadioSettingItem
+import moe.huiguang.pixiv.design.components.SwitchSettingItem
+import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 
-/** Secondary settings page for per-category R-18, R-18G, and AI content filtering. */
+/** Secondary settings page for per-category R-18, R-18G, AI, and recommendation filtering. */
 @Composable
 fun ContentFilterScreen(
     settings: SettingsStore,
@@ -50,6 +60,11 @@ fun ContentFilterScreen(
         ContentFilterPolicy.FILTER to stringResource(R.string.content_filter_mode_filter),
         ContentFilterPolicy.SHOW to stringResource(R.string.content_filter_mode_show),
         ContentFilterPolicy.BLUR to stringResource(R.string.content_filter_mode_blur),
+    )
+    val recommendQualityOptions = listOf(
+        RecommendQualityLevel.OFF to stringResource(R.string.content_filter_recommend_off),
+        RecommendQualityLevel.STANDARD to stringResource(R.string.content_filter_recommend_standard),
+        RecommendQualityLevel.STRICT to stringResource(R.string.content_filter_recommend_strict),
     )
 
     SettingsSubpageScaffold(
@@ -75,6 +90,48 @@ fun ContentFilterScreen(
             selected = state.aiFilter,
             onSelect = settings::setAiFilter,
         )
+        OptionRadioGroup(
+            title = stringResource(R.string.content_filter_recommend_quality),
+            summary = stringResource(R.string.content_filter_recommend_quality_summary),
+            options = recommendQualityOptions,
+            selected = state.recommendQuality,
+            onSelect = settings::setRecommendQuality,
+        )
+        Group {
+            SwitchSettingItem(
+                title = stringResource(R.string.content_filter_hide_bookmarked),
+                summary = stringResource(R.string.content_filter_hide_bookmarked_summary),
+                checked = state.hideBookmarkedInRecommend,
+                onCheckedChange = settings::setHideBookmarkedInRecommend,
+            )
+        }
+        if (state.blockedTags.isNotEmpty()) {
+            val colors = CouiPageDefaults.themeColors()
+            val tagBackdrop = LocalSettingsBackdrop.current ?: rememberCouiBackdrop()
+            Group(title = stringResource(R.string.content_filter_blocked_tags)) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    state.blockedTags.forEach { tag ->
+                        TagButton(
+                            text = tag,
+                            onClick = { settings.toggleBlockedTag(tag) },
+                            backdrop = tagBackdrop,
+                        )
+                    }
+                }
+            }
+            Text(
+                text = stringResource(R.string.content_filter_blocked_tags_summary),
+                kind = CouiTextKind.ItemSummary,
+                color = colors.summary,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            )
+        }
     }
 }
 
@@ -114,7 +171,9 @@ internal fun SettingsSubpageScaffold(
                         .widthIn(max = AdaptiveTokens.ReadableMaxWidth)
                         .fillMaxWidth(),
                 ) {
-                    content()
+                    CompositionLocalProvider(LocalSettingsBackdrop provides backdrop) {
+                        content()
+                    }
                     Spacer(Modifier.height(24.dp))
                 }
             }
@@ -126,6 +185,8 @@ internal fun SettingsSubpageScaffold(
         )
     }
 }
+
+private val LocalSettingsBackdrop = staticCompositionLocalOf<CouiBackdrop?> { null }
 
 @Composable
 internal fun <T> OptionRadioGroup(

@@ -143,6 +143,11 @@ import moe.huiguang.pixiv.design.components.isTimeoutError
 import moe.huiguang.pixiv.design.components.rememberCardPressIndication
 import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
 import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
+import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PRIVATE
+import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PUBLIC
+import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_REMOVE
+import moe.huiguang.pixiv.ui.common.VisibilityChoiceDialog
+import moe.huiguang.pixiv.ui.common.buildVisibilityMenuItems
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
@@ -172,6 +177,7 @@ fun AuthorScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val settingsState by settings.state.collectAsState()
     val followedAuthors by engagement.followedAuthors.collectAsState()
+    val followedPrivate by engagement.followedPrivate.collectAsState()
     val scope = rememberCoroutineScope()
 
     val vm: AuthorViewModel = viewModel(key = "author-$userId") {
@@ -188,6 +194,17 @@ fun AuthorScreen(
     val allCategoriesEmpty = uiState.categories.all { it.items.isEmpty() && !it.loading }
     val showFullProfileError = profile == null && uiState.profileError != null && allCategoriesEmpty
     val isFollowed = followedAuthors[userId] ?: (profile?.isFollowed == true)
+    val followPrivacy = followedPrivate[userId]
+    val isSelf = settingsState.session?.userId == userId
+    var followVisibilityDialogVisible by remember(userId) { mutableStateOf(false) }
+
+    fun requireSignedIn(action: () -> Unit) {
+        if (settingsState.session == null) {
+            Toast.makeText(context, resources.getString(R.string.bookmarks_need_login), Toast.LENGTH_SHORT).show()
+        } else {
+            action()
+        }
+    }
 
     LaunchedEffect(vm) {
         vm.ensureInitialized()
@@ -619,16 +636,12 @@ fun AuthorScreen(
                             bookmarksCount = bookmarksCount,
                             error = errorText,
                             isFollowed = isFollowed,
-                            onToggleFollow = {
-                                if (settingsState.session == null) {
-                                    Toast.makeText(
-                                        context,
-                                        resources.getString(R.string.bookmarks_need_login),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                } else {
-                                    engagement.toggleFollow(userId)
-                                }
+                            isFollowedPrivate = followPrivacy == true,
+                            onToggleFollow = { requireSignedIn { engagement.toggleFollow(userId) } },
+                            onFollowLongClick = if (!isSelf) {
+                                { requireSignedIn { followVisibilityDialogVisible = true } }
+                            } else {
+                                null
                             },
                             onOpenFollowing = { onOpenProfileList(userId, "following") },
                             onOpenMyPixiv = { onOpenProfileList(userId, "mypixiv") },
@@ -708,16 +721,12 @@ fun AuthorScreen(
                                     bookmarksCount = bookmarksCount,
                                     error = errorText,
                                     isFollowed = isFollowed,
-                                    onToggleFollow = {
-                                        if (settingsState.session == null) {
-                                            Toast.makeText(
-                                                context,
-                                                resources.getString(R.string.bookmarks_need_login),
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                        } else {
-                                            engagement.toggleFollow(userId)
-                                        }
+                                    isFollowedPrivate = followPrivacy == true,
+                                    onToggleFollow = { requireSignedIn { engagement.toggleFollow(userId) } },
+                                    onFollowLongClick = if (!isSelf) {
+                                        { requireSignedIn { followVisibilityDialogVisible = true } }
+                                    } else {
+                                        null
                                     },
                                     onOpenFollowing = { onOpenProfileList(userId, "following") },
                                     onOpenMyPixiv = { onOpenProfileList(userId, "mypixiv") },
@@ -871,6 +880,13 @@ fun AuthorScreen(
             showFloatingSwitcher = isExpandedTwoPane,
             leftHanded = settingsState.leftHanded,
             titleProgress = topBarTitleProgress,
+            showFollowActions = !isSelf,
+            isFollowed = isFollowed,
+            isFollowedPrivate = followPrivacy,
+            onFollowWithVisibility = { makePrivate ->
+                requireSignedIn { engagement.followWithVisibility(userId, makePrivate) }
+            },
+            onUnfollow = { requireSignedIn { engagement.toggleFollow(userId) } },
             onBack = onBack,
             onOpenBrowser = { openExternalUrl(context, authorUrl) },
             onCopyLink = {
@@ -885,6 +901,36 @@ fun AuthorScreen(
             },
         )
     }
+
+    VisibilityChoiceDialog(
+        visible = followVisibilityDialogVisible,
+        title = stringResource(R.string.author_follow_visibility_title),
+        message = stringResource(R.string.author_follow_visibility_message),
+        publicLabel = stringResource(R.string.author_follow_public),
+        privateLabel = stringResource(R.string.author_follow_private),
+        removeLabel = stringResource(R.string.author_unfollow),
+        isActive = isFollowed,
+        isPrivate = followPrivacy,
+        dark = dark,
+        colors = colors,
+        material = dialogMaterial,
+        backdrop = windowBackdrop,
+        onDismiss = { followVisibilityDialogVisible = false },
+        onSelectPublic = {
+            followVisibilityDialogVisible = false
+            requireSignedIn { engagement.followWithVisibility(userId, makePrivate = false) }
+        },
+        onSelectPrivate = {
+            followVisibilityDialogVisible = false
+            requireSignedIn { engagement.followWithVisibility(userId, makePrivate = true) }
+        },
+        onRemove = {
+            followVisibilityDialogVisible = false
+            if (isFollowed) {
+                requireSignedIn { engagement.toggleFollow(userId) }
+            }
+        },
+    )
 
     pendingExternalLink?.let { link ->
         ExternalLinkConfirmDialog(
@@ -932,7 +978,7 @@ private fun AuthorWorksPage(
     val appContext = LocalContext.current
     val pageOverscroll = rememberCouiOverscrollEffect()
     val visibleWorks = remember(categoryState.items, contentFilter) {
-        categoryState.items.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }
+        categoryState.items.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType, it.tags) }
     }
     val isLoading = categoryState.loading
     val isEnded = categoryState.ended
@@ -1108,6 +1154,11 @@ private fun AuthorTopBar(
     showFloatingSwitcher: Boolean,
     leftHanded: Boolean,
     titleProgress: Float,
+    showFollowActions: Boolean,
+    isFollowed: Boolean,
+    isFollowedPrivate: Boolean?,
+    onFollowWithVisibility: (Boolean) -> Unit,
+    onUnfollow: () -> Unit,
     onBack: () -> Unit,
     onOpenBrowser: () -> Unit,
     onCopyLink: () -> Unit,
@@ -1191,6 +1242,20 @@ private fun AuthorTopBar(
                     dark = dark,
                     blurRadius = 20f,
                 )
+                val followMenuItems = if (showFollowActions) {
+                    buildVisibilityMenuItems(
+                        isActive = isFollowed,
+                        isPrivate = isFollowedPrivate,
+                        addPublicLabel = stringResource(R.string.author_follow_action),
+                        addPrivateLabel = stringResource(R.string.author_follow_private),
+                        switchPublicLabel = stringResource(R.string.author_make_follow_public),
+                        switchPrivateLabel = stringResource(R.string.author_make_follow_private),
+                        removeLabel = stringResource(R.string.author_unfollow),
+                        dividerBefore = true,
+                    )
+                } else {
+                    emptyList()
+                }
                 Menu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
@@ -1215,6 +1280,7 @@ private fun AuthorTopBar(
                             text = stringResource(R.string.filter_novel),
                             selected = filter == 2,
                         ),
+                    ) + followMenuItems + listOf(
                         CouiMenuItem(
                             value = 3,
                             text = stringResource(R.string.detail_open_browser),
@@ -1227,6 +1293,9 @@ private fun AuthorTopBar(
                         menuExpanded = false
                         when (item.value) {
                             in 0..2 -> onSelectFilter(item.value)
+                            MENU_VISIBILITY_PUBLIC -> onFollowWithVisibility(false)
+                            MENU_VISIBILITY_PRIVATE -> onFollowWithVisibility(true)
+                            MENU_VISIBILITY_REMOVE -> onUnfollow()
                             3 -> onOpenBrowser()
                             4 -> onCopyLink()
                             5 -> onShare()

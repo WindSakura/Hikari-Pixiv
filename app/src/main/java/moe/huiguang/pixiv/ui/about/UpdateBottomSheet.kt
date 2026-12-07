@@ -14,8 +14,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,7 +51,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -64,13 +61,14 @@ import androidx.core.content.FileProvider
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.button.Button
+import com.itos.coui.button.CouiButtonDefaults
+import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogDefaults
-import com.itos.coui.effect.SpotlightPreset
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
-import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.sheet.BottomSheet
 import com.itos.coui.sheet.CouiSheetButton
 import com.itos.coui.sheet.CouiSheetDefaults
@@ -86,7 +84,7 @@ import moe.huiguang.pixiv.data.net.AppReleaseInfo
 import moe.huiguang.pixiv.data.net.AppUpdateService
 import moe.huiguang.pixiv.data.net.UpdateCheckResult
 import moe.huiguang.pixiv.data.store.AppLanguage
-import moe.huiguang.pixiv.design.components.GlowSurface
+import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.ui.common.CategoryBadge
 import moe.huiguang.pixiv.ui.common.ExpandableText
@@ -449,6 +447,10 @@ fun UpdateBottomSheet(
             }
 
             // Pinned action footer: always visible without scrolling when changelog expands.
+            val transparentActionColors = CouiButtonDefaults.transparentColors(dark).copy(
+                content = colors.summary,
+                disabledContent = colors.summary.copy(alpha = 0.38f),
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -463,130 +465,71 @@ fun UpdateBottomSheet(
                             pct != null -> stringResource(R.string.update_downloading)
                             else -> stringResource(R.string.update_action_now)
                         }
-                        UpdatePrimaryButton(
+                        PrimaryButton(
                             text = buttonLabel,
+                            modifier = Modifier.fillMaxWidth(),
                             backdrop = sheetBackdrop,
-                            dark = dark,
-                            accent = colors.accent,
                             enabled = pct == null,
                             onClick = { startDownload(s.release) },
                         )
                         if (!s.release.isForceUpdate && pct == null) {
                             Spacer(Modifier.height(6.dp))
-                            val skipInteraction = remember { MutableInteractionSource() }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(
-                                        interactionSource = skipInteraction,
-                                        indication = null,
-                                        role = Role.Button,
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSkipVersion(s.release.tagName)
-                                            visible.value = false
-                                        },
-                                    )
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.update_skip_version),
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = colors.summary,
-                                )
-                            }
+                            Button(
+                                modifier = Modifier.fillMaxWidth(),
+                                text = stringResource(R.string.update_skip_version),
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSkipVersion(s.release.tagName)
+                                    visible.value = false
+                                },
+                                dark = dark,
+                                style = CouiButtonStyle.Transparent,
+                                colors = transparentActionColors,
+                            )
                         }
                     }
 
                     is UpdateUiState.UpToDate -> {
-                        UpdatePrimaryButton(
+                        PrimaryButton(
                             text = stringResource(R.string.action_close),
+                            modifier = Modifier.fillMaxWidth(),
                             backdrop = sheetBackdrop,
-                            dark = dark,
-                            accent = colors.accent,
                             onClick = { visible.value = false },
                         )
                     }
 
                     is UpdateUiState.Error -> {
-                        UpdatePrimaryButton(
+                        PrimaryButton(
                             text = stringResource(R.string.action_retry),
+                            modifier = Modifier.fillMaxWidth(),
                             backdrop = sheetBackdrop,
-                            dark = dark,
-                            accent = colors.accent,
                             onClick = { retryTick++ },
                         )
                         Spacer(Modifier.height(6.dp))
-                        val closeInteraction = remember { MutableInteractionSource() }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(
-                                    interactionSource = closeInteraction,
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = { visible.value = false },
-                                )
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.action_close),
-                                kind = CouiTextKind.ItemSummary,
-                                color = colors.summary,
-                            )
-                        }
+                        Button(
+                            modifier = Modifier.fillMaxWidth(),
+                            text = stringResource(R.string.action_close),
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                visible.value = false
+                            },
+                            dark = dark,
+                            style = CouiButtonStyle.Transparent,
+                            colors = transparentActionColors,
+                        )
                     }
 
                     UpdateUiState.Checking -> {
-                        UpdatePrimaryButton(
+                        PrimaryButton(
                             text = stringResource(R.string.action_close),
+                            modifier = Modifier.fillMaxWidth(),
                             backdrop = sheetBackdrop,
-                            dark = dark,
-                            accent = colors.accent,
                             onClick = { visible.value = false },
                         )
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun UpdatePrimaryButton(
-    text: String,
-    backdrop: CouiBackdrop,
-    dark: Boolean,
-    accent: Color,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    val haptics = LocalHapticFeedback.current
-    GlowSurface(
-        backdrop = backdrop,
-        dark = dark,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(46.dp),
-        shape = CouiCapsuleShape,
-        cornerWeight = 1f,
-        preset = SpotlightPreset.ChipTab,
-        colored = if (enabled) accent else accent.copy(alpha = 0.4f),
-        interactive = enabled,
-        onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        },
-        foregroundComposition = true,
-        staticSurface = false,
-    ) {
-        Text(
-            text = text,
-            kind = CouiTextKind.ItemTitle,
-            color = Color.White,
-        )
     }
 }
 

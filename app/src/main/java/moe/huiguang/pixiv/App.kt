@@ -17,12 +17,10 @@ class App : Application() {
         container = AppContainer(this)
         container.notifications.ensureChannels()
         val settingsState = container.settings.current
-        AppUpdateCheckWorker.syncSchedule(this, settingsState.notifAppUpdate)
-        PixivNotificationPollWorker.syncSchedule(
-            context = this,
-            enabled = (settingsState.session != null && settingsState.requiresSignedInNotificationPoll) ||
-                settingsState.notifPixivision,
-        )
+        if (settingsState.welcomeAccepted) {
+            AppUpdateCheckWorker.syncSchedule(this, settingsState.notifAppUpdate)
+            PixivNotificationPollWorker.syncSchedule(this, settingsState)
+        }
         ExternalLinkIntegration.sync(
             context = this,
             processTextEnabled = settingsState.processTextEnabled,

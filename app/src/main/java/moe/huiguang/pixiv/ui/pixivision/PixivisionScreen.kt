@@ -87,6 +87,7 @@ import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.topappbar.TopAppBarSurface
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.PixivisionDetail
 import moe.huiguang.pixiv.data.model.PixivisionWork
 import moe.huiguang.pixiv.data.net.PixivApi
@@ -101,6 +102,7 @@ import moe.huiguang.pixiv.design.WindowWidthTier
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.rememberWindowWidthTier
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
+import moe.huiguang.pixiv.design.components.FollowChip
 import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
@@ -188,6 +190,21 @@ fun PixivisionScreen(
             .onFailure { error ->
                 state = PixivisionUiState.Error(formatUiError(error, resources))
             }
+    }
+
+    LaunchedEffect(state) {
+        val detail = (state as? PixivisionUiState.Content)?.detail ?: return@LaunchedEffect
+        settings.addHistory(
+            HistoryEntry(
+                pid = detail.id,
+                kind = HistoryEntry.KIND_PIXIVISION,
+                title = detail.title,
+                thumbUrl = detail.coverUrl,
+                at = System.currentTimeMillis(),
+                userName = detail.category,
+                illustType = -1,
+            ),
+        )
     }
 
     val topBarBottomPx = with(density) { (statusTop + 52.dp).toPx() }
@@ -656,9 +673,8 @@ private fun PixivisionWorkCard(
                 }
                 if (work.authorId.isNotEmpty()) {
                     Spacer(Modifier.width(8.dp))
-                    GlowChip(
-                        text = stringResource(if (isFollowed) R.string.author_followed else R.string.author_following),
-                        selected = isFollowed,
+                    FollowChip(
+                        isFollowed = isFollowed,
                         onClick = onToggleFollow,
                         backdrop = headerBackdrop,
                         dark = dark,
@@ -667,6 +683,7 @@ private fun PixivisionWorkCard(
             }
         }
         if (work.imageUrl.isNotEmpty()) {
+            var intrinsicAspect by remember(work.imageUrl) { mutableStateOf<Float?>(null) }
             Box(Modifier.fillMaxWidth()) {
                 Box(
                     Modifier
@@ -674,19 +691,31 @@ private fun PixivisionWorkCard(
                         .couiBackdrop(imageBackdrop)
                         .clickable(onClick = onOpenWork),
                 ) {
+                    val imageModifier = if (isTwoColumn) {
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 150.dp, max = 300.dp)
+                    } else {
+                        val ratio = intrinsicAspect
+                        if (ratio != null && ratio > 0f) {
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(ratio.coerceAtLeast(0.55f))
+                                .heightIn(max = 460.dp)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 180.dp, max = 260.dp)
+                        }
+                    }
                     RetryableImage(
                         url = work.imageUrl,
                         contentDescription = work.title,
-                        contentScale = if (isTwoColumn) ContentScale.Crop else ContentScale.FillWidth,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (isTwoColumn) {
-                                    Modifier.heightIn(min = 150.dp, max = 300.dp)
-                                } else {
-                                    Modifier.heightIn(max = 460.dp)
-                                },
-                            ),
+                        contentScale = ContentScale.Crop,
+                        onIntrinsicAspectRatio = { ratio ->
+                            if (!isTwoColumn && ratio > 0f) intrinsicAspect = ratio
+                        },
+                        modifier = imageModifier,
                     )
                 }
                 GlowChip(

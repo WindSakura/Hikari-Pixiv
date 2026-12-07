@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +76,7 @@ fun StatCapsule(
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(CouiCapsuleShape)
-                        .then(if (stat.onClick != null) Modifier.clickable(onClick = stat.onClick) else Modifier)
+                        .then(if (stat.onClick != null) Modifier.clickable(role = Role.Button, onClick = stat.onClick) else Modifier)
                         .padding(horizontal = 6.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,

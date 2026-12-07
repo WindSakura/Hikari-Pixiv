@@ -194,7 +194,7 @@ fun rememberHomeTabState(settings: SettingsStore? = null): HomeTabState {
 fun HomeTopBar(
     tabState: HomeTabState,
     backdrop: CouiBackdrop,
-    staticBackdrop: CouiBackdrop = backdrop,
+    @Suppress("UNUSED_PARAMETER") staticBackdrop: CouiBackdrop = backdrop,
     statusTop: Dp,
     leftHanded: Boolean = false,
     settings: SettingsStore? = null,
@@ -273,7 +273,6 @@ fun HomeTopBar(
             }
         },
         backdrop = backdrop,
-        staticBackdrop = staticBackdrop,
         leftHanded = leftHanded,
     )
 }
@@ -303,7 +302,12 @@ fun HomeScreen(
     val settingsState by settings.state.collectAsState()
     val sessionId = settingsState.session?.userId
 
-    val vm: HomeViewModel = viewModel(key = "home") { HomeViewModel(api, cache, sessionId) }
+    val vm: HomeViewModel = viewModel(key = "home") {
+        HomeViewModel(api, cache, sessionId, settingsState.recommendFilter)
+    }
+    LaunchedEffect(settingsState.recommendFilter) {
+        vm.updateRecommendFilter(settingsState.recommendFilter)
+    }
     val state by vm.state.collectAsState()
     val rankingBuckets by vm.rankingBuckets.collectAsState()
     val rankingErrors by vm.rankingErrors.collectAsState()
@@ -355,12 +359,14 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(section, rankingTab, state) {
+    LaunchedEffect(section, rankingTab, state, sessionId, refreshing) {
         if (section == 1 && state is HomeUiState.Content) {
             vm.ensurePixivisionLoaded()
             if (rankingTab != 0) {
                 vm.ensureRankingTab(rankingTab)
             }
+        } else if (section == 2 && sessionId != null && state is HomeUiState.Content && !refreshing) {
+            settings.markForegroundFollowFeedActive()
         }
     }
 
@@ -552,7 +558,7 @@ fun HomeScreen(
                                     batches = recommendedBatches,
                                 )
                             }
-                            raw.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }
+                            raw.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType, it.tags) }
                         }
                         val bucket = selected to activeCategory
                         val isLoadingMore = bucket in loadingMore
@@ -852,7 +858,6 @@ private fun HomeOverlayHeader(
     categoryItems: List<CouiMenuItem<Int>>,
     onCategorySelected: (Int) -> Unit,
     backdrop: CouiBackdrop,
-    staticBackdrop: CouiBackdrop,
     leftHanded: Boolean,
 ) {
     val colors = CouiPageDefaults.themeColors()
@@ -895,7 +900,6 @@ private fun HomeOverlayHeader(
     Box(Modifier.fillMaxWidth()) {
         HomeTopBarSurface(
             backdrop = backdrop,
-            staticBackdrop = staticBackdrop,
             alphaProvider = { collapseProgressState.value.coerceIn(0f, 1f) },
             gradientColor = colors.background,
             statusTop = statusTop,
@@ -962,7 +966,6 @@ private fun HomeOverlayHeader(
 @Composable
 private fun HomeTopBarSurface(
     backdrop: CouiBackdrop,
-    staticBackdrop: CouiBackdrop,
     alphaProvider: () -> Float,
     gradientColor: Color,
     statusTop: Dp,
@@ -1011,10 +1014,12 @@ private fun HomeTopBarSurface(
                     icon = CouiIcons.Filled.More,
                     contentDescription = stringResource(R.string.search_menu_category_header),
                     onClick = { menuOpen = true },
-                    backdrop = staticBackdrop,
+                    backdrop = backdrop,
                     dark = dark,
-                    blurRadius = 20f,
-                    staticSurface = true,
+                    blurRadius = 0f,
+                    whiteMaterial = false,
+                    segmentMaterial = true,
+                    staticSurface = false,
                 )
                 Menu(
                     expanded = menuOpen,

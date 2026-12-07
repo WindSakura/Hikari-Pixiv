@@ -31,6 +31,8 @@ class EngagementRepositoryTest {
     private var lastTouchBody = ""
     @Volatile
     private var lastBookmarkBody = ""
+    @Volatile
+    private var lastEditRestrictBody = ""
 
     @Before
     fun setUp() {
@@ -48,6 +50,10 @@ class EngagementRepositoryTest {
                 "/ajax/illusts/bookmarks/add" -> {
                     lastBookmarkBody = bodyText
                     if (failNext) 500 to "error" else 200 to """{"error":false,"body":{"last_bookmark_id":"55501"}}"""
+                }
+                "/ajax/illusts/bookmarks/edit_restrict" -> {
+                    lastEditRestrictBody = bodyText
+                    if (failNext) 500 to "error" else 200 to """{"error":false,"body":[]}"""
                 }
                 "/ajax/illusts/bookmarks/delete" ->
                     if (failNext) 500 to "error" else 200 to """{"error":false,"body":[]}"""
@@ -196,5 +202,45 @@ class EngagementRepositoryTest {
         r.toggleBookmark(entry)
         assertTrue(ev2.await() is EngagementEvent.Succeeded)
         assertTrue(lastBookmarkBody.contains("\"restrict\":1"))
+    }
+
+    @Test
+    fun `followWithVisibility and bookmarkWithVisibility switch public and private states`() = runBlocking {
+        val r = repo()
+        val entry = FavoriteEntry(
+            id = "777",
+            title = "art",
+            thumbUrl = "",
+            userName = "Artist42",
+            userId = "42",
+            kind = "illust",
+            savedAt = 1L,
+        )
+
+        val evFollowPriv = async { r.events.first() }
+        r.followWithVisibility("42", makePrivate = true)
+        assertTrue(evFollowPriv.await() is EngagementEvent.Succeeded)
+        assertTrue(r.isFollowed("42"))
+        assertEquals(true, r.followPrivacyOf("42"))
+        assertTrue(Regex("""name="restrict"[\r\n]+1""").containsMatchIn(lastTouchBody))
+
+        val evFollowPub = async { r.events.first() }
+        r.followWithVisibility("42", makePrivate = false)
+        assertTrue(evFollowPub.await() is EngagementEvent.Succeeded)
+        assertEquals(false, r.followPrivacyOf("42"))
+        assertTrue(Regex("""name="restrict"[\r\n]+0""").containsMatchIn(lastTouchBody))
+
+        val evBmPub = async { r.events.first() }
+        r.bookmarkWithVisibility(entry, makePrivate = false)
+        assertTrue(evBmPub.await() is EngagementEvent.Succeeded)
+        assertTrue(r.isBookmarked("777", novel = false))
+        assertEquals(false, r.bookmarkPrivacyOf("777", novel = false))
+        assertTrue(lastBookmarkBody.contains("\"restrict\":0"))
+
+        val evBmPriv = async { r.events.first() }
+        r.bookmarkWithVisibility(entry, makePrivate = true)
+        assertTrue(evBmPriv.await() is EngagementEvent.Succeeded)
+        assertEquals(true, r.bookmarkPrivacyOf("777", novel = false))
+        assertTrue(lastEditRestrictBody.contains("\"private\""))
     }
 }

@@ -81,16 +81,26 @@ fun NotificationSettingsScreen(
     }
 
     fun syncPixivWorker(
-        nextFollowed: Boolean,
-        nextMyPixiv: Boolean,
-        nextFollowingWorks: Boolean,
-        nextSeriesUpdates: Boolean,
-        nextPixivision: Boolean,
+        nextFollowed: Boolean = state.notifFollowedYou,
+        nextMyPixiv: Boolean = state.notifMyPixivApproved,
+        nextFollowingWorks: Boolean = state.notifFollowingWorks,
+        nextSeriesUpdates: Boolean = state.notifSeriesUpdates,
+        nextPixivision: Boolean = state.notifPixivision,
+        nextIntervalMinutes: Int = state.notifPollIntervalMinutes,
+        nextWifiOnly: Boolean = state.notifWifiOnly,
     ) {
-        val signedIn = state.session != null
-        val enabled = (signedIn && (nextFollowed || nextMyPixiv || nextFollowingWorks || nextSeriesUpdates)) ||
-            nextPixivision
-        PixivNotificationPollWorker.syncSchedule(context, enabled)
+        PixivNotificationPollWorker.syncSchedule(
+            context = context,
+            state = state.copy(
+                notifFollowedYou = nextFollowed,
+                notifMyPixivApproved = nextMyPixiv,
+                notifFollowingWorks = nextFollowingWorks,
+                notifSeriesUpdates = nextSeriesUpdates,
+                notifPixivision = nextPixivision,
+                notifPollIntervalMinutes = nextIntervalMinutes,
+                notifWifiOnly = nextWifiOnly,
+            ),
+        )
     }
 
     SettingsSubpageScaffold(
@@ -238,5 +248,40 @@ fun NotificationSettingsScreen(
                 },
             )
         }
+
+        Group(title = stringResource(R.string.notif_manage_group_power)) {
+            SwitchSettingItem(
+                title = stringResource(R.string.notif_manage_wifi_only),
+                summary = stringResource(R.string.notif_manage_wifi_only_summary),
+                checked = state.notifWifiOnly,
+                onCheckedChange = { enabled ->
+                    settings.setNotifWifiOnly(enabled)
+                    syncPixivWorker(nextWifiOnly = enabled)
+                },
+            )
+            Divider()
+            SwitchSettingItem(
+                title = stringResource(R.string.notif_manage_quiet_hours),
+                summary = stringResource(R.string.notif_manage_quiet_hours_summary),
+                checked = state.notifQuietHours,
+                onCheckedChange = { settings.setNotifQuietHours(it) },
+            )
+        }
+
+        OptionRadioGroup(
+            title = stringResource(R.string.notif_manage_poll_interval),
+            summary = stringResource(R.string.notif_manage_poll_interval_summary),
+            options = listOf(
+                30 to stringResource(R.string.notif_manage_poll_30m),
+                60 to stringResource(R.string.notif_manage_poll_1h),
+                120 to stringResource(R.string.notif_manage_poll_2h),
+                240 to stringResource(R.string.notif_manage_poll_4h),
+            ),
+            selected = state.notifPollIntervalMinutes,
+            onSelect = { minutes ->
+                settings.setNotifPollIntervalMinutes(minutes)
+                syncPixivWorker(nextIntervalMinutes = minutes)
+            },
+        )
     }
 }

@@ -21,14 +21,35 @@ internal fun buildWorkTagChips(
     xRestrict: Int,
     aiType: Int,
     tags: List<String>,
+    blockedTags: Collection<String> = emptyList(),
 ): List<WorkTagChip> {
+    val normalizedBlocked = if (blockedTags.isEmpty()) {
+        emptySet()
+    } else {
+        blockedTags.mapTo(HashSet(blockedTags.size)) { it.trim().lowercase() }
+    }
+    fun resolveBadgeKind(searchTag: String, defaultKind: ContentBadgeKind?): ContentBadgeKind? =
+        if (normalizedBlocked.isNotEmpty() && searchTag.trim().lowercase() in normalizedBlocked) {
+            ContentBadgeKind.BLOCKED
+        } else {
+            defaultKind
+        }
+
     val leading = mutableListOf<WorkTagChip>()
     val consumed = HashSet<String>()
     if (xRestrict == 2) {
-        leading += WorkTagChip(label = "R-18G", searchTag = "R-18G", badgeKind = ContentBadgeKind.R18G)
+        leading += WorkTagChip(
+            label = "R-18G",
+            searchTag = "R-18G",
+            badgeKind = resolveBadgeKind("R-18G", ContentBadgeKind.R18G),
+        )
         consumed += "r-18g"
     } else if (xRestrict == 1) {
-        leading += WorkTagChip(label = "R-18", searchTag = "R-18", badgeKind = ContentBadgeKind.R18)
+        leading += WorkTagChip(
+            label = "R-18",
+            searchTag = "R-18",
+            badgeKind = resolveBadgeKind("R-18", ContentBadgeKind.R18),
+        )
         consumed += "r-18"
     }
     if (aiType == 2) {
@@ -39,11 +60,21 @@ internal fun buildWorkTagChips(
                 it.equals("AI小説", ignoreCase = true)
         }
         val query = aiMatched ?: "AI生成"
-        leading += WorkTagChip(label = query, searchTag = query, badgeKind = ContentBadgeKind.AI)
+        leading += WorkTagChip(
+            label = query,
+            searchTag = query,
+            badgeKind = resolveBadgeKind(query, ContentBadgeKind.AI),
+        )
         consumed += query.lowercase()
     }
     val remaining = tags.filterNot { it.lowercase() in consumed }
-        .map { WorkTagChip(label = it, searchTag = it) }
+        .map { tag ->
+            WorkTagChip(
+                label = tag,
+                searchTag = tag,
+                badgeKind = resolveBadgeKind(tag, null),
+            )
+        }
     return leading + remaining
 }
 
@@ -51,6 +82,7 @@ internal fun contentTagColors(kind: ContentBadgeKind, dark: Boolean): Pair<Color
     ContentBadgeKind.R18G -> if (dark) Color(0xFF39274A) to Color(0xFFDABAF4) else Color(0xFFEDE2F6) to Color(0xFF5B2C83)
     ContentBadgeKind.R18 -> if (dark) Color(0xFF47272B) to Color(0xFFF0A8AE) else Color(0xFFF9E2E4) to Color(0xFF9F3139)
     ContentBadgeKind.AI -> if (dark) Color(0xFF1E393D) to Color(0xFF96D7DF) else Color(0xFFE0F2F4) to Color(0xFF1A6973)
+    ContentBadgeKind.BLOCKED -> if (dark) Color(0xFF473019) to Color(0xFFF3B37A) else Color(0xFFFBEDE0) to Color(0xFF9E4F0E)
 }
 
 /**
@@ -72,10 +104,12 @@ fun TagButton(
     selected: Boolean = false,
     colored: Color? = null,
     textColor: Color? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     GlowChip(
         text = text,
         onClick = onClick,
+        onLongClick = onLongClick,
         backdrop = backdrop,
         dark = CouiTheme.isDark,
         modifier = modifier,

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -14,26 +15,28 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -41,7 +44,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,13 +56,17 @@ import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.rememberCouiImeInsets
 import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.textfield.TextField
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBarSurface
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.media.DownloadNameFormatter
 import moe.huiguang.pixiv.data.store.SettingsStore
@@ -112,30 +118,39 @@ fun DownloadNameFormatScreen(
     var confirmReset by remember { mutableStateOf(false) }
 
     val defaultTemplate = DownloadNameFormatter.DEFAULT_TEMPLATE
-    var tfv by remember {
-        val initial = state.downloadNameFormat.ifBlank { defaultTemplate }
-        mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
-    }
-
-    fun updateTemplate(next: TextFieldValue) {
-        tfv = next
-        settings.setDownloadNameFormat(next.text)
+    val initialTemplate = remember { state.downloadNameFormat.ifBlank { defaultTemplate } }
+    val templateState = rememberTextFieldState(
+        initialText = initialTemplate,
+        initialSelection = TextRange(initialTemplate.length),
+    )
+    var ignoreSyncText by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(templateState) {
+        snapshotFlow { templateState.text.toString() }
+            .drop(1)
+            .distinctUntilChanged()
+            .collect { text ->
+                if (ignoreSyncText == text) {
+                    ignoreSyncText = null
+                } else {
+                    ignoreSyncText = null
+                    settings.setDownloadNameFormat(text)
+                }
+            }
     }
 
     fun insertVariable(token: String) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        val (updated, nextCursor) = DownloadNameFormatter.insertToken(
-            text = tfv.text,
-            selectionStart = tfv.selection.start,
-            selectionEnd = tfv.selection.end,
-            token = token,
-        )
-        updateTemplate(TextFieldValue(updated, TextRange(nextCursor)))
+        templateState.edit {
+            val start = minOf(selection.start, selection.end).coerceIn(0, length)
+            val end = maxOf(selection.start, selection.end).coerceIn(0, length)
+            replace(start, end, token)
+            selection = TextRange(start + token.length)
+        }
         runCatching { focusRequester.requestFocus() }
     }
 
     val previewName = DownloadNameFormatter.formatFileName(
-        template = tfv.text,
+        template = templateState.text.toString(),
         workId = DownloadNameFormatter.SAMPLE_WORK_ID,
         pageIndex = DownloadNameFormatter.SAMPLE_PAGE,
         title = DownloadNameFormatter.SAMPLE_TITLE,
@@ -143,11 +158,13 @@ fun DownloadNameFormatScreen(
         userName = DownloadNameFormatter.SAMPLE_USER_NAME,
         extension = "jpg",
     )
+    val imeInsets = rememberCouiImeInsets()
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(colors.background),
+            .background(colors.background)
+            .windowInsetsPadding(imeInsets),
     ) {
         Box(
             Modifier
@@ -165,7 +182,6 @@ fun DownloadNameFormatScreen(
                 Modifier
                     .fillMaxSize()
                     .couiVerticalScroll(scroll, overscrollEffect = overscroll)
-                    .imePadding()
                     .padding(
                         start = 16.dp,
                         end = 16.dp,
@@ -191,21 +207,21 @@ fun DownloadNameFormatScreen(
                             .fillMaxWidth()
                             .heightIn(min = 128.dp)
                             .background(colors.card, FormatCardShape)
-                            .g2CornerMask(FormatCardShape, colors.background)
-                            .padding(16.dp),
+                            .g2CornerMask(FormatCardShape, colors.background),
                     ) {
-                        BasicTextField(
-                            value = tfv,
-                            onValueChange = ::updateTemplate,
-                            cursorBrush = SolidColor(colors.accent),
+                        TextField(
+                            state = templateState,
+                            minLines = 4,
+                            maxLines = 8,
+                            dark = dark,
+                            contentPadding = PaddingValues(16.dp),
                             textStyle = TextStyle(
-                                color = colors.title,
                                 fontSize = 15.sp,
                                 lineHeight = 22.sp,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 96.dp)
+                                .heightIn(min = 128.dp)
                                 .focusRequester(focusRequester),
                         )
                     }
@@ -284,8 +300,11 @@ fun DownloadNameFormatScreen(
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.share_format_reset),
             onClick = {
+                if (templateState.text.toString() != defaultTemplate) {
+                    ignoreSyncText = defaultTemplate
+                }
                 settings.resetDownloadNameFormat()
-                tfv = TextFieldValue(defaultTemplate, TextRange(defaultTemplate.length))
+                templateState.setTextAndPlaceCursorAtEnd(defaultTemplate)
                 confirmReset = false
                 Toast.makeText(
                     context,

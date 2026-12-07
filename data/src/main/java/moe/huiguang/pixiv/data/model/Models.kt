@@ -39,6 +39,8 @@ data class IllustDetail(
     val aiType: Int = 0,
     /** Raw language tag reported by Pixiv metadata (e.g. `ja`, `zh-cn`, `en`). */
     val language: String = "",
+    /** Non-null when Pixiv explicitly reports public (`false`) or private (`true`) bookmark visibility. */
+    val isBookmarkPrivate: Boolean? = null,
 ) {
     val isAdult: Boolean get() = xRestrict > 0
     val isAi: Boolean get() = aiType == 2
@@ -61,6 +63,7 @@ data class UserProfile(
     val premium: Boolean,
     val webpage: String?,
     val isFollowed: Boolean = false,
+    val socialLinks: List<String> = emptyList(),
 )
 
 /**
@@ -120,6 +123,8 @@ data class NovelDetail(
     val aiType: Int = 0,
     /** Raw language tag reported by Pixiv metadata (e.g. `ja`, `zh-cn`, `en`). */
     val language: String = "",
+    /** Non-null when Pixiv explicitly reports public (`false`) or private (`true`) bookmark visibility. */
+    val isBookmarkPrivate: Boolean? = null,
 ) {
     val isAdult: Boolean get() = xRestrict > 0
     val isAi: Boolean get() = aiType == 2
@@ -143,20 +148,22 @@ data class LookupCandidate(
 /** One row of the on-device lookup history. */
 data class HistoryEntry(
     val pid: String,
-    /** [KIND_ILLUST], [KIND_NOVEL] or [KIND_AUTHOR]. */
+    /** [KIND_ILLUST], [KIND_NOVEL], [KIND_AUTHOR], or [KIND_PIXIVISION]. */
     val kind: String,
     val title: String,
     val thumbUrl: String,
     val at: Long,
     val userName: String = "",
-    /** 0 = illustration, 1 = manga, 2 = ugoira; novels and authors use -1. */
+    /** 0 = illustration, 1 = manga, 2 = ugoira; novels, authors and features use -1. */
     val illustType: Int = 0,
     val xRestrict: Int = 0,
     val aiType: Int = 0,
+    val tags: List<String> = emptyList(),
 ) {
     companion object {
         const val KIND_ILLUST = "illust"
         const val KIND_NOVEL = "novel"
         const val KIND_AUTHOR = "author"
+        const val KIND_PIXIVISION = "pixivision"
     }
 }

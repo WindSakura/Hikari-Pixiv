@@ -101,7 +101,7 @@ import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.DetailActionItem
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.DetailActionBar
-import moe.huiguang.pixiv.design.components.GlowChip
+import moe.huiguang.pixiv.design.components.FollowChip
 import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
@@ -112,10 +112,16 @@ import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.IntroCard
 import moe.huiguang.pixiv.ui.common.LinkedWorksSection
+import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PRIVATE
+import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PUBLIC
+import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_REMOVE
 import moe.huiguang.pixiv.ui.common.SeriesSection
+import moe.huiguang.pixiv.ui.common.VisibilityChoiceDialog
 import moe.huiguang.pixiv.ui.common.WorkMetaHeader
+import moe.huiguang.pixiv.ui.common.buildVisibilityMenuItems
 import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
+import moe.huiguang.pixiv.ui.common.toggleBlockedTagWithToast
 import moe.huiguang.pixiv.ui.detail.plainCaption
 
 /**
@@ -166,11 +172,20 @@ fun NovelDetailScreen(
     var avatar by remember(novelId) { mutableStateOf<String?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val bookmarkedNovels by engagement.bookmarkedNovels.collectAsState()
+    val bookmarkedNovelPrivate by engagement.bookmarkedNovelPrivate.collectAsState()
     val followedAuthors by engagement.followedAuthors.collectAsState()
+    val followedPrivate by engagement.followedPrivate.collectAsState()
     val isFavorite = bookmarkedNovels[novelId] ?: (novel?.bookmarkId != null)
+    val isFavoritePrivate = if (isFavorite) {
+        bookmarkedNovelPrivate[novelId] ?: novel?.isBookmarkPrivate
+    } else {
+        null
+    }
     val settingsState by settings.state.collectAsState()
     var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
     var externalLinkDialogVisible by remember { mutableStateOf(false) }
+    var bookmarkVisibilityDialogVisible by remember(novelId) { mutableStateOf(false) }
+    var followVisibilityDialogVisible by remember(novelId) { mutableStateOf(false) }
     val dialogDark = CouiTheme.isDark
     val windowBackdrop = rememberCouiWindowBackdrop()
     val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dialogDark) else null
@@ -191,12 +206,24 @@ fun NovelDetailScreen(
                     val matchesWork = event.kind == EngagementKind.NOVEL && event.id == novelId
                     if (matchesWork && currentWork != null) {
                         val bid = if (event.active) engagement.bookmarkIdOf(novelId, novel = true) else null
-                        val updated = currentWork.copy(bookmarkId = bid)
+                        val updated = currentWork.copy(
+                            bookmarkId = bid,
+                            isBookmarkPrivate = if (event.active) {
+                                engagement.bookmarkPrivacyOf(novelId, novel = true)
+                            } else {
+                                null
+                            },
+                        )
                         novel = updated
                         cache.put(novelId, updated)
+                        val toastRes = when {
+                            !event.active -> R.string.detail_unfavorited
+                            updated.isBookmarkPrivate == true -> R.string.detail_favorited_private
+                            else -> R.string.detail_favorited
+                        }
                         Toast.makeText(
                             context,
-                            resources.getString(if (event.active) R.string.detail_favorited else R.string.detail_unfavorited),
+                            resources.getString(toastRes),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
@@ -255,7 +282,12 @@ fun NovelDetailScreen(
         val fresh = runCatching { api.novel(novelId) }.getOrNull() ?: return@LaunchedEffect
         novel = fresh
         cache.put(novelId, fresh)
-        engagement.syncBookmark(fresh.id, novel = true, bookmarkId = fresh.bookmarkId)
+        engagement.syncBookmark(
+            id = fresh.id,
+            novel = true,
+            bookmarkId = fresh.bookmarkId,
+            isPrivate = fresh.isBookmarkPrivate,
+        )
     }
 
     val current = novel
@@ -273,6 +305,7 @@ fun NovelDetailScreen(
                 illustType = -1,
                 xRestrict = work.xRestrict,
                 aiType = work.aiType,
+                tags = work.tags,
             ),
         )
     }
@@ -287,7 +320,7 @@ fun NovelDetailScreen(
         }
     }
 
-    LaunchedEffect(current?.id, current?.bookmarkId) {
+    LaunchedEffect(current?.id, current?.bookmarkId, current?.isBookmarkPrivate) {
         val work = current ?: return@LaunchedEffect
         engagement.syncBookmark(
             id = work.id,
@@ -303,35 +336,57 @@ fun NovelDetailScreen(
                 illustType = -1,
                 savedAt = System.currentTimeMillis(),
             ),
+            isPrivate = work.isBookmarkPrivate,
         )
     }
 
-    fun toggleFavorite() {
-        val work = current ?: return
+    fun requireSignedIn(block: () -> Unit) {
         if (settingsState.session == null) {
             Toast.makeText(context, resources.getString(R.string.bookmarks_need_login), Toast.LENGTH_SHORT).show()
-            return
+        } else {
+            block()
         }
-        val entry = FavoriteEntry(
-            id = work.id,
-            title = work.title,
-            thumbUrl = work.coverUrl,
-            userName = work.userName,
-            userId = work.userId,
-            kind = "novel",
-            illustType = -1,
-            savedAt = System.currentTimeMillis(),
-        )
-        engagement.toggleBookmark(entry)
+    }
+
+    fun NovelDetail.toFavoriteEntry(): FavoriteEntry = FavoriteEntry(
+        id = id,
+        title = title,
+        thumbUrl = coverUrl,
+        userName = userName,
+        userId = userId,
+        kind = "novel",
+        illustType = -1,
+        savedAt = System.currentTimeMillis(),
+    )
+
+    fun toggleFavorite() {
+        val work = current ?: return
+        requireSignedIn { engagement.toggleBookmark(work.toFavoriteEntry()) }
+    }
+
+    fun favoriteWithVisibility(makePrivate: Boolean) {
+        val work = current ?: return
+        requireSignedIn { engagement.bookmarkWithVisibility(work.toFavoriteEntry(), makePrivate) }
+    }
+
+    fun openBookmarkVisibilityPicker() {
+        if (current == null) return
+        requireSignedIn { bookmarkVisibilityDialogVisible = true }
     }
 
     fun toggleFollow() {
         val uid = current?.userId ?: return
-        if (settingsState.session == null) {
-            Toast.makeText(context, resources.getString(R.string.bookmarks_need_login), Toast.LENGTH_SHORT).show()
-            return
-        }
-        engagement.toggleFollow(uid)
+        requireSignedIn { engagement.toggleFollow(uid) }
+    }
+
+    fun followWithVisibility(makePrivate: Boolean) {
+        val uid = current?.userId ?: return
+        requireSignedIn { engagement.followWithVisibility(uid, makePrivate) }
+    }
+
+    fun openFollowVisibilityPicker() {
+        if (current?.userId.isNullOrEmpty()) return
+        requireSignedIn { followVisibilityDialogVisible = true }
     }
 
     fun exportTxt() {
@@ -447,12 +502,18 @@ fun NovelDetailScreen(
                         dark = effectDark,
                         api = api,
                         isFollowed = followedAuthors[current.userId] == true,
+                        isFollowedPrivate = followedPrivate[current.userId] == true,
                         onToggleFollow = { toggleFollow() },
+                        onFollowLongClick = { openFollowVisibilityPicker() },
                         collapseProgress = { collapseProgress },
                         onOpenAuthor = onOpenAuthor,
                         onOpenSeries = onOpenSeries,
                         onOpenLinked = onOpenLinked,
                         onSearchTag = onSearchTag,
+                        blockedTags = settingsState.blockedTags,
+                        onToggleBlockTag = { tag ->
+                            toggleBlockedTagWithToast(context, resources, settings, tag)
+                        },
                         onExternalLink = { url ->
                             pendingExternalUrl = url
                             externalLinkDialogVisible = true
@@ -468,11 +529,13 @@ fun NovelDetailScreen(
             dark = effectDark,
             title = current?.title ?: "",
             isFavorite = isFavorite,
+            isFavoritePrivate = isFavoritePrivate,
             hasNovel = current != null,
             backgroundColor = colors.background,
             collapseProgress = { collapseProgress },
             onBack = onBack,
             onToggleFavorite = { toggleFavorite() },
+            onFavoriteWithVisibility = { makePrivate -> favoriteWithVisibility(makePrivate) },
             onExport = { exportTxt() },
             onOpenBrowser = {
                 current?.let { work ->
@@ -521,11 +584,21 @@ fun NovelDetailScreen(
                     ),
                     DetailActionItem(
                         label = stringResource(
-                            if (isFavorite) R.string.detail_favorited_short else R.string.detail_favorite,
+                            when {
+                                !isFavorite -> R.string.detail_favorite
+                                isFavoritePrivate == true -> R.string.detail_favorited_private_short
+                                else -> R.string.detail_favorited_short
+                            },
                         ),
                         icon = if (isFavorite) CouiIcons.Filled.Favorite else CouiIcons.Outlined.Favorite,
-                        iconTint = if (isFavorite) favoriteColor else null,
+                        iconTint = when {
+                            !isFavorite -> null
+                            isFavoritePrivate == true ->
+                                if (effectDark) Color(0xFF9E66FF) else Color(0xFF8E44EC)
+                            else -> favoriteColor
+                        },
                         haptic = HapticFeedbackType.LongPress,
+                        onLongClick = { openBookmarkVisibilityPicker() },
                         onClick = { toggleFavorite() },
                     ),
                     DetailActionItem(
@@ -563,6 +636,64 @@ fun NovelDetailScreen(
             },
         )
     }
+
+    VisibilityChoiceDialog(
+        visible = bookmarkVisibilityDialogVisible,
+        title = stringResource(R.string.detail_bookmark_visibility_title),
+        message = stringResource(R.string.detail_bookmark_visibility_message),
+        publicLabel = stringResource(R.string.detail_bookmark_public),
+        privateLabel = stringResource(R.string.detail_bookmark_private),
+        removeLabel = stringResource(R.string.detail_bookmark_remove),
+        isActive = isFavorite,
+        isPrivate = isFavoritePrivate,
+        dark = dialogDark,
+        colors = colors,
+        material = dialogMaterial,
+        backdrop = windowBackdrop,
+        onDismiss = { bookmarkVisibilityDialogVisible = false },
+        onSelectPublic = {
+            bookmarkVisibilityDialogVisible = false
+            favoriteWithVisibility(makePrivate = false)
+        },
+        onSelectPrivate = {
+            bookmarkVisibilityDialogVisible = false
+            favoriteWithVisibility(makePrivate = true)
+        },
+        onRemove = {
+            bookmarkVisibilityDialogVisible = false
+            if (isFavorite) toggleFavorite()
+        },
+    )
+
+    VisibilityChoiceDialog(
+        visible = followVisibilityDialogVisible,
+        title = stringResource(R.string.author_follow_visibility_title),
+        message = stringResource(R.string.author_follow_visibility_message),
+        publicLabel = stringResource(R.string.author_follow_public),
+        privateLabel = stringResource(R.string.author_follow_private),
+        removeLabel = stringResource(R.string.author_unfollow),
+        isActive = current?.userId?.let { followedAuthors[it] == true } == true,
+        isPrivate = current?.userId?.let { followedPrivate[it] },
+        dark = dialogDark,
+        colors = colors,
+        material = dialogMaterial,
+        backdrop = windowBackdrop,
+        onDismiss = { followVisibilityDialogVisible = false },
+        onSelectPublic = {
+            followVisibilityDialogVisible = false
+            followWithVisibility(makePrivate = false)
+        },
+        onSelectPrivate = {
+            followVisibilityDialogVisible = false
+            followWithVisibility(makePrivate = true)
+        },
+        onRemove = {
+            followVisibilityDialogVisible = false
+            if (current?.userId?.let { followedAuthors[it] == true } == true) {
+                toggleFollow()
+            }
+        },
+    )
 }
 
 /** Floating top bar with smooth scroll-linked title handoff and COUI overflow menu. */
@@ -572,11 +703,13 @@ private fun NovelTopBar(
     dark: Boolean,
     title: String,
     isFavorite: Boolean,
+    isFavoritePrivate: Boolean?,
     hasNovel: Boolean,
     backgroundColor: Color,
     collapseProgress: () -> Float,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onFavoriteWithVisibility: (Boolean) -> Unit,
     onExport: () -> Unit,
     onOpenBrowser: () -> Unit,
     onCopyLink: () -> Unit,
@@ -645,12 +778,20 @@ private fun NovelTopBar(
                         onDismissRequest = { menuExpanded = false },
                         modifier = Modifier.widthIn(min = 168.dp),
                         offset = DpOffset(0.dp, 8.dp),
-                        items = listOf(
+                        items = buildVisibilityMenuItems(
+                            isActive = isFavorite,
+                            isPrivate = isFavoritePrivate,
+                            addPublicLabel = stringResource(R.string.detail_favorite),
+                            addPrivateLabel = stringResource(R.string.detail_bookmark_private),
+                            switchPublicLabel = stringResource(R.string.detail_make_bookmark_public),
+                            switchPrivateLabel = stringResource(R.string.detail_make_bookmark_private),
+                            removeLabel = stringResource(R.string.detail_bookmark_remove),
+                        ) + listOf(
                             CouiMenuItem(
-                                value = 0,
-                                text = stringResource(if (isFavorite) R.string.detail_favorited_short else R.string.detail_favorite),
+                                value = 1,
+                                text = stringResource(R.string.novel_export_txt),
+                                dividerBefore = true,
                             ),
-                            CouiMenuItem(value = 1, text = stringResource(R.string.novel_export_txt)),
                             CouiMenuItem(value = 2, text = stringResource(R.string.detail_open_browser)),
                             CouiMenuItem(value = 3, text = stringResource(R.string.detail_copy_link)),
                             CouiMenuItem(value = 4, text = stringResource(R.string.detail_action_share)),
@@ -658,7 +799,9 @@ private fun NovelTopBar(
                         onItemClick = { item ->
                             menuExpanded = false
                             when (item.value) {
-                                0 -> onToggleFavorite()
+                                MENU_VISIBILITY_PUBLIC -> onFavoriteWithVisibility(false)
+                                MENU_VISIBILITY_PRIVATE -> onFavoriteWithVisibility(true)
+                                MENU_VISIBILITY_REMOVE -> onToggleFavorite()
                                 1 -> onExport()
                                 2 -> onOpenBrowser()
                                 3 -> onCopyLink()
@@ -681,12 +824,16 @@ private fun NovelDetailContent(
     dark: Boolean,
     api: PixivApi,
     isFollowed: Boolean,
+    isFollowedPrivate: Boolean,
     onToggleFollow: () -> Unit,
+    onFollowLongClick: () -> Unit,
     collapseProgress: () -> Float,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
     onSearchTag: (String) -> Unit,
+    blockedTags: Collection<String> = emptyList(),
+    onToggleBlockTag: (String) -> Unit = {},
     onExternalLink: (String) -> Unit,
 ) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -760,9 +907,11 @@ private fun NovelDetailContent(
             avatar = avatar,
             colors = colors,
             isFollowed = isFollowed,
+            isFollowedPrivate = isFollowedPrivate,
             backdrop = backdrop,
             dark = dark,
             onToggleFollow = onToggleFollow,
+            onFollowLongClick = onFollowLongClick,
             onClick = { onOpenAuthor(novel.userId) },
         )
 
@@ -843,11 +992,12 @@ private fun NovelDetailContent(
         )
 
         // Tags: no group card, matching the artwork detail page.
-        val tagChips = remember(novel.xRestrict, novel.aiType, novel.tags) {
+        val tagChips = remember(novel.xRestrict, novel.aiType, novel.tags, blockedTags) {
             moe.huiguang.pixiv.design.components.buildWorkTagChips(
                 xRestrict = novel.xRestrict,
                 aiType = novel.aiType,
                 tags = novel.tags,
+                blockedTags = blockedTags,
             )
         }
         if (tagChips.isNotEmpty()) {
@@ -872,6 +1022,7 @@ private fun NovelDetailContent(
                     TagButton(
                         text = chip.label,
                         onClick = { onSearchTag(chip.searchTag) },
+                        onLongClick = { onToggleBlockTag(chip.searchTag) },
                         backdrop = backdrop,
                         colored = tintPair?.first,
                         textColor = tintPair?.second,
@@ -889,9 +1040,11 @@ private fun NovelAuthorRow(
     avatar: String?,
     colors: CouiPageColors,
     isFollowed: Boolean,
+    isFollowedPrivate: Boolean,
     backdrop: CouiBackdrop,
     dark: Boolean,
     onToggleFollow: () -> Unit,
+    onFollowLongClick: () -> Unit,
     onClick: () -> Unit,
 ) {
     Row(
@@ -952,10 +1105,11 @@ private fun NovelAuthorRow(
         }
         if (novel.userId.isNotEmpty()) {
             Spacer(Modifier.width(10.dp))
-            GlowChip(
-                text = stringResource(if (isFollowed) R.string.author_followed else R.string.author_following),
-                selected = isFollowed,
+            FollowChip(
+                isFollowed = isFollowed,
+                isPrivate = isFollowedPrivate,
                 onClick = onToggleFollow,
+                onLongClick = onFollowLongClick,
                 backdrop = backdrop,
                 dark = dark,
             )
