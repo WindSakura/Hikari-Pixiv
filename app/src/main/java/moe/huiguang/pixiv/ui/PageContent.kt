@@ -37,6 +37,7 @@ import moe.huiguang.pixiv.ui.search.SearchResultsScreen
 import moe.huiguang.pixiv.ui.series.SeriesScreen
 import moe.huiguang.pixiv.ui.settings.AutomationSettingsScreen
 import moe.huiguang.pixiv.ui.settings.ContentFilterScreen
+import moe.huiguang.pixiv.ui.settings.HomeLayoutSettingsScreen
 import moe.huiguang.pixiv.ui.settings.LanguageSettingsScreen
 import moe.huiguang.pixiv.ui.settings.NotificationSettingsScreen
 import moe.huiguang.pixiv.ui.settings.QualitySettingsScreen
@@ -213,6 +214,7 @@ fun PageContent(
                 onClearCaches = { container.clearCaches() },
                 onOpenContentFilter = { onOpen(Route.ContentFilter) },
                 onOpenQualitySettings = { onOpen(Route.QualitySettings) },
+                onOpenHomeLayoutSettings = { onOpen(Route.HomeLayoutSettings) },
                 onOpenShareFormat = { onOpen(Route.ShareFormat) },
                 onOpenDownloadSettings = { onOpen(Route.DownloadSettings) },
                 onOpenNotificationSettings = { onOpen(Route.NotificationSettings) },
@@ -243,6 +245,11 @@ fun PageContent(
             )
 
             Route.QualitySettings -> QualitySettingsScreen(
+                settings = container.settings,
+                onBack = onBack,
+            )
+
+            Route.HomeLayoutSettings -> HomeLayoutSettingsScreen(
                 settings = container.settings,
                 onBack = onBack,
             )

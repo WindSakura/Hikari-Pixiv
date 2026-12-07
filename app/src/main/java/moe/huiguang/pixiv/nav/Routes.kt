@@ -18,6 +18,7 @@ sealed interface Route {
     data object AutomationSettings : Route
     data object ContentFilter : Route
     data object QualitySettings : Route
+    data object HomeLayoutSettings : Route
     data object ShareFormat : Route
     data object DownloadSettings : Route
     data object DownloadHistory : Route
@@ -71,6 +72,7 @@ object RouteCodec {
         Route.AutomationSettings -> "automationsettings"
         Route.ContentFilter -> "contentfilter"
         Route.QualitySettings -> "qualitysettings"
+        Route.HomeLayoutSettings -> "homelayoutsettings"
         Route.ShareFormat -> "shareformat"
         Route.DownloadSettings -> "downloadsettings"
         Route.DownloadHistory -> "downloadhistory"
@@ -107,6 +109,7 @@ object RouteCodec {
             "automationsettings" -> Route.AutomationSettings
             "contentfilter" -> Route.ContentFilter
             "qualitysettings" -> Route.QualitySettings
+            "homelayoutsettings" -> Route.HomeLayoutSettings
             "shareformat" -> Route.ShareFormat
             "downloadsettings" -> Route.DownloadSettings
             "downloadhistory" -> Route.DownloadHistory

@@ -422,6 +422,29 @@ class StoreTest {
         store.setHomeRecommendedFilter(5)
         store.setHomeRankingTab(4)
         store.setHomeFollowingFilter(2)
+        store.setHomeCategory(moe.huiguang.pixiv.data.model.SearchCategory.NOVEL)
+        store.setHomeRankingMode(
+            moe.huiguang.pixiv.data.model.SearchCategory.ILLUST,
+            moe.huiguang.pixiv.data.model.RankingMode.MALE,
+        )
+        store.setHomeRankingMode(
+            moe.huiguang.pixiv.data.model.SearchCategory.NOVEL,
+            moe.huiguang.pixiv.data.model.RankingMode.WEEKLY,
+        )
+        store.setHomeFollowingRestrict(moe.huiguang.pixiv.data.model.FollowingRestrict.PRIVATE)
+        store.setHomeBookmarkPrivate(true)
+        store.setHomeLayout(
+            moe.huiguang.pixiv.data.model.SearchCategory.ILLUST,
+            moe.huiguang.pixiv.data.store.HomeDisplayLayout.WATERFALL,
+        )
+        store.setHomeLayout(
+            moe.huiguang.pixiv.data.model.SearchCategory.MANGA,
+            moe.huiguang.pixiv.data.store.HomeDisplayLayout.LIST,
+        )
+        store.setHomeLayout(
+            moe.huiguang.pixiv.data.model.SearchCategory.NOVEL,
+            moe.huiguang.pixiv.data.store.HomeDisplayLayout.LIST,
+        )
         store.setSearchSortOrder(moe.huiguang.pixiv.data.model.SearchSortOrder.OLDEST)
         store.setSearchRatingFilter(moe.huiguang.pixiv.data.model.SearchRatingFilter.SAFE)
         store.setSearchHistoryFilter(2)
@@ -437,6 +460,23 @@ class StoreTest {
         assertEquals(5, reloaded.homeRecommendedFilter)
         assertEquals(4, reloaded.homeRankingTab)
         assertEquals(2, reloaded.homeFollowingFilter)
+        assertEquals(moe.huiguang.pixiv.data.model.SearchCategory.NOVEL, reloaded.homeCategory)
+        assertEquals(moe.huiguang.pixiv.data.model.RankingMode.MALE, reloaded.homeIllustRankingMode)
+        assertEquals(moe.huiguang.pixiv.data.model.RankingMode.WEEKLY, reloaded.homeNovelRankingMode)
+        assertEquals(moe.huiguang.pixiv.data.model.FollowingRestrict.PRIVATE, reloaded.homeFollowingRestrict)
+        assertTrue(reloaded.homeBookmarkPrivate)
+        assertEquals(
+            moe.huiguang.pixiv.data.store.HomeDisplayLayout.WATERFALL,
+            reloaded.homeLayoutFor(moe.huiguang.pixiv.data.model.SearchCategory.ILLUST),
+        )
+        assertEquals(
+            moe.huiguang.pixiv.data.store.HomeDisplayLayout.LIST,
+            reloaded.homeLayoutFor(moe.huiguang.pixiv.data.model.SearchCategory.MANGA),
+        )
+        assertEquals(
+            moe.huiguang.pixiv.data.store.HomeDisplayLayout.LIST,
+            reloaded.homeLayoutFor(moe.huiguang.pixiv.data.model.SearchCategory.NOVEL),
+        )
         assertEquals(moe.huiguang.pixiv.data.model.SearchSortOrder.OLDEST, reloaded.searchSortOrder)
         assertEquals(moe.huiguang.pixiv.data.model.SearchRatingFilter.SAFE, reloaded.searchRatingFilter)
         assertEquals(2, reloaded.searchHistoryFilter)

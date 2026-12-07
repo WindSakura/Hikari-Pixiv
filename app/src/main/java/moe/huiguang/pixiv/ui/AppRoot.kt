@@ -69,6 +69,7 @@ import com.itos.coui.navigation.NavigationBar
 import moe.huiguang.pixiv.AppContainer
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchMode
+import moe.huiguang.pixiv.data.store.HomeDisplayLayout
 import moe.huiguang.pixiv.data.search.SearchIntent
 import moe.huiguang.pixiv.data.search.SearchIntentParser
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
@@ -139,11 +140,19 @@ fun AppRoot(container: AppContainer) {
     var homeScrollTopActive by remember { mutableStateOf(false) }
     var homeAutoScrollingToTop by remember { mutableStateOf(false) }
     val activeHomeFirstItem by remember(homeTabState) {
-        derivedStateOf { homeTabState.gridStates[homeTabState.section].firstVisibleItemIndex }
+        derivedStateOf { homeTabState.activeGridState().firstVisibleItemIndex }
     }
-    val homeShowThreshold = 4 * homeColumns + 1
-    val homeHideThreshold = 2 * homeColumns
-    LaunchedEffect(homeTabState.section, activeHomeFirstItem, homeShowThreshold, homeHideThreshold, homeAutoScrollingToTop) {
+    val activeHomeIsList = settingsState.homeLayoutFor(homeTabState.category) == HomeDisplayLayout.LIST
+    val homeShowThreshold = if (activeHomeIsList) 6 else 4 * homeColumns + 1
+    val homeHideThreshold = if (activeHomeIsList) 2 else 2 * homeColumns
+    LaunchedEffect(
+        homeTabState.categoryIndex,
+        homeTabState.section,
+        activeHomeFirstItem,
+        homeShowThreshold,
+        homeHideThreshold,
+        homeAutoScrollingToTop,
+    ) {
         if (homeAutoScrollingToTop) {
             homeScrollTopActive = false
             if (activeHomeFirstItem <= 1) {
@@ -299,6 +308,7 @@ fun AppRoot(container: AppContainer) {
                         settings = container.settings,
                         cache = container.homeFeedCache,
                         tabState = homeTabState,
+                        engagement = container.engagement,
                         staticBackdrop = staticBackdrop,
                         refreshBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[0],

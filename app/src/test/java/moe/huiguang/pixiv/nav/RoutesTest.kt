@@ -14,7 +14,7 @@ class RouteCodecTest {
             Route.Home, Route.Search, Route.Profile, Route.Login, Route.Settings,
             Route.LanguageSettings, Route.AutomationSettings,
             Route.NotificationSettings,
-            Route.ContentFilter, Route.QualitySettings, Route.ShareFormat,
+            Route.ContentFilter, Route.QualitySettings, Route.HomeLayoutSettings, Route.ShareFormat,
             Route.History, Route.Bookmarks, Route.About, Route.AboutDoc("licenses"),
             Route.AboutDoc("license:coui-notice"),
             Route.DeveloperOptions, Route.DevMockPage("home"),
@@ -64,7 +64,7 @@ class RouteTest {
         val pages = listOf(
             Route.Login, Route.Settings, Route.LanguageSettings, Route.AutomationSettings,
             Route.NotificationSettings,
-            Route.ContentFilter, Route.QualitySettings, Route.ShareFormat,
+            Route.ContentFilter, Route.QualitySettings, Route.HomeLayoutSettings, Route.ShareFormat,
             Route.History, Route.Bookmarks, Route.About, Route.AboutDoc("ack"),
             Route.DeveloperOptions, Route.DevMockPage("author"),
             Route.Detail("illust", "1"), Route.Author("2"), Route.Series("illust", "3", "4"),

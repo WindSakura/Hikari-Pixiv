@@ -75,6 +75,7 @@ fun SettingsScreen(
     onClearCaches: () -> Unit,
     onOpenContentFilter: () -> Unit = {},
     onOpenQualitySettings: () -> Unit = {},
+    onOpenHomeLayoutSettings: () -> Unit = {},
     onOpenShareFormat: () -> Unit = {},
     onOpenDownloadSettings: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
@@ -252,6 +253,24 @@ fun SettingsScreen(
                             title = stringResource(R.string.settings_theme_dark),
                             selected = state.themeMode == ThemeMode.DARK,
                             onSelect = { settings.setThemeMode(ThemeMode.DARK) },
+                        )
+                    }
+                    Divider()
+                    Item(
+                        onClick = onOpenHomeLayoutSettings,
+                        trailing = { NextChevron() },
+                        summary = {
+                            Text(
+                                text = stringResource(R.string.settings_home_layout_summary),
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_home_layout),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
                         )
                     }
                 }

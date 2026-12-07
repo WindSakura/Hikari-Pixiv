@@ -26,6 +26,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import moe.huiguang.pixiv.data.model.BookmarkItem
+import moe.huiguang.pixiv.data.model.FollowingRestrict
 import moe.huiguang.pixiv.data.model.HomeFeed
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.IllustDetail
@@ -298,17 +299,21 @@ class PixivApi(
     suspend fun homeNovelRaw(): Pair<Int, String> =
         getJson("$baseUrl/ajax/top/novel?mode=all&lang=zh")
 
+    /** Manga counterpart of [homeFeedRaw]; same `page` / `thumbnails` shape. */
+    suspend fun homeMangaRaw(): Pair<Int, String> =
+        getJson("$baseUrl/ajax/top/manga?mode=all&lang=zh")
+
     /**
      * The signed-in home feed, or `null` when the illust endpoint refuses the
-     * session (it answers **400** without one). Novels are fetched in parallel
-     * from `/ajax/top/novel` and merged into the same three sections; a novel
-     * failure never hides the illustration feed.
+     * session (it answers **400** without one). Manga and novels are fetched in parallel
+     * so each dedicated single-category page opens immediately without extra round trips.
      */
     suspend fun homeFeed(includePixivision: Boolean = false): HomeFeed? = withContext(Dispatchers.IO) {
         if (useAppApi()) {
             return@withContext appApi.homeFeed(includePixivision) { pixivisionList() }
         }
         val illustPair: Pair<Int, String>
+        val mangaPair: Pair<Int, String>?
         val novelPair: Pair<Int, String>?
         val features: List<PixivisionSummary>
         coroutineScope {
@@ -321,6 +326,9 @@ class PixivApi(
                     throw PixivException(e.message ?: "network")
                 }
             }
+            val manga = async {
+                runCatching { homeMangaRaw() }.getOrNull()
+            }
             val novel = async {
                 runCatching { homeNovelRaw() }.getOrNull()
             }
@@ -330,6 +338,7 @@ class PixivApi(
                 null
             }
             illustPair = illust.await()
+            mangaPair = manga.await()
             novelPair = novel.await()
             features = pixivision?.await().orEmpty()
         }
@@ -338,11 +347,17 @@ class PixivApi(
         if (code == 400 || code == 401) return@withContext null
         if (code != 200) throw PixivException("HTTP $code", code)
         val illustFeed = parseHomePayload(body, novel = false) ?: return@withContext null
+        val mangaFeed = mangaPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
+            runCatching { parseHomePayload(raw, novel = false) }.getOrNull()
+        }
         val novelFeed = novelPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
             runCatching { parseHomePayload(raw, novel = true) }.getOrNull()
         }
         illustFeed.copy(
+            mangaRecommended = mangaFeed?.recommended.orEmpty().map { it.copy(category = SearchCategory.MANGA) },
+            mangaRanking = mangaFeed?.ranking.orEmpty().map { it.copy(category = SearchCategory.MANGA) },
             novelRecommended = novelFeed?.recommended.orEmpty(),
+            novelRanking = novelFeed?.ranking.orEmpty(),
             novelFollowing = novelFeed?.following.orEmpty(),
             pixivision = features,
         )
@@ -458,15 +473,16 @@ class PixivApi(
      */
     suspend fun fallbackFeed(includePixivision: Boolean = false): HomeFeed = withContext(Dispatchers.IO) {
         val tags = listOf("オリジナル", "初音ミク", "風景", "女の子")
-        val (artDisc, novelDisc, features) = coroutineScope {
+        val (artDisc, mangaRank, novelDisc, features) = coroutineScope {
             val a = async { runCatching { illustDiscovery(limit = 24) }.getOrDefault(emptyList()) }
+            val m = async { runCatching { rankingPage(page = 1, category = SearchCategory.MANGA) }.getOrDefault(emptyList()) }
             val n = async { runCatching { novelDiscovery(limit = 16) }.getOrDefault(emptyList()) }
             val p = if (includePixivision) {
                 async { runCatching { pixivisionList() }.getOrDefault(emptyList()) }
             } else {
                 null
             }
-            Triple(a.await(), n.await(), p?.await().orEmpty())
+            Quadruple(a.await(), m.await(), n.await(), p?.await().orEmpty())
         }
         val artworks = LinkedHashMap<String, SearchItem>()
         artDisc.forEach { artworks.putIfAbsent(it.id, it) }
@@ -478,16 +494,104 @@ class PixivApi(
                     ?.forEach { artworks.putIfAbsent(it.id, it) }
             }
         }
-        val rankingArt = runCatching { rankingPage(page = 1, category = null) }.getOrDefault(emptyList())
+        val rankingArt = runCatching { rankingPage(page = 1, category = SearchCategory.ILLUST) }.getOrDefault(emptyList())
         val extractedTags = extractTrendingTags(rankingArt, limit = 12)
         HomeFeed(
             recommended = artworks.values.take(48),
+            mangaRecommended = mangaRank,
             ranking = rankingArt,
+            mangaRanking = mangaRank,
             novelRecommended = novelDisc,
+            novelRanking = novelDisc,
             pixivision = features,
             tags = extractedTags.ifEmpty { tags },
             isFallback = true,
         )
+    }
+
+    /** Dedicated single-category recommendations page for 插画 / 漫画 / 小说. */
+    suspend fun recommendedPage(category: SearchCategory, page: Int = 1): List<SearchItem> =
+        withContext(Dispatchers.IO) {
+            if (useAppApi()) return@withContext appApi.recommendedPage(category, page)
+            when (category) {
+                SearchCategory.ILLUST -> illustDiscovery(limit = 30).filter { it.category == SearchCategory.ILLUST }
+                SearchCategory.MANGA -> {
+                    val discovered = runCatching { mangaDiscovery(limit = 24) }.getOrDefault(emptyList())
+                    if (discovered.isNotEmpty()) discovered
+                    else rankingPage(page = page, category = SearchCategory.MANGA, mode = RankingMode.DAILY)
+                }
+                SearchCategory.NOVEL -> novelDiscovery(limit = 24)
+            }
+        }
+
+    /** Dedicated single-category following ("动态") page with visibility filter (`all` / `public` / `private`). */
+    suspend fun followingPage(
+        category: SearchCategory,
+        restrict: FollowingRestrict = FollowingRestrict.ALL,
+        page: Int = 1,
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
+        if (useAppApi()) return@withContext appApi.followingPage(category, restrict, page)
+        val raw = followLatestPage(novel = category == SearchCategory.NOVEL, page = page)
+        if (category == SearchCategory.NOVEL) raw else raw.filter { it.category == category }
+    }
+
+    /** Dedicated single-category bookmarks ("收藏") page for 插画 / 漫画 / 小说. */
+    suspend fun bookmarksByCategory(
+        userId: String,
+        category: SearchCategory,
+        limit: Int = 30,
+        offset: Int = 0,
+        privateOnly: Boolean = false,
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId)) return@withContext emptyList()
+        if (useAppApi()) return@withContext appApi.bookmarksByCategory(userId, category, offset, privateOnly)
+        val rest = if (privateOnly) "hide" else "show"
+        if (category == SearchCategory.NOVEL) {
+            return@withContext bookmarkPage("$baseUrl/ajax/user/$userId/novels/bookmarks", limit, offset, rest) { w ->
+                val thumb = w.optString("url").ifEmpty { w.optString("thumbnailUrl") }
+                val xRestrict = w.optInt("xRestrict", 0)
+                BookmarkItem(
+                    id = w.optString("id"),
+                    kind = HistoryEntry.KIND_NOVEL,
+                    title = w.optString("title"),
+                    thumbUrl = thumb,
+                    userName = w.optString("userName"),
+                    pageCount = 1,
+                    textCount = w.optInt("textCount"),
+                    isAdult = xRestrict > 0,
+                    illustType = -1,
+                    userId = w.optString("userId"),
+                    fullUrl = thumb,
+                    xRestrict = xRestrict,
+                    tags = parseBookmarkTags(w.optJSONArray("tags")),
+                    bookmarkId = w.optJSONObject("bookmarkData")?.optString("id").orEmpty(),
+                    aiType = w.optInt("aiType", 0),
+                )
+            }.map { it.toSearchItem() }
+        }
+        bookmarkPage("$baseUrl/ajax/user/$userId/illusts/bookmarks", limit, offset, rest) { w ->
+            val thumb = w.optString("url").ifEmpty { w.optString("thumbnailUrl") }
+            val xRestrict = w.optInt("xRestrict", 0)
+            BookmarkItem(
+                id = w.optString("id"),
+                kind = HistoryEntry.KIND_ILLUST,
+                title = w.optString("title"),
+                thumbUrl = thumb,
+                userName = w.optString("userName"),
+                pageCount = w.optInt("pageCount", 1),
+                textCount = 0,
+                isAdult = xRestrict > 0,
+                illustType = w.optInt("illustType", 0),
+                userId = w.optString("userId"),
+                width = w.optInt("width", 0),
+                height = w.optInt("height", 0),
+                fullUrl = if (thumb.isNotEmpty()) uncropThumb(thumb) else "",
+                xRestrict = xRestrict,
+                tags = parseBookmarkTags(w.optJSONArray("tags")),
+                bookmarkId = w.optJSONObject("bookmarkData")?.optString("id").orEmpty(),
+                aiType = w.optInt("aiType", 0),
+            )
+        }.map { it.toSearchItem() }.filter { it.category == category }
     }
 
     /**
@@ -579,6 +683,23 @@ class PixivApi(
         }
     }
 
+    /** Public/logged-in manga discovery stream (`/ajax/manga/discovery`). */
+    suspend fun mangaDiscovery(limit: Int = 24): List<SearchItem> = withContext(Dispatchers.IO) {
+        if (useAppApi()) return@withContext appApi.recommendedPage(SearchCategory.MANGA, page = 1).take(limit)
+        val (code, body) = getJson("$baseUrl/ajax/manga/discovery?mode=all&limit=$limit&lang=zh")
+        if (code != 200) return@withContext emptyList()
+        val root = JSONObject(body)
+        if (root.optBoolean("error")) return@withContext emptyList()
+        val arr = root.optJSONObject("body")?.optJSONArray("illusts") ?: return@withContext emptyList()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val item = parseThumbIllust(o).copy(category = SearchCategory.MANGA)
+                if (item.id.isNotEmpty()) add(item)
+            }
+        }
+    }
+
     /** Public/logged-in novel discovery stream (`/ajax/novel/discovery`). */
     suspend fun novelDiscovery(limit: Int = 20): List<SearchItem> = withContext(Dispatchers.IO) {
         if (useAppApi()) return@withContext appApi.novelDiscovery(limit)
@@ -596,16 +717,31 @@ class PixivApi(
         }
     }
 
-    /** Paginated ranking via `/ranking.php?mode=...&p=...&format=json`. */
+    /** Paginated ranking via `/ranking.php?mode=...&p=...&format=json` (or App API `/v1/{illust|novel}/ranking`). */
     suspend fun rankingPage(
         page: Int = 1,
         category: SearchCategory? = null,
         mode: RankingMode = RankingMode.DAILY,
     ): List<SearchItem> = withContext(Dispatchers.IO) {
         if (useAppApi()) return@withContext appApi.rankingPage(page, category, mode)
-        val content = when (category) {
-            SearchCategory.ILLUST -> "&content=illust"
-            SearchCategory.MANGA -> "&content=manga"
+        if (category == SearchCategory.NOVEL) {
+            if (page > 1) return@withContext emptyList()
+            val (code, body) = runCatching { homeNovelRaw() }.getOrNull() ?: return@withContext novelDiscovery(limit = 24)
+            if (code == 200) {
+                val parsed = runCatching { parseHomePayload(body, novel = true)?.ranking.orEmpty() }.getOrDefault(emptyList())
+                if (parsed.isNotEmpty()) return@withContext parsed
+            }
+            return@withContext novelDiscovery(limit = 24)
+        }
+        val supportsContentParam = mode !in setOf(
+            RankingMode.MALE,
+            RankingMode.FEMALE,
+            RankingMode.ORIGINAL,
+            RankingMode.AI,
+        )
+        val content = when {
+            category == SearchCategory.MANGA -> "&content=manga"
+            category == SearchCategory.ILLUST && supportsContentParam -> "&content=illust"
             else -> ""
         }
         val (code, body) = getJson(
@@ -621,7 +757,7 @@ class PixivApi(
             if (err.isNotEmpty() && err != "false") throw PixivException(err)
         }
         val contents = root.optJSONArray("contents") ?: return@withContext emptyList()
-        buildList {
+        val parsed = buildList {
             for (i in 0 until contents.length()) {
                 val o = contents.optJSONObject(i) ?: continue
                 val id = o.optString("illust_id")
@@ -634,7 +770,7 @@ class PixivApi(
                 add(
                     SearchItem(
                         id = id,
-                        category = if (illustType == 1) SearchCategory.MANGA else SearchCategory.ILLUST,
+                        category = if (category == SearchCategory.MANGA || illustType == 1) SearchCategory.MANGA else SearchCategory.ILLUST,
                         title = o.optString("title"),
                         thumbUrl = thumb,
                         fullUrl = uncropThumb(thumb),
@@ -651,6 +787,11 @@ class PixivApi(
                     ),
                 )
             }
+        }
+        if (category == SearchCategory.ILLUST) {
+            parsed.filter { it.category == SearchCategory.ILLUST }
+        } else {
+            parsed
         }
     }
 
@@ -2652,6 +2793,13 @@ fun extractTrendingTags(
         .take(limit)
         .map { it.key }
 }
+
+private data class Quadruple<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+)
 
 /** OkHttp `enqueue` bridged to coroutines so cancelled lookups abort the call. */
 internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->

@@ -11,9 +11,12 @@ package moe.huiguang.pixiv.data.model
  */
 data class HomeFeed(
     val recommended: List<SearchItem> = emptyList(),
+    val mangaRecommended: List<SearchItem> = emptyList(),
     val ranking: List<SearchItem> = emptyList(),
+    val mangaRanking: List<SearchItem> = emptyList(),
     val following: List<SearchItem> = emptyList(),
     val novelRecommended: List<SearchItem> = emptyList(),
+    val novelRanking: List<SearchItem> = emptyList(),
     val novelFollowing: List<SearchItem> = emptyList(),
     val pixivision: List<PixivisionSummary> = emptyList(),
     val tags: List<String> = emptyList(),
@@ -24,9 +27,12 @@ data class HomeFeed(
 ) {
     val isEmpty: Boolean
         get() = recommended.isEmpty() &&
+            mangaRecommended.isEmpty() &&
             ranking.isEmpty() &&
+            mangaRanking.isEmpty() &&
             following.isEmpty() &&
             novelRecommended.isEmpty() &&
+            novelRanking.isEmpty() &&
             novelFollowing.isEmpty() &&
             pixivision.isEmpty()
 }
