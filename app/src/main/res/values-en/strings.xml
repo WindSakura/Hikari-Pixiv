@@ -410,6 +410,8 @@
     <string name="bookmarks_private_empty">No private bookmarks on Pixiv yet</string>
     <string name="bookmarks_layout_list">List view</string>
     <string name="bookmarks_layout_waterfall">Waterfall view</string>
+    <string name="bookmarks_menu_header">Visibility &amp; view</string>
+    <string name="bookmarks_menu_view_header">View</string>
     <string name="bookmarks_action_make_private">Make private</string>
     <string name="bookmarks_action_confirm_private">Confirm make private</string>
     <string name="bookmarks_action_make_public">Make public</string>

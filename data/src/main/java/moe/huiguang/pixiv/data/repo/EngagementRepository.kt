@@ -167,9 +167,13 @@ class EngagementRepository(
         )
     }
 
-    fun toggleBookmark(entry: FavoriteEntry) {
+    fun toggleBookmark(entry: FavoriteEntry, fallbackBookmarked: Boolean = false) {
         val novel = entry.kind == "novel"
-        val current = isBookmarked(entry.id, novel)
+        val current = if (novel) {
+            _bookmarkedNovels.value[entry.id]
+        } else {
+            _bookmarkedIllusts.value[entry.id]
+        } ?: fallbackBookmarked
         val target = !current
         setBookmarkState(entry, previous = current, target = target, fromAutoDownload = false)
     }

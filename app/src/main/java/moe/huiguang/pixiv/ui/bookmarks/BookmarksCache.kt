@@ -2,19 +2,21 @@ package moe.huiguang.pixiv.ui.bookmarks
 
 import moe.huiguang.pixiv.data.model.BookmarkItem
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.SearchCategory
 
 /**
- * Process-level LRU cache for user bookmark pages (public/private & visited author bookmarks).
+ * Process-level LRU cache for user bookmark pages (public/private x category & visited author bookmarks).
  *
  * Keeps paginated items alive across [moe.huiguang.pixiv.nav.PageActivity] boundaries so
  * re-entering Bookmarks or returning from Detail renders immediately without refetching from offset 0.
  */
-class BookmarksCache(private val capacity: Int = 8) {
+class BookmarksCache(private val capacity: Int = 16) {
 
     data class Key(
         val sessionUserId: String,
         val targetUserId: String,
         val privateOnly: Boolean,
+        val category: SearchCategory = SearchCategory.ILLUST,
     )
 
     data class Entry(
@@ -30,8 +32,13 @@ class BookmarksCache(private val capacity: Int = 8) {
     }
 
     @Synchronized
-    fun get(sessionUserId: String, targetUserId: String, privateOnly: Boolean): Entry? =
-        entries[Key(sessionUserId, targetUserId, privateOnly)]
+    fun get(
+        sessionUserId: String,
+        targetUserId: String,
+        privateOnly: Boolean,
+        category: SearchCategory = SearchCategory.ILLUST,
+    ): Entry? =
+        entries[Key(sessionUserId, targetUserId, privateOnly, category)]
 
     @Synchronized
     fun put(
@@ -39,8 +46,9 @@ class BookmarksCache(private val capacity: Int = 8) {
         targetUserId: String,
         privateOnly: Boolean,
         entry: Entry,
+        category: SearchCategory = SearchCategory.ILLUST,
     ) {
-        entries[Key(sessionUserId, targetUserId, privateOnly)] = entry
+        entries[Key(sessionUserId, targetUserId, privateOnly, category)] = entry
     }
 
     @Synchronized

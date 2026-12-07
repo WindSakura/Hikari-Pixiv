@@ -136,6 +136,8 @@ import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.components.DetailActionItem
 import moe.huiguang.pixiv.design.components.ArtworkCard
+import moe.huiguang.pixiv.design.components.resolveCardLikeState
+import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.ContentBadgeRow
 import moe.huiguang.pixiv.design.components.DetailSkeleton
@@ -224,6 +226,7 @@ fun DetailScreen(
     val windowBackdrop = rememberCouiWindowBackdrop()
     val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null
     val bookmarkedIllusts by engagement.bookmarkedIllusts.collectAsState()
+    val bookmarkedNovels by engagement.bookmarkedNovels.collectAsState()
     val followedAuthors by engagement.followedAuthors.collectAsState()
     val isFavorite = bookmarkedIllusts[workId] ?: (detail?.bookmarkId != null)
     val settingsState by settings.state.collectAsState()
@@ -975,12 +978,33 @@ fun DetailScreen(
                                     key = { "rel-${it.id}" },
                                     contentType = { if (it.category == SearchCategory.NOVEL) "novel" else "artwork" },
                                 ) { item ->
+                                    val (liked, likeCount) = resolveCardLikeState(
+                                        item = item,
+                                        bookmarkedIllusts = bookmarkedIllusts,
+                                        bookmarkedNovels = bookmarkedNovels,
+                                    )
                                     ArtworkCard(
                                         item = item,
                                         contentFilter = contentFilter,
                                         imageQuality = settingsState.waterfallQuality,
                                         colors = colors,
                                         dark = dark,
+                                        isLiked = liked,
+                                        likeCount = likeCount,
+                                        onToggleLike = {
+                                            if (settingsState.session == null) {
+                                                Toast.makeText(
+                                                    context,
+                                                    resources.getString(R.string.bookmarks_need_login),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            } else {
+                                                engagement.toggleBookmark(
+                                                    entry = item.toFavoriteEntry(),
+                                                    fallbackBookmarked = item.isBookmarked,
+                                                )
+                                            }
+                                        },
                                         onClick = {
                                             onOpenLinked(
                                                 if (item.category == SearchCategory.NOVEL) "novel" else "illust",

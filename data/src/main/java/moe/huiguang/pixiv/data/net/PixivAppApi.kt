@@ -668,6 +668,55 @@ internal class PixivAppApi(
         artworks + novels
     }
 
+    suspend fun bookmarksForCategory(
+        userId: String,
+        category: SearchCategory,
+        offset: Int,
+        privateOnly: Boolean,
+    ): List<BookmarkItem> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId)) return@withContext emptyList()
+        val restrict = if (privateOnly) "private" else "public"
+        val cursorKey = "bm_cat_${category.name}_${userId}_$restrict"
+        if (category == SearchCategory.NOVEL) {
+            val target = if (offset == 0) {
+                bookmarkNextCursor.remove(cursorKey)
+                "/v1/user/bookmarks/novel?user_id=$userId&restrict=$restrict"
+            } else {
+                bookmarkNextCursor[cursorKey] ?: return@withContext emptyList()
+            }
+            val (code, body) = getAppJson(target)
+            if (code == 429) throw PixivException("HTTP 429", 429)
+            if (code != 200) throw PixivException("HTTP $code", code)
+            val json = JSONObject(body)
+            updateBookmarkCursor(cursorKey, json)
+            return@withContext parseNovelBookmarks(json.optJSONArray("novels"))
+        }
+        val collected = ArrayList<BookmarkItem>()
+        var attempts = 0
+        while (attempts < 3) {
+            val target = if (offset == 0 && attempts == 0) {
+                bookmarkNextCursor.remove(cursorKey)
+                "/v1/user/bookmarks/illust?user_id=$userId&restrict=$restrict"
+            } else {
+                bookmarkNextCursor[cursorKey] ?: break
+            }
+            val (code, body) = getAppJson(target)
+            if (code == 429) throw PixivException("HTTP 429", 429)
+            if (code != 200) throw PixivException("HTTP $code", code)
+            val json = JSONObject(body)
+            updateBookmarkCursor(cursorKey, json)
+            val batch = parseIllustBookmarks(json.optJSONArray("illusts"))
+                .filter { item ->
+                    if (category == SearchCategory.MANGA) item.illustType == 1
+                    else item.illustType != 1
+                }
+            collected.addAll(batch)
+            attempts++
+            if (collected.isNotEmpty() || bookmarkNextCursor[cursorKey] == null) break
+        }
+        collected
+    }
+
     suspend fun userBookmarksTotal(id: String): Int? = withContext(Dispatchers.IO) {
         if (!isValidPathId(id)) return@withContext null
         val (code, body) = getAppJson("/v1/user/detail?user_id=$id")
@@ -1153,6 +1202,8 @@ internal class PixivAppApi(
                         seriesTitle = o.optJSONObject("series")?.optString("title")
                             ?.takeIf { it.isNotEmpty() && it != "null" },
                         aiType = o.optInt("illust_ai_type", 0),
+                        bookmarkCount = if (o.has("total_bookmarks")) o.optInt("total_bookmarks", 0) else -1,
+                        isBookmarked = o.optBoolean("is_bookmarked", false),
                     ),
                 )
             }
@@ -1192,6 +1243,8 @@ internal class PixivAppApi(
                         description = plainSnippet(o.optString("caption")),
                         readingTime = if (length > 0) (length / 400).coerceAtLeast(1) * 60 else 0,
                         aiType = o.optInt("novel_ai_type", o.optInt("ai_type", 0)),
+                        bookmarkCount = if (o.has("total_bookmarks")) o.optInt("total_bookmarks", 0) else -1,
+                        isBookmarked = o.optBoolean("is_bookmarked", false),
                     ),
                 )
             }
@@ -1448,6 +1501,8 @@ internal class PixivAppApi(
                         tags = parseAppTags(o.optJSONArray("tags")),
                         bookmarkId = id,
                         aiType = o.optInt("illust_ai_type", 0),
+                        bookmarkCount = if (o.has("total_bookmarks")) o.optInt("total_bookmarks", 0) else -1,
+                        isBookmarked = o.optBoolean("is_bookmarked", true),
                     ),
                 )
             }
@@ -1483,6 +1538,8 @@ internal class PixivAppApi(
                         tags = parseAppTags(o.optJSONArray("tags")),
                         bookmarkId = id,
                         aiType = o.optInt("novel_ai_type", o.optInt("ai_type", 0)),
+                        bookmarkCount = if (o.has("total_bookmarks")) o.optInt("total_bookmarks", 0) else -1,
+                        isBookmarked = o.optBoolean("is_bookmarked", true),
                     ),
                 )
             }

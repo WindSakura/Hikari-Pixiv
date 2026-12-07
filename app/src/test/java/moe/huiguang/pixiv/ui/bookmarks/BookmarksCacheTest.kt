@@ -2,6 +2,7 @@ package moe.huiguang.pixiv.ui.bookmarks
 
 import moe.huiguang.pixiv.data.model.BookmarkItem
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.SearchCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -58,5 +59,36 @@ class BookmarksCacheTest {
         val (merged, addedCount) = BookmarksCache.mergeHead(existing, freshHead)
         assertEquals(2, addedCount)
         assertEquals(listOf("5", "4", "3", "2", "1"), merged.map { it.id })
+    }
+
+    @Test
+    fun `cache isolates illust, manga, and novel buckets per visibility`() {
+        val cache = BookmarksCache(capacity = 8)
+        cache.put(
+            sessionUserId = "u1",
+            targetUserId = "u1",
+            privateOnly = false,
+            category = SearchCategory.ILLUST,
+            entry = BookmarksCache.Entry(listOf(bookmark("i1")), offset = 48, ended = false),
+        )
+        cache.put(
+            sessionUserId = "u1",
+            targetUserId = "u1",
+            privateOnly = false,
+            category = SearchCategory.MANGA,
+            entry = BookmarksCache.Entry(listOf(bookmark("m1")), offset = 48, ended = false),
+        )
+        cache.put(
+            sessionUserId = "u1",
+            targetUserId = "u1",
+            privateOnly = true,
+            category = SearchCategory.NOVEL,
+            entry = BookmarksCache.Entry(listOf(bookmark("n1", HistoryEntry.KIND_NOVEL)), offset = 48, ended = true),
+        )
+
+        assertEquals(listOf("i1"), cache.get("u1", "u1", false, SearchCategory.ILLUST)?.items?.map { it.id })
+        assertEquals(listOf("m1"), cache.get("u1", "u1", false, SearchCategory.MANGA)?.items?.map { it.id })
+        assertNull(cache.get("u1", "u1", false, SearchCategory.NOVEL))
+        assertEquals(listOf("n1"), cache.get("u1", "u1", true, SearchCategory.NOVEL)?.items?.map { it.id })
     }
 }

@@ -465,6 +465,12 @@ class PixivApi(
             description = plainSnippet(o.optString("description")),
             readingTime = o.optInt("readingTime"),
             aiType = o.optInt("aiType", 0),
+            bookmarkCount = when {
+                o.has("bookmarkCount") -> o.optInt("bookmarkCount", 0)
+                o.has("total_bookmarks") -> o.optInt("total_bookmarks", 0)
+                else -> -1
+            },
+            isBookmarked = o.optJSONObject("bookmarkData") != null || o.optBoolean("is_bookmarked", false),
         )
     }
 
@@ -567,6 +573,12 @@ class PixivApi(
                     tags = parseBookmarkTags(w.optJSONArray("tags")),
                     bookmarkId = w.optJSONObject("bookmarkData")?.optString("id").orEmpty(),
                     aiType = w.optInt("aiType", 0),
+                    bookmarkCount = when {
+                        w.has("bookmarkCount") -> w.optInt("bookmarkCount", 0)
+                        w.has("total_bookmarks") -> w.optInt("total_bookmarks", 0)
+                        else -> -1
+                    },
+                    isBookmarked = true,
                 )
             }.map { it.toSearchItem() }
         }
@@ -591,6 +603,12 @@ class PixivApi(
                 tags = parseBookmarkTags(w.optJSONArray("tags")),
                 bookmarkId = w.optJSONObject("bookmarkData")?.optString("id").orEmpty(),
                 aiType = w.optInt("aiType", 0),
+                bookmarkCount = when {
+                    w.has("bookmarkCount") -> w.optInt("bookmarkCount", 0)
+                    w.has("total_bookmarks") -> w.optInt("total_bookmarks", 0)
+                    else -> -1
+                },
+                isBookmarked = true,
             )
         }.map { it.toSearchItem() }.filter { it.category == category }
     }
@@ -799,6 +817,12 @@ class PixivApi(
                         tags = stringArray(o.optJSONArray("tags")),
                         seriesTitle = null,
                         aiType = o.optInt("aiType", o.optInt("ai_type", 0)),
+                        bookmarkCount = when {
+                            o.has("bookmarkCount") -> o.optInt("bookmarkCount", 0)
+                            o.has("total_bookmarks") -> o.optInt("total_bookmarks", 0)
+                            else -> -1
+                        },
+                        isBookmarked = o.optJSONObject("bookmarkData") != null || o.optBoolean("is_bookmarked", false),
                     ),
                 )
             }
@@ -852,6 +876,12 @@ class PixivApi(
             tags = stringArray(o.optJSONArray("tags")),
             seriesTitle = null,
             aiType = o.optInt("aiType", 0),
+            bookmarkCount = when {
+                o.has("bookmarkCount") -> o.optInt("bookmarkCount", 0)
+                o.has("total_bookmarks") -> o.optInt("total_bookmarks", 0)
+                else -> -1
+            },
+            isBookmarked = o.optJSONObject("bookmarkData") != null || o.optBoolean("is_bookmarked", false),
         )
     }
 
@@ -1108,6 +1138,12 @@ class PixivApi(
                 tags = parseBookmarkTags(w.optJSONArray("tags")),
                 bookmarkId = w.optJSONObject("bookmarkData")?.optString("id").orEmpty(),
                 aiType = w.optInt("aiType", 0),
+                bookmarkCount = when {
+                    w.has("bookmarkCount") -> w.optInt("bookmarkCount", 0)
+                    w.has("total_bookmarks") -> w.optInt("total_bookmarks", 0)
+                    else -> -1
+                },
+                isBookmarked = true,
             )
         }
         val novels = bookmarkPage("$baseUrl/ajax/user/$userId/novels/bookmarks", limit, offset, rest) { w ->
@@ -1129,9 +1165,89 @@ class PixivApi(
                 tags = parseBookmarkTags(w.optJSONArray("tags")),
                 bookmarkId = w.optJSONObject("bookmarkData")?.optString("id").orEmpty(),
                 aiType = w.optInt("aiType", 0),
+                bookmarkCount = when {
+                    w.has("bookmarkCount") -> w.optInt("bookmarkCount", 0)
+                    w.has("total_bookmarks") -> w.optInt("total_bookmarks", 0)
+                    else -> -1
+                },
+                isBookmarked = true,
             )
         }
         artworks + novels
+    }
+
+    /** Category-scoped bookmarks for BookmarksScreen tabs (插画 / 漫画 / 小说). */
+    suspend fun bookmarksForCategory(
+        userId: String,
+        category: SearchCategory,
+        limit: Int = 48,
+        offset: Int = 0,
+        privateOnly: Boolean = false,
+    ): List<BookmarkItem> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId)) return@withContext emptyList()
+        if (useAppApi()) return@withContext appApi.bookmarksForCategory(userId, category, offset, privateOnly)
+        val rest = if (privateOnly) "hide" else "show"
+        if (category == SearchCategory.NOVEL) {
+            return@withContext bookmarkPage("$baseUrl/ajax/user/$userId/novels/bookmarks", limit, offset, rest) { w ->
+                val thumb = w.optString("url").ifEmpty { w.optString("thumbnailUrl") }
+                val xRestrict = w.optInt("xRestrict", 0)
+                BookmarkItem(
+                    id = w.optString("id"),
+                    kind = HistoryEntry.KIND_NOVEL,
+                    title = w.optString("title"),
+                    thumbUrl = thumb,
+                    userName = w.optString("userName"),
+                    pageCount = 1,
+                    textCount = w.optInt("textCount"),
+                    isAdult = xRestrict > 0,
+                    illustType = -1,
+                    userId = w.optString("userId"),
+                    fullUrl = thumb,
+                    xRestrict = xRestrict,
+                    tags = parseBookmarkTags(w.optJSONArray("tags")),
+                    bookmarkId = w.optJSONObject("bookmarkData")?.optString("id").orEmpty(),
+                    aiType = w.optInt("aiType", 0),
+                    bookmarkCount = when {
+                        w.has("bookmarkCount") -> w.optInt("bookmarkCount", 0)
+                        w.has("total_bookmarks") -> w.optInt("total_bookmarks", 0)
+                        else -> -1
+                    },
+                    isBookmarked = true,
+                )
+            }
+        }
+        bookmarkPage("$baseUrl/ajax/user/$userId/illusts/bookmarks", limit, offset, rest) { w ->
+            val thumb = w.optString("url").ifEmpty { w.optString("thumbnailUrl") }
+            val xRestrict = w.optInt("xRestrict", 0)
+            BookmarkItem(
+                id = w.optString("id"),
+                kind = HistoryEntry.KIND_ILLUST,
+                title = w.optString("title"),
+                thumbUrl = thumb,
+                userName = w.optString("userName"),
+                pageCount = w.optInt("pageCount", 1),
+                textCount = 0,
+                isAdult = xRestrict > 0,
+                illustType = w.optInt("illustType", 0),
+                userId = w.optString("userId"),
+                width = w.optInt("width", 0),
+                height = w.optInt("height", 0),
+                fullUrl = if (thumb.isNotEmpty()) uncropThumb(thumb) else "",
+                xRestrict = xRestrict,
+                tags = parseBookmarkTags(w.optJSONArray("tags")),
+                bookmarkId = w.optJSONObject("bookmarkData")?.optString("id").orEmpty(),
+                aiType = w.optInt("aiType", 0),
+                bookmarkCount = when {
+                    w.has("bookmarkCount") -> w.optInt("bookmarkCount", 0)
+                    w.has("total_bookmarks") -> w.optInt("total_bookmarks", 0)
+                    else -> -1
+                },
+                isBookmarked = true,
+            )
+        }.filter { item ->
+            if (category == SearchCategory.MANGA) item.illustType == 1
+            else item.illustType != 1
+        }
     }
 
     @Volatile
@@ -1779,6 +1895,8 @@ class PixivApi(
                                     tags = d.tags,
                                     seriesTitle = d.series?.title,
                                     aiType = d.aiType,
+                                    bookmarkCount = d.bookmarkCount,
+                                    isBookmarked = !d.bookmarkId.isNullOrEmpty(),
                                 )
                             }
                         } catch (e: CancellationException) {
@@ -2572,6 +2690,12 @@ class PixivApi(
                         tags = stringArray(o.optJSONArray("tags")),
                         seriesTitle = null,
                         aiType = o.optInt("aiType", 0),
+                        bookmarkCount = when {
+                            o.has("bookmarkCount") -> o.optInt("bookmarkCount", 0)
+                            o.has("total_bookmarks") -> o.optInt("total_bookmarks", 0)
+                            else -> -1
+                        },
+                        isBookmarked = o.optJSONObject("bookmarkData") != null || o.optBoolean("is_bookmarked", false),
                     ),
                 )
             }
@@ -2610,6 +2734,12 @@ class PixivApi(
                         description = plainSnippet(o.optString("description")),
                         readingTime = o.optInt("readingTime"),
                         aiType = o.optInt("aiType", 0),
+                        bookmarkCount = when {
+                            o.has("bookmarkCount") -> o.optInt("bookmarkCount", 0)
+                            o.has("total_bookmarks") -> o.optInt("total_bookmarks", 0)
+                            else -> -1
+                        },
+                        isBookmarked = o.optJSONObject("bookmarkData") != null || o.optBoolean("is_bookmarked", false),
                     ),
                 )
             }

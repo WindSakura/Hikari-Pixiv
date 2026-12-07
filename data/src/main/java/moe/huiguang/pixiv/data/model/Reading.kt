@@ -27,6 +27,8 @@ data class BookmarkItem(
     val tags: List<String> = emptyList(),
     val bookmarkId: String = "",
     val aiType: Int = 0,
+    val bookmarkCount: Int = -1,
+    val isBookmarked: Boolean = true,
 ) {
     fun toSearchItem(): SearchItem = SearchItem(
         id = id,
@@ -48,6 +50,8 @@ data class BookmarkItem(
         tags = tags,
         seriesTitle = null,
         aiType = aiType,
+        bookmarkCount = bookmarkCount,
+        isBookmarked = isBookmarked,
     )
 }
 

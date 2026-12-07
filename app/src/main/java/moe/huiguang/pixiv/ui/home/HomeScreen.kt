@@ -138,6 +138,8 @@ import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
 import moe.huiguang.pixiv.design.components.ArtworkListCard
+import moe.huiguang.pixiv.design.components.resolveCardLikeState
+import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
 import moe.huiguang.pixiv.design.components.GlowSurface
@@ -955,6 +957,11 @@ fun HomeScreen(
                                                     )
                                                 }
                                             } else {
+                                                val (liked, likeCount) = resolveCardLikeState(
+                                                    item = item,
+                                                    bookmarkedIllusts = bookmarkedIllusts,
+                                                    bookmarkedNovels = bookmarkedNovels,
+                                                )
                                                 ArtworkCard(
                                                     item = item,
                                                     contentFilter = contentFilter,
@@ -965,6 +972,18 @@ fun HomeScreen(
                                                     titleStyle = cardTitleStyle,
                                                     summaryStyle = cardSummaryStyle,
                                                     accentSummaryStyle = cardAccentSummaryStyle,
+                                                    isLiked = liked,
+                                                    likeCount = likeCount,
+                                                    onToggleLike = {
+                                                        if (sessionId == null || engagement == null) {
+                                                            onLogin()
+                                                        } else {
+                                                            engagement.toggleBookmark(
+                                                                entry = item.toFavoriteEntry(),
+                                                                fallbackBookmarked = item.isBookmarked,
+                                                            )
+                                                        }
+                                                    },
                                                     onClick = { onOpenWork(item) },
                                                 )
                                             }

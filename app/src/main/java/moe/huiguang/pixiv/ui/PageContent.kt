@@ -64,6 +64,7 @@ fun PageContent(
                 api = container.api,
                 cache = container.searchCache,
                 settings = container.settings,
+                engagement = container.engagement,
                 onBack = onBack,
                 onOpenWork = { item -> onOpen(Route.Detail(kindOf(item), item.id)) },
                 onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },

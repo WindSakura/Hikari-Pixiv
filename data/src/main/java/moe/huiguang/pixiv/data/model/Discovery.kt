@@ -114,6 +114,10 @@ data class SearchItem(
     val readingTime: Int = 0,
     /** Pixiv AI flag: 0 = unspecified, 1 = human, 2 = AI-generated. */
     val aiType: Int = 0,
+    /** Total bookmarks/likes reported by Pixiv, or `-1` when the endpoint omits it. */
+    val bookmarkCount: Int = -1,
+    /** Whether the signed-in user has bookmarked this work according to the listing payload. */
+    val isBookmarked: Boolean = false,
 ) {
     val isAdult: Boolean get() = xRestrict > 0
     val isAi: Boolean get() = aiType == 2

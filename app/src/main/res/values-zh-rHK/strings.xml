@@ -409,6 +409,8 @@
     <string name="bookmarks_private_empty">Pixiv 上還沒有非公開收藏</string>
     <string name="bookmarks_layout_list">列表視圖</string>
     <string name="bookmarks_layout_waterfall">瀑布流視圖</string>
+    <string name="bookmarks_menu_header">篩選與檢視</string>
+    <string name="bookmarks_menu_view_header">檢視</string>
     <string name="bookmarks_action_make_private">設為非公開收藏</string>
     <string name="bookmarks_action_confirm_private">確認設為非公開收藏</string>
     <string name="bookmarks_action_make_public">設為公開收藏</string>

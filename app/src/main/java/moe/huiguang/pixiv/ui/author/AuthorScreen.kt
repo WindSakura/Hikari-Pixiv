@@ -134,6 +134,8 @@ import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.rememberWindowSizeDp
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
+import moe.huiguang.pixiv.design.components.resolveCardLikeState
+import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
 import moe.huiguang.pixiv.design.components.RetryErrorState
@@ -172,6 +174,22 @@ fun AuthorScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val settingsState by settings.state.collectAsState()
     val followedAuthors by engagement.followedAuthors.collectAsState()
+    val bookmarkedIllusts by engagement.bookmarkedIllusts.collectAsState()
+    val bookmarkedNovels by engagement.bookmarkedNovels.collectAsState()
+    val toggleCardLike: (SearchItem) -> Unit = { item ->
+        if (settingsState.session == null) {
+            Toast.makeText(
+                context,
+                resources.getString(R.string.bookmarks_need_login),
+                Toast.LENGTH_SHORT,
+            ).show()
+        } else {
+            engagement.toggleBookmark(
+                entry = item.toFavoriteEntry(),
+                fallbackBookmarked = item.isBookmarked,
+            )
+        }
+    }
     val scope = rememberCoroutineScope()
 
     val vm: AuthorViewModel = viewModel(key = "author-$userId") {
@@ -670,6 +688,9 @@ fun AuthorScreen(
                             onLoadMore = { vm.loadMore(pageFilter) },
                             onRetry = { vm.retryCategory(pageFilter) },
                             onOpenWork = onOpenWork,
+                            bookmarkedIllusts = bookmarkedIllusts,
+                            bookmarkedNovels = bookmarkedNovels,
+                            onToggleLike = toggleCardLike,
                         )
                     }
                 }
@@ -771,6 +792,9 @@ fun AuthorScreen(
                                     onLoadMore = { vm.loadMore(pageFilter) },
                                     onRetry = { vm.retryCategory(pageFilter) },
                                     onOpenWork = onOpenWork,
+                                    bookmarkedIllusts = bookmarkedIllusts,
+                                    bookmarkedNovels = bookmarkedNovels,
+                                    onToggleLike = toggleCardLike,
                                 )
                             }
                         }
@@ -925,6 +949,9 @@ private fun AuthorWorksPage(
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onOpenWork: (String, String) -> Unit,
+    bookmarkedIllusts: Map<String, Boolean> = emptyMap(),
+    bookmarkedNovels: Map<String, Boolean> = emptyMap(),
+    onToggleLike: ((SearchItem) -> Unit)? = null,
     columns: Int = rememberAdaptiveGridColumns(),
     topPadding: Dp = 0.dp,
     horizontalContentPadding: Dp = 16.dp,
@@ -1045,6 +1072,11 @@ private fun AuthorWorksPage(
                 key = { "${it.category}-${it.id}" },
                 contentType = { if (it.category == SearchCategory.NOVEL) "novel" else "artwork" },
             ) { item ->
+                val (liked, likeCount) = resolveCardLikeState(
+                    item = item,
+                    bookmarkedIllusts = bookmarkedIllusts,
+                    bookmarkedNovels = bookmarkedNovels,
+                )
                 ArtworkCard(
                     item = item,
                     showAuthor = false,
@@ -1056,6 +1088,9 @@ private fun AuthorWorksPage(
                     titleStyle = titleStyle,
                     summaryStyle = summaryStyle,
                     accentSummaryStyle = accentSummaryStyle,
+                    isLiked = liked,
+                    likeCount = likeCount,
+                    onToggleLike = onToggleLike?.let { toggle -> { toggle(item) } },
                     onClick = {
                         val kind = if (item.category == SearchCategory.NOVEL) {
                             "novel"
