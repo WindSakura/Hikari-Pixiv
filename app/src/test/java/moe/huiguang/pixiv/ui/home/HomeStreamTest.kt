@@ -81,8 +81,8 @@ class HomeStreamTest {
             resolveHomeBucketItems(HomeBucketKey.Following(SearchCategory.NOVEL, FollowingRestrict.ALL), feed, emptyMap()).map { it.id },
         )
 
-        val bookmarkKey = HomeBucketKey.Bookmarks(SearchCategory.NOVEL, privateOnly = false)
-        val overrides = mapOf(bookmarkKey to listOf(item("nb1", SearchCategory.NOVEL)))
+        val bookmarkKey: HomeBucketKey = HomeBucketKey.Bookmarks(SearchCategory.NOVEL, privateOnly = false)
+        val overrides = mapOf<HomeBucketKey, List<SearchItem>>(bookmarkKey to listOf(item("nb1", SearchCategory.NOVEL)))
         assertEquals(
             listOf("nb1"),
             resolveHomeBucketItems(bookmarkKey, feed, overrides).map { it.id },
