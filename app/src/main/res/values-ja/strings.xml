@@ -183,6 +183,9 @@
     <string name="settings_theme_system">システムに従う</string>
     <string name="settings_theme_light">ライト</string>
     <string name="settings_theme_dark">ダーク</string>
+    <string name="settings_home_layout">ホーム表示形式</string>
+    <string name="settings_home_layout_summary">イラスト・マンガ・小説ごとにウォーターフォールまたはリスト表示を設定</string>
+    <string name="settings_home_layout_novel_summary">リスト表示では小説のタイトル・シリーズ名・あらすじをより見やすく表示します</string>
     <string name="settings_interaction">操作</string>
     <string name="settings_contour_glow">輪郭グロー効果</string>
     <string name="settings_contour_glow_summary">フローティングバーやカードに凝光エッジハイライトと光彩効果を適用</string>

@@ -183,6 +183,9 @@
     <string name="settings_theme_system">Follow system</string>
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
+    <string name="settings_home_layout">Home Layout</string>
+    <string name="settings_home_layout_summary">Choose waterfall or list view separately for Illust, Manga, and Novel</string>
+    <string name="settings_home_layout_novel_summary">List view displays fuller novel titles, series names, and excerpts</string>
     <string name="settings_interaction">Interaction</string>
     <string name="settings_contour_glow">Contour glow</string>
     <string name="settings_contour_glow_summary">Enable edge glow and caustic highlights on floating bars and cards</string>

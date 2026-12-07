@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -314,6 +316,172 @@ fun ArtworkCard(
             )
         } else if (!isNovel || item.description.isBlank()) {
             Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+/**
+ * Full-width horizontal list card counterpart to [ArtworkCard], used when a Home
+ * category (插画 / 漫画 / 小说) is switched to List View in Settings.
+ */
+@Composable
+fun ArtworkListCard(
+    item: SearchItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showAuthor: Boolean = true,
+    contentFilter: ContentFilter = ContentFilter(),
+    listQuality: ImageQuality = ImageQuality.MEDIUM,
+    colors: CouiPageColors = CouiPageDefaults.themeColors(),
+    dark: Boolean = CouiTheme.isDark,
+    cardIndication: IndicationNodeFactory = rememberCardPressIndication(WorkRowCardShape, dark),
+    titleStyle: TextStyle = rememberCouiTextStyle(CouiTextKind.ItemTitle).copy(
+        color = colors.title,
+        textAlign = TextAlign.Start,
+    ),
+    summaryStyle: TextStyle = rememberCouiTextStyle(CouiTextKind.ItemSummary).copy(
+        color = colors.summary,
+        textAlign = TextAlign.Start,
+    ),
+    accentSummaryStyle: TextStyle = summaryStyle.copy(color = colors.accent),
+) {
+    val haptics = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val isNovel = item.category == SearchCategory.NOVEL
+    val isManga = item.category == SearchCategory.MANGA
+    val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType)
+    val contentBadges = contentFilter.activeBadges(item.xRestrict, item.aiType)
+    val imageUrl = resolveListThumbUrl(item.thumbUrl.ifBlank { item.fullUrl }, listQuality)
+    val description = remember(item.title, item.userName) {
+        when {
+            item.title.isNotBlank() && item.userName.isNotBlank() -> "${item.title} · ${item.userName}"
+            item.title.isNotBlank() -> item.title
+            else -> item.userName
+        }
+    }
+    val thumbModifier = if (isNovel) {
+        Modifier.width(72.dp).height(100.dp)
+    } else {
+        Modifier.size(84.dp)
+    }
+    val metaSuffix = when {
+        isNovel && item.textCount > 0 -> stringResource(R.string.card_novel_words, formatCharCount(item.textCount))
+        isNovel -> stringResource(R.string.filter_novel)
+        isManga && item.pageCount > 1 -> "${stringResource(R.string.filter_manga)} · P·${item.pageCount}"
+        isManga -> stringResource(R.string.filter_manga)
+        item.pageCount > 1 -> "${stringResource(R.string.filter_illust)} · P·${item.pageCount}"
+        else -> stringResource(R.string.filter_illust)
+    }
+    val metaLine = remember(showAuthor, item.userName, metaSuffix) {
+        if (showAuthor && item.userName.isNotBlank()) "${item.userName} · $metaSuffix" else metaSuffix
+    }
+    val tagLine = remember(item.tags) {
+        item.tags.take(3).joinToString(" ") { "#$it" }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.card, WorkRowCardShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = cardIndication,
+                role = Role.Button,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+            )
+            .padding(10.dp),
+        verticalAlignment = if (isNovel) Alignment.Top else Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = thumbModifier
+                .clip(CardInnerShape)
+                .background(colors.background),
+        ) {
+            RetryableImage(
+                url = imageUrl,
+                contentDescription = description,
+                contentScale = ContentScale.Crop,
+                placeholderColor = colors.background.copy(alpha = 0.5f),
+                allowRgb565 = listQuality != ImageQuality.ORIGINAL,
+                maxDecodeSizePx = if (maskBlur) 64 else listMaxDecodeSizePx(listQuality),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (maskBlur) Modifier.blur(6.dp) else Modifier),
+            )
+            if (maskBlur) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color(0x55000000)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val badgesToShow = contentBadges.ifEmpty { listOf(ContentBadgeKind.R18) }.take(1)
+                    ContentBadgeRow(badges = badgesToShow, dark = dark, compact = true)
+                }
+            } else if (contentBadges.isNotEmpty()) {
+                ContentBadgeRow(
+                    badges = contentBadges,
+                    dark = dark,
+                    compact = true,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp),
+                )
+            }
+            if (!isNovel && item.pageCount > 1) {
+                CornerBadge(
+                    text = "P·${item.pageCount}",
+                    compact = true,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            BasicText(
+                text = item.title.ifBlank { stringResource(R.string.untitled_work) },
+                style = titleStyle,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isNovel && !item.seriesTitle.isNullOrBlank()) {
+                BasicText(
+                    text = item.seriesTitle.orEmpty(),
+                    style = accentSummaryStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (isNovel && item.description.isNotBlank()) {
+                BasicText(
+                    text = item.description,
+                    style = summaryStyle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicText(
+                text = metaLine,
+                style = summaryStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!isNovel && tagLine.isNotEmpty()) {
+                BasicText(
+                    text = tagLine,
+                    style = summaryStyle.copy(color = colors.summary.copy(alpha = 0.8f)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

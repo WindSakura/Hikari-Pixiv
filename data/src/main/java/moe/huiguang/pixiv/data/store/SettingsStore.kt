@@ -33,6 +33,18 @@ enum class AppLanguage(val tag: String) {
     }
 }
 
+/** Per-category home feed layout style configured under Settings -> Appearance -> Home Display Layout. */
+enum class HomeDisplayLayout(val key: String) {
+    WATERFALL("waterfall"),
+    LIST("list"),
+    ;
+
+    companion object {
+        fun fromKey(value: String?): HomeDisplayLayout =
+            entries.firstOrNull { it.key == value } ?: WATERFALL
+    }
+}
+
 /** Light / dark override; `SYSTEM` keeps following the OS. */
 enum class ThemeMode(val key: String) {
     SYSTEM("system"),
@@ -224,6 +236,9 @@ data class SettingsState(
     val homeNovelRankingMode: RankingMode = RankingMode.DAILY,
     val homeFollowingRestrict: FollowingRestrict = FollowingRestrict.ALL,
     val homeBookmarkPrivate: Boolean = false,
+    val homeIllustLayout: HomeDisplayLayout = HomeDisplayLayout.WATERFALL,
+    val homeMangaLayout: HomeDisplayLayout = HomeDisplayLayout.WATERFALL,
+    val homeNovelLayout: HomeDisplayLayout = HomeDisplayLayout.WATERFALL,
     val searchSortOrder: SearchSortOrder = SearchSortOrder.NEWEST,
     val searchRatingFilter: SearchRatingFilter = SearchRatingFilter.ALL,
     val searchHistoryFilter: Int = 0,
@@ -237,6 +252,12 @@ data class SettingsState(
         get() = notifFollowedYou || notifMyPixivApproved || notifFollowingWorks || notifSeriesUpdates || notifPixivision
     val requiresSignedInNotificationPoll: Boolean
         get() = notifFollowedYou || notifMyPixivApproved || notifFollowingWorks || notifSeriesUpdates
+
+    fun homeLayoutFor(category: SearchCategory): HomeDisplayLayout = when (category) {
+        SearchCategory.ILLUST -> homeIllustLayout
+        SearchCategory.MANGA -> homeMangaLayout
+        SearchCategory.NOVEL -> homeNovelLayout
+    }
 }
 
 /**
@@ -505,6 +526,23 @@ class SettingsStore(private val store: KeyValueStore) {
     fun setHomeBookmarkPrivate(privateOnly: Boolean) {
         store.putBoolean(KEY_HOME_BOOKMARK_PRIVATE, privateOnly)
         _state.value = _state.value.copy(homeBookmarkPrivate = privateOnly)
+    }
+
+    fun setHomeLayout(category: SearchCategory, layout: HomeDisplayLayout) {
+        when (category) {
+            SearchCategory.ILLUST -> {
+                store.putString(KEY_HOME_ILLUST_LAYOUT, layout.key)
+                _state.value = _state.value.copy(homeIllustLayout = layout)
+            }
+            SearchCategory.MANGA -> {
+                store.putString(KEY_HOME_MANGA_LAYOUT, layout.key)
+                _state.value = _state.value.copy(homeMangaLayout = layout)
+            }
+            SearchCategory.NOVEL -> {
+                store.putString(KEY_HOME_NOVEL_LAYOUT, layout.key)
+                _state.value = _state.value.copy(homeNovelLayout = layout)
+            }
+        }
     }
 
     fun setSearchSortOrder(order: SearchSortOrder) {
@@ -918,6 +956,9 @@ class SettingsStore(private val store: KeyValueStore) {
             ),
             homeFollowingRestrict = FollowingRestrict.fromApiValue(store.getString(KEY_HOME_FOLLOWING_RESTRICT)),
             homeBookmarkPrivate = store.getBoolean(KEY_HOME_BOOKMARK_PRIVATE, false),
+            homeIllustLayout = HomeDisplayLayout.fromKey(store.getString(KEY_HOME_ILLUST_LAYOUT)),
+            homeMangaLayout = HomeDisplayLayout.fromKey(store.getString(KEY_HOME_MANGA_LAYOUT)),
+            homeNovelLayout = HomeDisplayLayout.fromKey(store.getString(KEY_HOME_NOVEL_LAYOUT)),
             searchSortOrder = store.getString(KEY_SEARCH_SORT_ORDER)
                 ?.let { raw -> SearchSortOrder.entries.firstOrNull { it.name == raw } }
                 ?: SearchSortOrder.NEWEST,
@@ -1165,6 +1206,9 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_HOME_NOVEL_RANKING_MODE = "home_novel_ranking_mode"
         private const val KEY_HOME_FOLLOWING_RESTRICT = "home_following_restrict"
         private const val KEY_HOME_BOOKMARK_PRIVATE = "home_bookmark_private"
+        private const val KEY_HOME_ILLUST_LAYOUT = "home_illust_layout"
+        private const val KEY_HOME_MANGA_LAYOUT = "home_manga_layout"
+        private const val KEY_HOME_NOVEL_LAYOUT = "home_novel_layout"
         private const val KEY_SEARCH_SORT_ORDER = "search_sort_order"
         private const val KEY_SEARCH_RATING_FILTER = "search_rating_filter"
         private const val KEY_SEARCH_HISTORY_FILTER = "search_history_filter"

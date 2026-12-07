@@ -69,6 +69,7 @@ import com.itos.coui.navigation.NavigationBar
 import moe.huiguang.pixiv.AppContainer
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchMode
+import moe.huiguang.pixiv.data.store.HomeDisplayLayout
 import moe.huiguang.pixiv.data.search.SearchIntent
 import moe.huiguang.pixiv.data.search.SearchIntentParser
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
@@ -141,8 +142,9 @@ fun AppRoot(container: AppContainer) {
     val activeHomeFirstItem by remember(homeTabState) {
         derivedStateOf { homeTabState.activeGridState().firstVisibleItemIndex }
     }
-    val homeShowThreshold = 4 * homeColumns + 1
-    val homeHideThreshold = 2 * homeColumns
+    val activeHomeIsList = settingsState.homeLayoutFor(homeTabState.category) == HomeDisplayLayout.LIST
+    val homeShowThreshold = if (activeHomeIsList) 6 else 4 * homeColumns + 1
+    val homeHideThreshold = if (activeHomeIsList) 2 else 2 * homeColumns
     LaunchedEffect(
         homeTabState.categoryIndex,
         homeTabState.section,

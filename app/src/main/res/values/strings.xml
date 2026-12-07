@@ -182,6 +182,9 @@
     <string name="settings_theme_system">跟随系统</string>
     <string name="settings_theme_light">浅色</string>
     <string name="settings_theme_dark">深色</string>
+    <string name="settings_home_layout">首页展示方式</string>
+    <string name="settings_home_layout_summary">分别设置插画、漫画与小说的瀑布流或列表视图</string>
+    <string name="settings_home_layout_novel_summary">列表视图可展示更完整的小说标题、系列与简介摘要</string>
     <string name="settings_interaction">交互</string>
     <string name="settings_contour_glow">凝光轮廓光</string>
     <string name="settings_contour_glow_summary">为浮动栏与卡片启用凝光边缘描边及光晕效果</string>

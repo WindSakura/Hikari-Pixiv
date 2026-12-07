@@ -127,6 +127,7 @@ import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.repo.EngagementEvent
 import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
+import moe.huiguang.pixiv.data.store.HomeDisplayLayout
 import moe.huiguang.pixiv.data.store.HomeFeedCache
 import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
@@ -134,14 +135,18 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
+import moe.huiguang.pixiv.design.components.ArtworkListCard
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.WaterfallSkeleton
+import moe.huiguang.pixiv.design.components.WorkRowCardShape
+import moe.huiguang.pixiv.design.components.listMaxDecodeSizePx
 import moe.huiguang.pixiv.design.components.rememberAdaptiveSegmentedControlWidth
 import moe.huiguang.pixiv.design.components.rememberCardPressIndication
+import moe.huiguang.pixiv.design.components.resolveListThumbUrl
 import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
 import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
@@ -443,6 +448,7 @@ fun HomeScreen(
 
     val dark = CouiTheme.isDark
     val cardIndication = rememberCardPressIndication(ArtworkCardOuterShape, dark)
+    val listCardIndication = rememberCardPressIndication(WorkRowCardShape, dark)
     val baseTitleStyle = rememberCouiTextStyle(CouiTextKind.ItemTitle)
     val baseSummaryStyle = rememberCouiTextStyle(CouiTextKind.ItemSummary)
     val cardTitleStyle = remember(baseTitleStyle, colors.title) {
@@ -587,6 +593,8 @@ fun HomeScreen(
                             ) { selectedSection ->
                                 val bucket = tabState.bucketFor(activeCategory, selectedSection, allowR18)
                                 val waterfallQuality = settingsState.waterfallQuality
+                                val listQuality = settingsState.listQuality
+                                val isListLayout = settingsState.homeLayoutFor(activeCategory) == HomeDisplayLayout.LIST
                                 val needsLogin = sessionId == null &&
                                     (selectedSection == HOME_SECTION_DYNAMICS || selectedSection == HOME_SECTION_BOOKMARKS)
 
@@ -624,7 +632,7 @@ fun HomeScreen(
                                 val appContext = LocalContext.current
 
                                 val latestVisible by rememberUpdatedState(visible)
-                                LaunchedEffect(gridState, bucket, waterfallQuality) {
+                                LaunchedEffect(gridState, bucket, waterfallQuality, listQuality, isListLayout) {
                                     val enqueuedUrls = HashSet<String>(96)
                                     val activePreloads = ArrayDeque<Pair<Int, Disposable>>(24)
                                     snapshotFlow {
@@ -646,15 +654,24 @@ fun HomeScreen(
                                             val end = (lastIndex + 7).coerceAtMost(list.size)
                                             if (start >= end) return@collectLatest
                                             val loader = appContext.imageLoader
-                                            val maxDecode = waterfallMaxDecodeSizePx(waterfallQuality)
+                                            val activeQuality = if (isListLayout) listQuality else waterfallQuality
+                                            val maxDecode = if (isListLayout) {
+                                                listMaxDecodeSizePx(listQuality)
+                                            } else {
+                                                waterfallMaxDecodeSizePx(waterfallQuality)
+                                            }
                                             for (i in start until end) {
                                                 val item = list[i]
                                                 if (item.thumbUrl.isBlank() && item.fullUrl.isBlank()) continue
-                                                val url = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, waterfallQuality)
+                                                val url = if (isListLayout) {
+                                                    resolveListThumbUrl(item.thumbUrl.ifBlank { item.fullUrl }, listQuality)
+                                                } else {
+                                                    resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, waterfallQuality)
+                                                }
                                                 if (url.isBlank() || !enqueuedUrls.add(url)) continue
                                                 val reqBuilder = ImageRequest.Builder(appContext)
                                                     .data(url)
-                                                    .allowRgb565(waterfallQuality != ImageQuality.ORIGINAL)
+                                                    .allowRgb565(activeQuality != ImageQuality.ORIGINAL)
                                                     .precision(Precision.INEXACT)
                                                 if (maxDecode > 0) reqBuilder.size(Size(maxDecode, maxDecode))
                                                 val disposable = loader.enqueue(reqBuilder.build())
@@ -905,20 +922,48 @@ fun HomeScreen(
                                         items(
                                             items = visible,
                                             key = { "${bucket}-${it.category.name}-${it.id}" },
-                                            contentType = { if (it.category == SearchCategory.NOVEL) "novel" else "artwork" },
+                                            span = {
+                                                if (isListLayout) StaggeredGridItemSpan.FullLine
+                                                else StaggeredGridItemSpan.SingleLane
+                                            },
+                                            contentType = {
+                                                when {
+                                                    isListLayout && it.category == SearchCategory.NOVEL -> "novel_list"
+                                                    isListLayout -> "artwork_list"
+                                                    it.category == SearchCategory.NOVEL -> "novel"
+                                                    else -> "artwork"
+                                                }
+                                            },
                                         ) { item ->
-                                            ArtworkCard(
-                                                item = item,
-                                                contentFilter = contentFilter,
-                                                imageQuality = waterfallQuality,
-                                                colors = colors,
-                                                dark = dark,
-                                                cardIndication = cardIndication,
-                                                titleStyle = cardTitleStyle,
-                                                summaryStyle = cardSummaryStyle,
-                                                accentSummaryStyle = cardAccentSummaryStyle,
-                                                onClick = { onOpenWork(item) },
-                                            )
+                                            if (isListLayout) {
+                                                CenteredReadableBox {
+                                                    ArtworkListCard(
+                                                        item = item,
+                                                        contentFilter = contentFilter,
+                                                        listQuality = listQuality,
+                                                        colors = colors,
+                                                        dark = dark,
+                                                        cardIndication = listCardIndication,
+                                                        titleStyle = cardTitleStyle,
+                                                        summaryStyle = cardSummaryStyle,
+                                                        accentSummaryStyle = cardAccentSummaryStyle,
+                                                        onClick = { onOpenWork(item) },
+                                                    )
+                                                }
+                                            } else {
+                                                ArtworkCard(
+                                                    item = item,
+                                                    contentFilter = contentFilter,
+                                                    imageQuality = waterfallQuality,
+                                                    colors = colors,
+                                                    dark = dark,
+                                                    cardIndication = cardIndication,
+                                                    titleStyle = cardTitleStyle,
+                                                    summaryStyle = cardSummaryStyle,
+                                                    accentSummaryStyle = cardAccentSummaryStyle,
+                                                    onClick = { onOpenWork(item) },
+                                                )
+                                            }
                                         }
                                     }
 
