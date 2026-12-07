@@ -294,7 +294,12 @@
     <string name="action_failed">操作失敗，請重試</string>
     <string name="welcome_heading">歡迎使用</string>
     <string name="welcome_subtitle">提供純粹的 Pixiv 插畫、漫畫與小說瀏覽體驗</string>
-    <string name="welcome_privacy_body">「繪光（Hikari）」是一款面向 Pixiv 社群的第三方瀏覽客戶端，提供插畫、漫畫與小說的瀏覽、搜尋及閱讀功能。在您同意本聲明後，本應用程式將連接網絡以載入 Pixiv（pixiv.net、app-api.pixiv.net、oauth.secure.pixiv.net、pximg.net、embed.pixiv.net、pixiv.me）與 Pixivision 官方內容並同步您的作者關注與作品收藏狀態（標籤收藏僅儲存在本機，不會上傳或同步）。授權通知權限且保留對應開關開啟時，後台任務將按「設定 → 網絡與儲存 → 通知管理」設定定期向 Pixiv / Pixivision 輪詢已啟用通知或向 GitHub 發起匿名唯讀版本更新檢查（造訪「關於」頁面或主動點擊「檢查更新」時亦使用不含用戶及裝置識別資訊的獨立客戶端存取 GitHub）。當您儲存原圖或匯出小說文字檔案時，本應用程式預設將檔案寫入系統下載目錄下的 Hikari 資料夾（或您在「設定 → 網絡與儲存 → 下載功能 → 下載位置」中主動授權的自選目錄），並於本機私有目錄儲存下載紀錄與離線中繼資料；登入透過系統瀏覽器 / Chrome Custom Tabs 完成 Pixiv 官方 OAuth2 授權，僅於本機密鑰庫加密儲存 OAuth2 權杖與用戶帳號識別（絕不取得或儲存帳號密碼）。我們不會收集或向任何第三方上傳您的個人私隱資料。</string>
+    <string name="welcome_privacy_sec_network_title">網絡存取與資料同步</string>
+    <string name="welcome_privacy_sec_network_body">「繪光（Hikari）」是面向 Pixiv 社群的第三方瀏覽客戶端，提供插畫、漫畫與小說的瀏覽、搜尋及閱讀功能。同意本聲明後，應用程式將連接 Pixiv（pixiv.net、app-api.pixiv.net、oauth.secure.pixiv.net、pximg.net、embed.pixiv.net、pixiv.me）與 Pixivision 官方服務以載入內容，並同步您的關注與作品收藏狀態（標籤收藏僅儲存在本機，不會上傳或同步）。授權通知權限且保留開關開啟時，後台將按「設定 → 網絡與儲存 → 通知管理」定期輪詢已啟用通知，或透過不含用戶及裝置識別資訊的獨立客戶端向 GitHub 發起匿名唯讀更新檢查（造訪「關於」或點擊「檢查更新」時亦同）。</string>
+    <string name="welcome_privacy_sec_storage_title">登入授權與本機儲存</string>
+    <string name="welcome_privacy_sec_storage_body">登入透過系統瀏覽器 / Chrome Custom Tabs 完成 Pixiv 官方 OAuth2 授權，僅於 Android Keystore 密鑰庫中加密儲存 OAuth2 權杖與帳號識別，絕不取得或儲存帳號密碼。儲存原圖或匯出小說文字檔案時，檔案預設寫入系統下載目錄下的 Hikari 資料夾（或您在「設定 → 網絡與儲存 → 下載功能 → 下載位置」中主動授權的自選目錄），並於本機私有目錄儲存下載紀錄與離線中繼資料。</string>
+    <string name="welcome_privacy_sec_privacy_title">私隱承諾</string>
+    <string name="welcome_privacy_sec_privacy_body">我們不設自有後端伺服器，不會收集、追蹤或向任何第三方上傳您的個人私隱資料。</string>
     <string name="welcome_agree">同意並使用</string>
     <string name="welcome_disagree">不同意並退出</string>
     <string name="about_app_tagline">第三方 Pixiv 插畫、漫畫與小說瀏覽客戶端</string>

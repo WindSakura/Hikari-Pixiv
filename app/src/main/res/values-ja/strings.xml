@@ -295,7 +295,12 @@
     <string name="action_failed">操作に失敗しました。再試行してください</string>
     <string name="welcome_heading">ようこそ</string>
     <string name="welcome_subtitle">シンプルで快適な Pixiv イラスト・マンガ・小説ビューア</string>
-    <string name="welcome_privacy_body">「Hikari」は Pixiv 向けのサードパーティ製ブラウジングクライアントであり、イラスト・マンガ・小説の閲覧、検索、読書機能を提供します。本声明に同意すると、Pixiv（pixiv.net、app-api.pixiv.net、oauth.secure.pixiv.net、pximg.net、embed.pixiv.net、pixiv.me）および Pixivision の公式コンテンツ取得や、フォロー・ブックマーク状態の同期のためにネットワークに接続します（お気に入りタグは端末内にのみ保存され、外部へ送信・同期されません）。通知権限が許可され「設定 → ネットワークとストレージ → 通知管理」の各項目が有効な場合、バックグラウンド処理が有効な Pixiv / Pixivision 更新の確認や GitHub への匿名アップデート確認を定期的に実行します（「このアプリについて」表示時や手動「アップデートを確認」時もユーザー・端末識別子を含まない独立クライアントで GitHub へ通信します）。画像保存や小説 TXT 書き出し時には既定で Download フォルダ内の Hikari サブフォルダ（または選択した保存先）に保存し、ログインはシステムブラウザ / Chrome Custom Tabs 上の Pixiv 公式 OAuth2 で完了し、OAuth2 トークンおよびアカウント識別子のみを Android Keystore で暗号化保存します（パスワードの取得や保存は一切行いません）。利用者の個人データを収集・外部送信することはありません。</string>
+    <string name="welcome_privacy_sec_network_title">ネットワーク通信と同期</string>
+    <string name="welcome_privacy_sec_network_body">「Hikari」は Pixiv 向けのサードパーティ製クライアントであり、イラスト・マンガ・小説の閲覧、検索、読書機能を提供します。同意すると、Pixiv（pixiv.net、app-api.pixiv.net、oauth.secure.pixiv.net、pximg.net、embed.pixiv.net、pixiv.me）および Pixivision の公式サービスに接続してコンテンツを取得し、フォロー・ブックマーク状態を同期します（お気に入りタグは端末内のみに保存され、外部送信されません）。通知権限と「設定 → ネットワークとストレージ → 通知管理」の各項目が有効な場合、定期的な更新確認や、ユーザー・端末識別子を含まない独立クライアントによる GitHub への匿名アップデート確認を実行します（「このアプリについて」や手動確認時も同様です）。</string>
+    <string name="welcome_privacy_sec_storage_title">ログインと端末内ストレージ</string>
+    <string name="welcome_privacy_sec_storage_body">ログインはシステムブラウザ / Chrome Custom Tabs 上の Pixiv 公式 OAuth2 で完了し、OAuth2 トークンとアカウント識別子のみを Android Keystore で暗号化保存します（パスワードの取得や保存は一切行いません）。画像保存や小説 TXT 書き出し時は既定で Download フォルダ内の Hikari サブフォルダ（または選択した保存先）に保存し、ダウンロード履歴とオフラインメタデータは端末内の非公開領域に保存します。</string>
+    <string name="welcome_privacy_sec_privacy_title">プライバシーに関する約束</string>
+    <string name="welcome_privacy_sec_privacy_body">独自のバックエンドサーバーは持たず、利用者の個人データを収集・追跡・外部送信することはありません。</string>
     <string name="welcome_agree">同意して続行</string>
     <string name="welcome_disagree">同意せず終了</string>
     <string name="about_app_tagline">サードパーティ製 Pixiv イラスト・マンガ・小説クライアント</string>
