@@ -750,6 +750,8 @@
     <string name="dev_notif_sample_author_2">汐音（サンプル作者）</string>
     <string name="dev_notif_sample_single_sub">新しいイラストを投稿しました</string>
     <string name="account_manage_title">アカウント管理</string>
+    <string name="account_manage_short">管理</string>
+    <string name="account_switch_count">%1$d 件</string>
     <string name="account_saved_group">保存済みアカウント</string>
     <string name="account_empty_summary">ログイン中の Pixiv アカウントがありません。タップして追加</string>
     <string name="account_switched_toast">%1$s に切り替えました</string>
@@ -757,7 +759,6 @@
     <string name="account_info_title">アカウント情報</string>
     <string name="account_info_entry_summary">アカウント詳細の確認・認証情報の更新・トークン書き出し</string>
     <string name="account_add">アカウントを追加</string>
-    <string name="account_add_summary">ブラウザまたは Refresh Token で別の Pixiv アカウントにログイン</string>
     <string name="account_logout_current">現在のアカウントからログアウト</string>
     <string name="account_logout_current_confirm">現在のアカウントからログアウトしますか？</string>
     <string name="account_logout_current_message">現在のアカウントの暗号化認証情報を削除し、次の保存済みアカウントへ自動で切り替えます。他の保存済みアカウントには影響しません。</string>

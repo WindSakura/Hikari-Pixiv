@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.backdrop.couiBackdrop
@@ -189,8 +190,8 @@ fun AccountManagementScreen(
                         }
                     }
 
-                    Group(title = stringResource(R.string.account_actions_group)) {
-                        if (activeUid != null) {
+                    if (activeUid != null) {
+                        Group(title = stringResource(R.string.account_actions_group)) {
                             Item(
                                 onClick = onOpenAccountInfo,
                                 trailing = { NextChevron() },
@@ -208,24 +209,6 @@ fun AccountManagementScreen(
                                     color = colors.title,
                                 )
                             }
-                            Divider()
-                        }
-                        Item(
-                            onClick = onAddAccount,
-                            trailing = { NextChevron() },
-                            summary = {
-                                Text(
-                                    text = stringResource(R.string.account_add_summary),
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = colors.summary,
-                                )
-                            },
-                        ) {
-                            Text(
-                                text = stringResource(R.string.account_add),
-                                kind = CouiTextKind.ItemTitle,
-                                color = colors.title,
-                            )
                         }
                     }
 
@@ -381,11 +364,10 @@ private fun AccountEntryRow(
 ) {
     val mainSource = remember { MutableInteractionSource() }
     val deleteSource = remember { MutableInteractionSource() }
-    val subtitle = remember(account.userId, account.mailAddress, account.account) {
-        val secondary = account.maskedMailAddress().ifBlank {
+    val secondary = remember(account.mailAddress, account.account) {
+        account.maskedMailAddress().ifBlank {
             account.account.takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty()
         }
-        if (secondary.isNotEmpty()) "UID ${account.userId} · $secondary" else "UID ${account.userId}"
     }
 
     Row(
@@ -420,13 +402,24 @@ private fun AccountEntryRow(
                     kind = CouiTextKind.ItemTitle,
                     color = colors.title,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = subtitle,
+                    text = "UID ${account.userId}",
                     kind = CouiTextKind.ItemSummary,
                     color = colors.summary,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (secondary.isNotEmpty()) {
+                    Text(
+                        text = secondary,
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.summary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             if (active) {
                 Spacer(Modifier.width(8.dp))

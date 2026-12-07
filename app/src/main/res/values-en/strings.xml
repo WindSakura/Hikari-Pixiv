@@ -750,6 +750,8 @@
     <string name="dev_notif_sample_author_2">Shion</string>
     <string name="dev_notif_sample_single_sub">Posted a new illustration</string>
     <string name="account_manage_title">Accounts</string>
+    <string name="account_manage_short">Manage</string>
+    <string name="account_switch_count">%1$d accounts</string>
     <string name="account_saved_group">Saved accounts</string>
     <string name="account_empty_summary">No Pixiv accounts signed in yet. Tap to sign in.</string>
     <string name="account_switched_toast">Switched to %1$s</string>
@@ -757,7 +759,6 @@
     <string name="account_info_title">Account info</string>
     <string name="account_info_entry_summary">View account details, refresh credentials, and export token</string>
     <string name="account_add">Add account</string>
-    <string name="account_add_summary">Sign in to another Pixiv account via browser or Refresh Token</string>
     <string name="account_logout_current">Sign out current account</string>
     <string name="account_logout_current_confirm">Sign out current account?</string>
     <string name="account_logout_current_message">Removes encrypted credentials for the current account and switches to the next saved account. Other saved accounts remain untouched.</string>

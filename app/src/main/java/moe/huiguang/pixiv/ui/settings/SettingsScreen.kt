@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -84,7 +85,6 @@ fun SettingsScreen(
     onOpenNotificationSettings: () -> Unit = {},
     onOpenLanguageSettings: () -> Unit = {},
     onOpenAutomationSettings: () -> Unit = {},
-    onLoggedOut: () -> Unit = { settings.logout() },
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
@@ -139,7 +139,6 @@ fun SettingsScreen(
         AppLanguage.JAPANESE -> stringResource(R.string.settings_language_ja)
     }
     var confirmClear by remember { mutableStateOf(false) }
-    var confirmLogout by remember { mutableStateOf(false) }
     var cleared by remember { mutableStateOf(false) }
 
     Box(
@@ -193,6 +192,8 @@ fun SettingsScreen(
                                 text = accountManageSummary,
                                 kind = CouiTextKind.ItemSummary,
                                 color = colors.summary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         },
                     ) {
@@ -221,14 +222,6 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = stringResource(R.string.account_info_title),
-                                kind = CouiTextKind.ItemTitle,
-                                color = colors.title,
-                            )
-                        }
-                        Divider()
-                        Item(onClick = { confirmLogout = true }) {
-                            Text(
-                                text = stringResource(R.string.profile_logout),
                                 kind = CouiTextKind.ItemTitle,
                                 color = colors.title,
                             )
@@ -296,7 +289,9 @@ fun SettingsScreen(
                             onSelect = { settings.setThemeMode(ThemeMode.DARK) },
                         )
                     }
-                    Divider()
+                }
+
+                Group {
                     Item(
                         onClick = onOpenHomeLayoutSettings,
                         trailing = { NextChevron() },
@@ -579,35 +574,6 @@ fun SettingsScreen(
 
     val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null
     val destructiveColors = CouiDialogDefaults.primaryActionColors(CouiDialogDefaults.colors(dark).destructive)
-    Dialog(
-        visible = confirmLogout,
-        onDismissRequest = { confirmLogout = false },
-        title = if (state.accounts.size > 1) {
-            stringResource(R.string.account_logout_all_confirm)
-        } else {
-            stringResource(R.string.profile_logout_confirm)
-        },
-        message = if (state.accounts.size > 1) {
-            stringResource(R.string.account_logout_all_message)
-        } else {
-            stringResource(R.string.profile_logout_message)
-        },
-        material = dialogMaterial,
-        backdrop = windowBackdrop,
-        confirmAction = CouiDialogAction(
-            text = stringResource(R.string.action_confirm),
-            onClick = {
-                onLoggedOut()
-                confirmLogout = false
-            },
-            style = CouiDialogActionStyle.Primary,
-            colors = destructiveColors,
-        ),
-        dismissAction = CouiDialogAction(
-            text = stringResource(R.string.action_cancel),
-            onClick = { confirmLogout = false },
-        ),
-    )
 
     Dialog(
         visible = confirmClear,

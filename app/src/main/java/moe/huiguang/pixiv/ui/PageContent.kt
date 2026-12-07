@@ -234,7 +234,6 @@ fun PageContent(
                 onOpenNotificationSettings = { onOpen(Route.NotificationSettings) },
                 onOpenLanguageSettings = { onOpen(Route.LanguageSettings) },
                 onOpenAutomationSettings = { onOpen(Route.AutomationSettings) },
-                onLoggedOut = { container.logout() },
             )
 
             Route.LanguageSettings -> LanguageSettingsScreen(

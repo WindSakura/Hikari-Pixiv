@@ -620,6 +620,7 @@ private fun AccountInfoHeader(
                 kind = CouiTextKind.ItemTitle,
                 color = colors.title,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             val meta = buildString {
                 append("UID ").append(account.userId)
@@ -632,6 +633,7 @@ private fun AccountInfoHeader(
                 kind = CouiTextKind.ItemSummary,
                 color = colors.summary,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             if (account.metadataSynced && account.isPremium) {
                 Text(
@@ -639,6 +641,7 @@ private fun AccountInfoHeader(
                     kind = CouiTextKind.ItemSummary,
                     color = colors.accent,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -662,6 +665,7 @@ private fun CopyableInfoItem(
                     kind = CouiTextKind.ItemValue,
                     color = colors.summary,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             },
         ) {
@@ -693,6 +697,7 @@ private fun StaticInfoItem(
                 kind = CouiTextKind.ItemValue,
                 color = colors.summary,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         },
     ) {
@@ -760,6 +765,7 @@ private fun EmailInfoRow(
                     kind = CouiTextKind.ItemValue,
                     color = colors.summary,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

@@ -749,14 +749,15 @@
     <string name="dev_notif_sample_author_2">汐音（示範畫師）</string>
     <string name="dev_notif_sample_single_sub">剛剛發佈了新插畫</string>
     <string name="account_manage_title">帳號管理</string>
+    <string name="account_manage_short">管理</string>
+    <string name="account_switch_count">%1$d 個帳號</string>
     <string name="account_saved_group">已儲存帳號</string>
     <string name="account_empty_summary">尚未登入任何 Pixiv 帳號，點擊新增帳號</string>
     <string name="account_switched_toast">已切換至 %1$s</string>
     <string name="account_actions_group">帳號與憑證</string>
-    <string name="account_info_title">帳戶資訊</string>
+    <string name="account_info_title">帳號資訊</string>
     <string name="account_info_entry_summary">查看帳號詳情、更新憑證與匯出 Token</string>
     <string name="account_add">新增帳號</string>
-    <string name="account_add_summary">透過瀏覽器或 Refresh Token 登入另一個 Pixiv 帳號</string>
     <string name="account_logout_current">登出目前帳號</string>
     <string name="account_logout_current_confirm">登出目前帳號？</string>
     <string name="account_logout_current_message">將移除目前帳號的本機加密憑證並自動切換至下一個已儲存帳號，其他已儲存帳號不受影響。</string>

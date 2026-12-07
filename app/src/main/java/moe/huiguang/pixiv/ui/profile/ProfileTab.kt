@@ -47,6 +47,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,7 +104,6 @@ fun ProfileTab(
     scrollToTopTick: Int = 0,
     onLogin: () -> Unit,
     onOpenAccountManagement: () -> Unit = {},
-    onOpenAccountInfo: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenBookmarks: () -> Unit,
@@ -204,28 +204,11 @@ fun ProfileTab(
                     fallbackAvatarUrl = activeAccount?.avatarUrl.orEmpty(),
                     handle = activeAccount?.account.orEmpty(),
                     uid = session.userId,
+                    accountCount = state.accounts.size,
                     dark = CouiTheme.isDark,
                     colors = colors,
                     onClick = onOpenAccountManagement,
                 )
-                Divider()
-                Item(
-                    onClick = onOpenAccountInfo,
-                    trailing = { NextChevron() },
-                    summary = {
-                        Text(
-                            text = stringResource(R.string.account_info_entry_summary),
-                            kind = CouiTextKind.ItemSummary,
-                            color = colors.summary,
-                        )
-                    },
-                ) {
-                    Text(
-                        text = stringResource(R.string.account_info_title),
-                        kind = CouiTextKind.ItemTitle,
-                        color = colors.title,
-                    )
-                }
             }
 
             // Separate from the identity card: same capsule as the segmented
@@ -292,7 +275,7 @@ fun ProfileTab(
             }
         }
 
-        Group(title = stringResource(R.string.settings_title)) {
+        Group {
             Item(
                 onClick = onOpenSettings,
                 trailing = { NextChevron() },
@@ -319,6 +302,7 @@ private fun AccountHeader(
     fallbackAvatarUrl: String,
     handle: String,
     uid: String,
+    accountCount: Int,
     dark: Boolean,
     colors: CouiPageColors,
     onClick: () -> Unit,
@@ -329,6 +313,11 @@ private fun AccountHeader(
         ?: fallbackName.takeIf { it.isNotBlank() }
         ?: stringResource(R.string.search_loading)
     val subtitle = if (handle.isNotBlank()) "UID $uid · @$handle" else "UID $uid"
+    val trailingHint = if (accountCount > 1) {
+        stringResource(R.string.account_switch_count, accountCount)
+    } else {
+        stringResource(R.string.account_manage_short)
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -373,15 +362,24 @@ private fun AccountHeader(
                 kind = CouiTextKind.ItemTitle,
                 color = colors.title,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = subtitle,
                 kind = CouiTextKind.ItemSummary,
                 color = colors.summary,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.width(8.dp))
+        Text(
+            text = trailingHint,
+            kind = CouiTextKind.ItemValue,
+            color = colors.summary,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(4.dp))
         NextChevron()
     }
 }

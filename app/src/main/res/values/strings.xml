@@ -749,14 +749,15 @@
     <string name="dev_notif_sample_author_2">汐音（示例画师）</string>
     <string name="dev_notif_sample_single_sub">刚刚发布了新插画</string>
     <string name="account_manage_title">账号管理</string>
+    <string name="account_manage_short">管理</string>
+    <string name="account_switch_count">%1$d 个账号</string>
     <string name="account_saved_group">已保存账号</string>
     <string name="account_empty_summary">尚未登录任何 Pixiv 账号，点击添加账号</string>
     <string name="account_switched_toast">已切换至 %1$s</string>
     <string name="account_actions_group">账号与凭证</string>
-    <string name="account_info_title">账户信息</string>
+    <string name="account_info_title">账号信息</string>
     <string name="account_info_entry_summary">查看账号详情、刷新凭证与导出 Token</string>
     <string name="account_add">添加账号</string>
-    <string name="account_add_summary">通过浏览器或 Refresh Token 登录另一个 Pixiv 账号</string>
     <string name="account_logout_current">退出当前账号</string>
     <string name="account_logout_current_confirm">退出当前账号？</string>
     <string name="account_logout_current_message">将移除当前账号的本地加密凭证并自动切换至下一个已保存账号，其他已保存账号不受影响。</string>

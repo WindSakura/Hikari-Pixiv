@@ -363,7 +363,6 @@ fun AppRoot(container: AppContainer) {
                         scrollToTopTick = scrollToTopTicks[2],
                         onLogin = { open(Route.Login) },
                         onOpenAccountManagement = { open(Route.AccountManagement) },
-                        onOpenAccountInfo = { open(Route.AccountInfo) },
                         onOpenSettings = { open(Route.Settings) },
                         onOpenHistory = { open(Route.History) },
                         onOpenBookmarks = { open(Route.Bookmarks) },
