@@ -398,7 +398,7 @@ fun resolveCardLikeState(
 }
 
 @Composable
-private fun CardLikeButton(
+internal fun CardLikeButton(
     liked: Boolean,
     count: Int,
     dark: Boolean,
@@ -611,12 +611,32 @@ fun ArtworkListCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            BasicText(
-                text = metaLine,
-                style = summaryStyle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val showFooterLike = showLikeAction && (onToggleLike != null || likeCount >= 0)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                BasicText(
+                    text = metaLine,
+                    style = summaryStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = if (showFooterLike) 6.dp else 0.dp),
+                )
+                if (showFooterLike) {
+                    CardLikeButton(
+                        liked = isLiked,
+                        count = likeCount,
+                        dark = dark,
+                        colors = colors,
+                        summaryStyle = summaryStyle,
+                        onClick = onToggleLike,
+                    )
+                }
+            }
             if (!isNovel && tagLine.isNotEmpty()) {
                 BasicText(
                     text = tagLine,

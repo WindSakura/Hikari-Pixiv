@@ -961,6 +961,17 @@ private fun BookmarksContent(
                             key = { "${if (isPrivate) "priv" else "pub"}-${it.kind}-${it.id}" },
                             contentType = { "bookmarkRow" },
                         ) { item ->
+                            val searchItem = remember(item, isOtherUser) {
+                                item.toSearchItem().let { mapped ->
+                                    if (isOtherUser) mapped else mapped.copy(isBookmarked = true)
+                                }
+                            }
+                            val (liked, likeCount) = resolveCardLikeState(
+                                item = searchItem,
+                                bookmarkedIllusts = bookmarkedIllusts,
+                                bookmarkedNovels = bookmarkedNovels,
+                            )
+                            val rowToggleLike = onToggleLike?.let { toggle -> { toggle(searchItem) } }
                             CenteredReadableBox {
                                 if (showVisibilitySwitch) {
                                     val rowKey = "${if (isPrivate) "priv" else "pub"}-${item.kind}-${item.id}"
@@ -991,6 +1002,9 @@ private fun BookmarksContent(
                                             xRestrict = item.xRestrict,
                                             aiType = item.aiType,
                                             contentFilter = contentFilter,
+                                            isLiked = liked,
+                                            likeCount = likeCount,
+                                            onToggleLike = rowToggleLike,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(10.dp),
@@ -1006,6 +1020,9 @@ private fun BookmarksContent(
                                         xRestrict = item.xRestrict,
                                         aiType = item.aiType,
                                         contentFilter = contentFilter,
+                                        isLiked = liked,
+                                        likeCount = likeCount,
+                                        onToggleLike = rowToggleLike,
                                         onClick = { onOpen(item.kind, item.id) },
                                     )
                                 }

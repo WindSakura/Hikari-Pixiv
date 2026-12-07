@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.text.rememberCouiTextStyle
 import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.data.store.ContentBadgeKind
 import moe.huiguang.pixiv.data.store.ContentFilter
@@ -56,6 +57,9 @@ fun WorkRow(
     xRestrict: Int = 0,
     aiType: Int = 0,
     contentFilter: ContentFilter = ContentFilter(),
+    isLiked: Boolean = false,
+    likeCount: Int = -1,
+    onToggleLike: (() -> Unit)? = null,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
@@ -95,6 +99,9 @@ fun WorkRow(
         xRestrict = xRestrict,
         aiType = aiType,
         contentFilter = contentFilter,
+        isLiked = isLiked,
+        likeCount = likeCount,
+        onToggleLike = onToggleLike,
         modifier = modifier
             .fillMaxWidth()
             .then(container),
@@ -115,9 +122,13 @@ internal fun WorkRowBody(
     xRestrict: Int = 0,
     aiType: Int = 0,
     contentFilter: ContentFilter = ContentFilter(),
+    isLiked: Boolean = false,
+    likeCount: Int = -1,
+    onToggleLike: (() -> Unit)? = null,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
+    val summaryStyle = rememberCouiTextStyle(CouiTextKind.ItemSummary).copy(color = colors.summary)
     val thumbShape = WorkRowThumbShape
     val maskBlur = contentFilter.shouldBlur(xRestrict, aiType)
     val badges = contentFilter.activeBadges(xRestrict, aiType)
@@ -200,6 +211,18 @@ internal fun WorkRowBody(
                 kind = CouiTextKind.ItemSummary,
                 color = colors.summary,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onToggleLike != null || likeCount >= 0) {
+            Spacer(Modifier.width(8.dp))
+            CardLikeButton(
+                liked = isLiked,
+                count = likeCount,
+                dark = dark,
+                colors = colors,
+                summaryStyle = summaryStyle,
+                onClick = onToggleLike,
             )
         }
     }

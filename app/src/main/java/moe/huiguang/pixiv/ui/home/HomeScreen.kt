@@ -941,6 +941,21 @@ fun HomeScreen(
                                                 }
                                             },
                                         ) { item ->
+                                            val (liked, likeCount) = resolveCardLikeState(
+                                                item = item,
+                                                bookmarkedIllusts = bookmarkedIllusts,
+                                                bookmarkedNovels = bookmarkedNovels,
+                                            )
+                                            val handleToggleLike: () -> Unit = {
+                                                if (sessionId == null || engagement == null) {
+                                                    onLogin()
+                                                } else {
+                                                    engagement.toggleBookmark(
+                                                        entry = item.toFavoriteEntry(),
+                                                        fallbackBookmarked = item.isBookmarked,
+                                                    )
+                                                }
+                                            }
                                             if (isListLayout) {
                                                 CenteredReadableBox {
                                                     ArtworkListCard(
@@ -953,15 +968,13 @@ fun HomeScreen(
                                                         titleStyle = cardTitleStyle,
                                                         summaryStyle = cardSummaryStyle,
                                                         accentSummaryStyle = cardAccentSummaryStyle,
+                                                        isLiked = liked,
+                                                        likeCount = likeCount,
+                                                        onToggleLike = handleToggleLike,
                                                         onClick = { onOpenWork(item) },
                                                     )
                                                 }
                                             } else {
-                                                val (liked, likeCount) = resolveCardLikeState(
-                                                    item = item,
-                                                    bookmarkedIllusts = bookmarkedIllusts,
-                                                    bookmarkedNovels = bookmarkedNovels,
-                                                )
                                                 ArtworkCard(
                                                     item = item,
                                                     contentFilter = contentFilter,
@@ -974,16 +987,7 @@ fun HomeScreen(
                                                     accentSummaryStyle = cardAccentSummaryStyle,
                                                     isLiked = liked,
                                                     likeCount = likeCount,
-                                                    onToggleLike = {
-                                                        if (sessionId == null || engagement == null) {
-                                                            onLogin()
-                                                        } else {
-                                                            engagement.toggleBookmark(
-                                                                entry = item.toFavoriteEntry(),
-                                                                fallbackBookmarked = item.isBookmarked,
-                                                            )
-                                                        }
-                                                    },
+                                                    onToggleLike = handleToggleLike,
                                                     onClick = { onOpenWork(item) },
                                                 )
                                             }
