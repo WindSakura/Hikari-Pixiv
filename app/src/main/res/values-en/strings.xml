@@ -831,6 +831,7 @@
     <string name="settings_account_multi_summary">%1$s · %2$d saved accounts</string>
     <string name="search_refresh_trending">Refresh recommended tags</string>
     <string name="search_refresh_trending_short">Refresh</string>
+    <string name="search_trending_refreshed">Recommended tags updated</string>
     <string name="search_clear_term_history">Clear search history</string>
     <string name="search_clear_term_history_message">Clears all saved search terms. Your viewed works in Me → History are not affected.</string>
     <string name="search_delete_term_title">Delete search term?</string>

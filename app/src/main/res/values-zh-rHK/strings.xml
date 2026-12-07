@@ -830,6 +830,7 @@
     <string name="settings_account_multi_summary">%1$s · 共 %2$d 個已儲存帳號</string>
     <string name="search_refresh_trending">重新整理推薦標籤</string>
     <string name="search_refresh_trending_short">重新整理</string>
+    <string name="search_trending_refreshed">已更新推薦標籤</string>
     <string name="search_clear_term_history">清空搜尋歷史</string>
     <string name="search_clear_term_history_message">將清空所有搜尋詞紀錄，不會影響「我的 → 瀏覽歷史」中的作品瀏覽紀錄。</string>
     <string name="search_delete_term_title">刪除此搜尋詞？</string>
