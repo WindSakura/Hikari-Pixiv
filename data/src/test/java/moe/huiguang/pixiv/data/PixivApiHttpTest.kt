@@ -3,7 +3,9 @@ package moe.huiguang.pixiv.data
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import moe.huiguang.pixiv.data.model.RankingMode
@@ -1025,9 +1027,9 @@ class PixivApiHttpTest {
             assertEquals(3, illustDetailHits.get())
 
             // 4. Concurrent novel fetches coalesce onto a single network call per endpoint.
-            val (n1, n2) = kotlinx.coroutines.coroutineScope {
-                val d1 = kotlinx.coroutines.async { api.novel("9999") }
-                val d2 = kotlinx.coroutines.async { api.novel("9999") }
+            val (n1, n2) = coroutineScope {
+                val d1 = async { api.novel("9999") }
+                val d2 = async { api.novel("9999") }
                 d1.await() to d2.await()
             }
             assertNotNull(n1)
