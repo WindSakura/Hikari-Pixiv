@@ -1,15 +1,16 @@
 package moe.huiguang.pixiv.ui.home
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -75,9 +76,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -96,6 +97,7 @@ import coil3.request.allowRgb565
 import coil3.size.Precision
 import coil3.size.Size
 import com.itos.coui.backdrop.CouiBackdrop
+import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Group
@@ -133,14 +135,11 @@ import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
-import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
-import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.WaterfallSkeleton
-import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.design.components.rememberAdaptiveSegmentedControlWidth
 import moe.huiguang.pixiv.design.components.rememberCardPressIndication
 import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
@@ -286,7 +285,6 @@ fun HomeTopBar(
         }
     }
     HomeOverlayHeader(
-        appTitle = stringResource(R.string.app_name),
         collapsed = collapsed,
         statusTop = statusTop,
         category = activeCategory,
@@ -444,7 +442,6 @@ fun HomeScreen(
     }
 
     val dark = CouiTheme.isDark
-    val effectDark = isDarkBackdrop(colors.background)
     val cardIndication = rememberCardPressIndication(ArtworkCardOuterShape, dark)
     val baseTitleStyle = rememberCouiTextStyle(CouiTextKind.ItemTitle)
     val baseSummaryStyle = rememberCouiTextStyle(CouiTextKind.ItemSummary)
@@ -524,7 +521,7 @@ fun HomeScreen(
         label = "homePullRefresh",
     )
 
-    val fixedGridTopPadding = statusTop + 60.dp + 54.dp
+    val fixedGridTopPadding = statusTop + 52.dp + 52.dp
 
     val statePhase = when (state) {
         is HomeUiState.Loading -> 0
@@ -703,22 +700,24 @@ fun HomeScreen(
                                     }
 
                                     // Section-specific sub-filter strip (ranking modes / dynamics visibility / bookmark visibility).
+                                    // Bleeds edge-to-edge past the grid's 16.dp horizontal padding so scrolled pills never clip mid-label.
                                     when (selectedSection) {
                                         HOME_SECTION_RANKING -> {
                                             val modes = RankingMode.modesFor(activeCategory, includeR18 = allowR18)
                                             val currentMode = tabState.rankingModeFor(activeCategory, allowR18)
                                             item(span = StaggeredGridItemSpan.FullLine, key = "ranking-modes-${activeCategory.name}") {
                                                 LazyRow(
+                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .fullBleedHorizontal(16.dp),
                                                 ) {
                                                     items(modes, key = { it.name }) { mode ->
-                                                        GlowChip(
+                                                        HomeSubFilterChip(
                                                             text = stringResource(rankingModeLabelRes(mode)),
                                                             selected = mode == currentMode,
-                                                            whiteMaterial = true,
-                                                            backdrop = staticBackdrop,
-                                                            dark = effectDark,
+                                                            dark = dark,
                                                             onClick = {
                                                                 if (mode != currentMode) {
                                                                     tabState.setRankingMode(activeCategory, mode)
@@ -735,16 +734,17 @@ fun HomeScreen(
                                             val currentRestrict = tabState.followingRestrict
                                             item(span = StaggeredGridItemSpan.FullLine, key = "dynamics-restrict-${activeCategory.name}") {
                                                 LazyRow(
+                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .fullBleedHorizontal(16.dp),
                                                 ) {
                                                     items(FollowingRestrict.entries, key = { it.name }) { restrict ->
-                                                        GlowChip(
+                                                        HomeSubFilterChip(
                                                             text = stringResource(followingRestrictLabelRes(restrict)),
                                                             selected = restrict == currentRestrict,
-                                                            whiteMaterial = true,
-                                                            backdrop = staticBackdrop,
-                                                            dark = effectDark,
+                                                            dark = dark,
                                                             onClick = {
                                                                 if (restrict != currentRestrict) {
                                                                     tabState.followingRestrict = restrict
@@ -761,16 +761,17 @@ fun HomeScreen(
                                             val isPrivate = tabState.bookmarkPrivate
                                             item(span = StaggeredGridItemSpan.FullLine, key = "bookmarks-vis-${activeCategory.name}") {
                                                 LazyRow(
+                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .fullBleedHorizontal(16.dp),
                                                 ) {
                                                     item(key = "public") {
-                                                        GlowChip(
+                                                        HomeSubFilterChip(
                                                             text = stringResource(R.string.bookmarks_visibility_public),
                                                             selected = !isPrivate,
-                                                            whiteMaterial = true,
-                                                            backdrop = staticBackdrop,
-                                                            dark = effectDark,
+                                                            dark = dark,
                                                             onClick = {
                                                                 if (isPrivate) {
                                                                     tabState.bookmarkPrivate = false
@@ -780,12 +781,10 @@ fun HomeScreen(
                                                         )
                                                     }
                                                     item(key = "private") {
-                                                        GlowChip(
+                                                        HomeSubFilterChip(
                                                             text = stringResource(R.string.bookmarks_visibility_private),
                                                             selected = isPrivate,
-                                                            whiteMaterial = true,
-                                                            backdrop = staticBackdrop,
-                                                            dark = effectDark,
+                                                            dark = dark,
                                                             onClick = {
                                                                 if (!isPrivate) {
                                                                     tabState.bookmarkPrivate = true
@@ -837,8 +836,11 @@ fun HomeScreen(
                                         }
                                         item(span = StaggeredGridItemSpan.FullLine, key = "pixivision-row") {
                                             LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 16.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .fullBleedHorizontal(16.dp),
                                             ) {
                                                 items(current.feed.pixivision, key = { it.id }) { feature ->
                                                     PixivisionCard(
@@ -994,7 +996,7 @@ fun HomeScreen(
                                 dark = dark,
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
-                                    .padding(top = statusTop + 60.dp + 8.dp)
+                                    .padding(top = statusTop + 52.dp + 8.dp)
                                     .height(34.dp),
                                 shape = CouiCapsuleShape,
                                 cornerWeight = 1f,
@@ -1059,7 +1061,6 @@ private fun LoginRequiredPrompt(
 
 @Composable
 private fun HomeOverlayHeader(
-    appTitle: String,
     collapsed: Boolean,
     statusTop: Dp,
     category: SearchCategory,
@@ -1074,18 +1075,12 @@ private fun HomeOverlayHeader(
     val colors = CouiPageDefaults.themeColors()
     val dark = CouiTheme.isDark
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val collapseProgressState = animateFloatAsState(
         targetValue = if (collapsed) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
         label = "homeHeaderCollapse",
     )
-    val titleStyle = remember(colors.title) {
-        TextStyle(
-            color = colors.title,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
     val categoryLabels = listOf(
         stringResource(R.string.filter_illust),
         stringResource(R.string.filter_manga),
@@ -1102,11 +1097,7 @@ private fun HomeOverlayHeader(
         SearchCategory.NOVEL -> CouiIcons.Filled.BookOpen
     }
 
-    val textMeasurer = rememberTextMeasurer()
-    val titleWidthDp = remember(appTitle, titleStyle, density) {
-        with(density) { textMeasurer.measure(appTitle, titleStyle).size.width.toDp() }
-    }
-    val topRowHeight = 60.dp
+    val topRowHeight = 52.dp
     val collapsedBarHeight = 56.dp
     val sectionBaseTopPx = with(density) { (statusTop + topRowHeight + 2.dp).roundToPx() }
     val sectionCollapsedTopPx = with(density) { (statusTop + 8.dp).roundToPx() }
@@ -1131,45 +1122,69 @@ private fun HomeOverlayHeader(
                 .pointerInput(Unit) {},
         )
 
-        // Row 1 (expanded): Brand title + single-select category switcher (插画 | 漫画 | 小说).
+        // Tier 1 (expanded): Clean typographic single-category title tabs (插画 / 漫画 / 小说).
+        // Aligned to 20.dp start padding to match TabTopBar on Search & Profile, with no competing capsule/shadow.
         if (collapsedProgress < 0.92f) {
-            BoxWithConstraints(
+            Row(
                 Modifier
                     .fillMaxWidth()
                     .padding(top = statusTop)
                     .height(topRowHeight)
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 20.dp)
                     .graphicsLayer {
                         val p = collapseProgressState.value.coerceIn(0f, 1f)
                         alpha = (1f - p * 1.4f).coerceIn(0f, 1f)
                         translationY = topRowShiftYPx * p
                     },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                val switcherMaxW = (maxWidth - titleWidthDp - 16.dp).coerceAtLeast(160.dp)
-                Row(
-                    Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BasicText(
-                        text = appTitle,
-                        style = titleStyle,
-                        maxLines = 1,
-                        softWrap = false,
+                categoryLabels.forEachIndexed { idx, label ->
+                    val selected = idx == categoryIndex
+                    val textColor by animateColorAsState(
+                        targetValue = if (selected) colors.title else colors.summary,
+                        animationSpec = tween(180),
+                        label = "catTabColor$idx",
                     )
-                    Spacer(Modifier.weight(1f))
-                    FloatingSegmentedControl(
-                        labels = categoryLabels,
-                        selectedIndex = categoryIndex,
-                        onSelected = onCategorySelected,
-                        backdrop = staticBackdrop,
-                        dark = dark,
-                        maxWidth = switcherMaxW,
+                    val fontSizeSp by animateFloatAsState(
+                        targetValue = if (selected) 26f else 18f,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 500f),
+                        label = "catTabSize$idx",
                     )
+                    val interaction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = {
+                                    if (!selected) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onCategorySelected(idx)
+                                    }
+                                },
+                            )
+                            .padding(vertical = 4.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        BasicText(
+                            text = label,
+                            maxLines = 1,
+                            softWrap = false,
+                            style = TextStyle(
+                                color = textColor,
+                                fontSize = fontSizeSp.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                    }
                 }
             }
         }
 
-        // Row 2 -> collapses smoothly into the top bar: Section SegmentedControl (推荐 | 排行 | 动态 | 收藏).
+        // Tier 2 -> collapses smoothly into the top bar: Sole primary COUI SegmentedControl (推荐 | 排行 | 动态 | 收藏).
         Box(
             Modifier
                 .fillMaxWidth()
@@ -1245,6 +1260,95 @@ private fun HomeOverlayHeader(
                 )
             }
         }
+    }
+}
+
+/**
+ * Expands a FullLine child inside a horizontally padded [LazyVerticalStaggeredGrid]
+ * to full screen width so horizontal [LazyRow] strips scroll edge-to-edge without
+ * hard-clipping items or shadows at the grid's 16.dp content padding boundary.
+ */
+private fun Modifier.fullBleedHorizontal(horizontalPadding: Dp): Modifier = layout { measurable, constraints ->
+    val bleedPx = horizontalPadding.roundToPx()
+    val expandedWidth = constraints.maxWidth + bleedPx * 2
+    val placeable = measurable.measure(
+        constraints.copy(minWidth = expandedWidth, maxWidth = expandedWidth),
+    )
+    layout(constraints.maxWidth, placeable.height) {
+        placeable.placeRelative(-bleedPx, 0)
+    }
+}
+
+/**
+ * Tier-3 subordinate filter pill (ranking modes / dynamics restrict / bookmark visibility).
+ *
+ * Intentionally flat and low-weight (soft tinted accent active state, no heavy drop shadow)
+ * so visual hierarchy stays cleanly ordered: Category Tabs > Section SegmentedControl > Sub-filters.
+ */
+@Composable
+private fun HomeSubFilterChip(
+    text: String,
+    selected: Boolean,
+    dark: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = CouiPageDefaults.themeColors()
+    val haptics = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            selected -> colors.accent.copy(alpha = if (dark) 0.22f else 0.12f)
+            else -> colors.card.copy(alpha = if (dark) 0.72f else 0.85f)
+        },
+        animationSpec = tween(160),
+        label = "subChipBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            selected -> colors.accent.copy(alpha = if (dark) 0.36f else 0.22f)
+            else -> colors.title.copy(alpha = if (dark) 0.08f else 0.06f)
+        },
+        animationSpec = tween(160),
+        label = "subChipBorder",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = when {
+            selected -> if (dark) Color(0xFF66B3FF) else Color(0xFF0066CC)
+            else -> colors.title.copy(alpha = 0.72f)
+        },
+        animationSpec = tween(160),
+        label = "subChipText",
+    )
+    Box(
+        modifier = Modifier
+            .height(30.dp)
+            .clip(CouiCapsuleShape)
+            .background(bgColor, CouiCapsuleShape)
+            .border(width = 0.5.dp, color = borderColor, shape = CouiCapsuleShape)
+            .couiButtonFeedback(dark, interaction, true)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Tab,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+            )
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text = text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(
+                color = labelColor,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
     }
 }
 
