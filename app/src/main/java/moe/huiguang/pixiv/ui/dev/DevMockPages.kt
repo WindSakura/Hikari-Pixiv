@@ -344,6 +344,7 @@ private fun MockHomeScreen(
     val resources = LocalResources.current
     val colors = CouiPageDefaults.themeColors()
     val effectDark = isDarkBackdrop(colors.background)
+    val staticBackdrop = rememberCouiBackdrop()
     val backdrop = rememberCouiBackdrop()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -354,14 +355,24 @@ private fun MockHomeScreen(
 
     val sectionLabels = listOf(
         stringResource(R.string.home_section_recommend),
-        stringResource(R.string.home_section_ranking),
-        stringResource(R.string.home_section_following),
+        stringResource(R.string.home_section_ranking_short),
+        stringResource(R.string.home_section_dynamics),
+        stringResource(R.string.home_section_bookmarks),
     )
+    val categoryLabels = listOf(
+        stringResource(R.string.filter_illust),
+        stringResource(R.string.filter_manga),
+        stringResource(R.string.filter_novel),
+    )
+    val categories = listOf(SearchCategory.ILLUST, SearchCategory.MANGA, SearchCategory.NOVEL)
+    var selectedCategory by remember { mutableStateOf(0) }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { sectionLabels.size })
     val pixivision = remember(resources) { buildMockPixivision(resources) }
-    val expandedWorks = remember(works) {
-        works + works.map { it.copy(id = "home_${it.id}") } + works.map { it.copy(id = "home2_${it.id}") }
-    }.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }
+    val expandedWorks = remember(works, selectedCategory, contentFilter) {
+        val cat = categories[selectedCategory]
+        (works + works.map { it.copy(id = "home_${it.id}") } + works.map { it.copy(id = "home2_${it.id}") })
+            .filter { it.category == cat && !contentFilter.shouldHide(it.xRestrict, it.aiType) }
+    }
     val gridStates = List(sectionLabels.size) { rememberLazyStaggeredGridState() }
     val activeGrid = gridStates[pagerState.currentPage]
     val scrollTopActive by remember(activeGrid) {
@@ -369,6 +380,12 @@ private fun MockHomeScreen(
     }
 
     Box(Modifier.fillMaxSize().background(colors.background)) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .couiBackdrop(staticBackdrop)
+                .background(colors.background),
+        )
         Box(
             Modifier
                 .fillMaxSize()
@@ -391,7 +408,21 @@ private fun MockHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalItemSpacing = 12.dp,
                 ) {
-                    if (pageIndex == 1) {
+                    item(span = StaggeredGridItemSpan.FullLine, key = "mock-cat-row") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            categoryLabels.forEachIndexed { idx, label ->
+                                GlowChip(
+                                    text = label,
+                                    selected = selectedCategory == idx,
+                                    whiteMaterial = true,
+                                    backdrop = staticBackdrop,
+                                    dark = effectDark,
+                                    onClick = { selectedCategory = idx },
+                                )
+                            }
+                        }
+                    }
+                    if (pageIndex == 0 && selectedCategory != 2) {
                         item(span = StaggeredGridItemSpan.FullLine, key = "pixi-row") {
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -423,7 +454,7 @@ private fun MockHomeScreen(
                             }
                         }
                     }
-                    items(expandedWorks, key = { "home-$pageIndex-${it.id}" }) { item ->
+                    items(expandedWorks, key = { "home-$selectedCategory-$pageIndex-${it.id}" }) { item ->
                         ArtworkCard(
                             item = item,
                             contentFilter = contentFilter,
@@ -444,7 +475,8 @@ private fun MockHomeScreen(
         val navItems = listOf(
             CouiNavigationItem(sectionLabels[0], CouiIcons.Outlined.Photo, CouiIcons.Filled.Photo),
             CouiNavigationItem(sectionLabels[1], CouiIcons.Outlined.LayoutSpliced, CouiIcons.Filled.Grid),
-            CouiNavigationItem(sectionLabels[2], CouiIcons.Outlined.Favorite, CouiIcons.Filled.Favorite),
+            CouiNavigationItem(sectionLabels[2], CouiIcons.Outlined.Album, CouiIcons.Filled.Album),
+            CouiNavigationItem(sectionLabels[3], CouiIcons.Outlined.Favorite, CouiIcons.Filled.Favorite),
         )
         TabActionBar(
             backdrop = backdrop,

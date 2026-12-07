@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import moe.huiguang.pixiv.data.model.BookmarkItem
+import moe.huiguang.pixiv.data.model.FollowingRestrict
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.HomeFeed
 import moe.huiguang.pixiv.data.model.IllustDetail
@@ -149,8 +150,9 @@ internal class PixivAppApi(
         includePixivision: Boolean,
         pixivisionProvider: suspend () -> List<PixivisionSummary>,
     ): HomeFeed? = withContext(Dispatchers.IO) {
-        val (artPair, novelPair, followIllustPair, followNovelPair, tagsPair, features) = coroutineScope {
+        val (artPair, mangaPair, novelPair, followIllustPair, followNovelPair, tagsPair, features) = coroutineScope {
             val art = async { runCatching { getAppJson("/v1/illust/recommended?include_ranking_illusts=true&filter=for_android") }.getOrNull() }
+            val manga = async { runCatching { getAppJson("/v1/manga/recommended?include_ranking_illusts=true&filter=for_android") }.getOrNull() }
             val novel = async { runCatching { getAppJson("/v1/novel/recommended?include_ranking_novels=true&filter=for_android") }.getOrNull() }
             val followArt = async { runCatching { getAppJson("/v2/illust/follow?restrict=all") }.getOrNull() }
             val followNovel = async { runCatching { getAppJson("/v1/novel/follow?restrict=all") }.getOrNull() }
@@ -162,6 +164,7 @@ internal class PixivAppApi(
             }
             HomeCallBundle(
                 art = art.await(),
+                manga = manga.await(),
                 novel = novel.await(),
                 followArt = followArt.await(),
                 followNovel = followNovel.await(),
@@ -179,10 +182,22 @@ internal class PixivAppApi(
         val recommended = parseIllustList(artJson.optJSONArray("illusts"))
         val ranking = parseIllustList(artJson.optJSONArray("ranking_illusts"))
 
+        var mangaRanking = emptyList<SearchItem>()
+        val mangaRec = mangaPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
+            runCatching {
+                val j = JSONObject(raw)
+                rememberNextUrl("home_rec_manga", j)
+                mangaRanking = parseIllustList(j.optJSONArray("ranking_illusts"), forcedCategory = SearchCategory.MANGA)
+                parseIllustList(j.optJSONArray("illusts"), forcedCategory = SearchCategory.MANGA)
+            }.getOrDefault(emptyList())
+        }.orEmpty()
+
+        var novelRanking = emptyList<SearchItem>()
         val novelRec = novelPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
             runCatching {
                 val j = JSONObject(raw)
                 rememberNextUrl("home_rec_novel", j)
+                novelRanking = parseNovelList(j.optJSONArray("ranking_novels"))
                 parseNovelList(j.optJSONArray("novels"))
             }.getOrDefault(emptyList())
         }.orEmpty()
@@ -191,6 +206,8 @@ internal class PixivAppApi(
             runCatching {
                 val j = JSONObject(raw)
                 rememberNextUrl("home_follow_illust", j)
+                rememberNextUrl("home_follow_ILLUST_all", j)
+                rememberNextUrl("home_follow_MANGA_all", j)
                 parseIllustList(j.optJSONArray("illusts"))
             }.getOrDefault(emptyList())
         }.orEmpty()
@@ -199,6 +216,7 @@ internal class PixivAppApi(
             runCatching {
                 val j = JSONObject(raw)
                 rememberNextUrl("home_follow_novel", j)
+                rememberNextUrl("home_follow_NOVEL_all", j)
                 parseNovelList(j.optJSONArray("novels"))
             }.getOrDefault(emptyList())
         }.orEmpty()
@@ -209,15 +227,130 @@ internal class PixivAppApi(
 
         HomeFeed(
             recommended = recommended,
+            mangaRecommended = mangaRec,
             ranking = ranking,
+            mangaRanking = mangaRanking,
             following = following,
             novelRecommended = novelRec,
+            novelRanking = novelRanking,
             novelFollowing = novelFollowing,
             pixivision = features,
             tags = tags.ifEmpty { extractTrendingTags(ranking, limit = 12) },
             isFallback = false,
             novelFollowingFallback = novelFollowing.isEmpty(),
         )
+    }
+
+    suspend fun recommendedPage(category: SearchCategory, page: Int): List<SearchItem> = withContext(Dispatchers.IO) {
+        when (category) {
+            SearchCategory.ILLUST -> fetchPagedByCursor(
+                cursorKey = "home_rec_illust",
+                page = page,
+                fallbackPath = "/v1/illust/recommended?filter=for_android",
+                isNovel = false,
+            ).filter { it.category == SearchCategory.ILLUST }
+
+            SearchCategory.MANGA -> fetchPagedByCursor(
+                cursorKey = "home_rec_manga",
+                page = page,
+                fallbackPath = "/v1/manga/recommended?filter=for_android",
+                isNovel = false,
+                forcedCategory = SearchCategory.MANGA,
+            )
+
+            SearchCategory.NOVEL -> fetchPagedByCursor(
+                cursorKey = "home_rec_novel",
+                page = page,
+                fallbackPath = "/v1/novel/recommended?filter=for_android",
+                isNovel = true,
+            )
+        }
+    }
+
+    suspend fun followingPage(
+        category: SearchCategory,
+        restrict: FollowingRestrict,
+        page: Int,
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
+        val cursorKey = "home_follow_${category.name}_${restrict.apiValue}"
+        val offset = ((page - 1).coerceAtLeast(0)) * 30
+        if (category == SearchCategory.NOVEL) {
+            return@withContext fetchPagedByCursor(
+                cursorKey = cursorKey,
+                page = page,
+                fallbackPath = "/v1/novel/follow?restrict=${restrict.apiValue}&offset=$offset",
+                isNovel = true,
+            )
+        }
+        val path = "/v2/illust/follow?restrict=${restrict.apiValue}&offset=$offset"
+        val collected = ArrayList<SearchItem>()
+        var attempts = 0
+        var currentPage = page
+        while (attempts < 3) {
+            val target = if (currentPage > 1 || attempts > 0) {
+                nextUrlCache[cursorKey] ?: if (attempts == 0) path else break
+            } else {
+                path
+            }
+            val (code, body) = getAppJson(target)
+            if (code == 429) throw PixivException("HTTP 429", 429)
+            if (code != 200) break
+            val json = runCatching { JSONObject(body) }.getOrNull() ?: break
+            rememberNextUrl(cursorKey, json)
+            val batch = parseIllustList(json.optJSONArray("illusts"))
+            collected.addAll(batch.filter { it.category == category })
+            attempts++
+            currentPage++
+            if (collected.isNotEmpty() || nextUrlCache[cursorKey] == null) break
+        }
+        collected
+    }
+
+    suspend fun bookmarksByCategory(
+        userId: String,
+        category: SearchCategory,
+        offset: Int,
+        privateOnly: Boolean,
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId)) return@withContext emptyList()
+        val restrict = if (privateOnly) "private" else "public"
+        val cursorKey = "home_bm_${category.name}_${userId}_$restrict"
+        if (category == SearchCategory.NOVEL) {
+            val target = if (offset == 0) {
+                bookmarkNextCursor.remove(cursorKey)
+                "/v1/user/bookmarks/novel?user_id=$userId&restrict=$restrict"
+            } else {
+                bookmarkNextCursor[cursorKey] ?: return@withContext emptyList()
+            }
+            val (code, body) = getAppJson(target)
+            if (code == 429) throw PixivException("HTTP 429", 429)
+            if (code != 200) throw PixivException("HTTP $code", code)
+            val json = JSONObject(body)
+            updateBookmarkCursor(cursorKey, json)
+            return@withContext parseNovelBookmarks(json.optJSONArray("novels")).map { it.toSearchItem() }
+        }
+        val collected = ArrayList<SearchItem>()
+        var attempts = 0
+        while (attempts < 3) {
+            val target = if (offset == 0 && attempts == 0) {
+                bookmarkNextCursor.remove(cursorKey)
+                "/v1/user/bookmarks/illust?user_id=$userId&restrict=$restrict"
+            } else {
+                bookmarkNextCursor[cursorKey] ?: break
+            }
+            val (code, body) = getAppJson(target)
+            if (code == 429) throw PixivException("HTTP 429", 429)
+            if (code != 200) throw PixivException("HTTP $code", code)
+            val json = JSONObject(body)
+            updateBookmarkCursor(cursorKey, json)
+            val batch = parseIllustBookmarks(json.optJSONArray("illusts"))
+                .map { it.toSearchItem() }
+                .filter { it.category == category }
+            collected.addAll(batch)
+            attempts++
+            if (collected.isNotEmpty() || bookmarkNextCursor[cursorKey] == null) break
+        }
+        collected
     }
 
     suspend fun homeSectionMore(
@@ -271,6 +404,7 @@ internal class PixivAppApi(
         page: Int,
         fallbackPath: String,
         isNovel: Boolean,
+        forcedCategory: SearchCategory? = null,
     ): List<SearchItem> {
         val target = if (page > 1) {
             nextUrlCache[cursorKey] ?: fallbackPath
@@ -278,13 +412,14 @@ internal class PixivAppApi(
             fallbackPath
         }
         val (code, body) = getAppJson(target)
+        if (code == 429) throw PixivException("HTTP 429", 429)
         if (code != 200) return emptyList()
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
         rememberNextUrl(cursorKey, json)
         return if (isNovel) {
             parseNovelList(json.optJSONArray("novels"))
         } else {
-            parseIllustList(json.optJSONArray("illusts"))
+            parseIllustList(json.optJSONArray("illusts"), forcedCategory = forcedCategory)
         }
     }
 
@@ -294,27 +429,33 @@ internal class PixivAppApi(
         mode: RankingMode,
     ): List<SearchItem> = withContext(Dispatchers.IO) {
         val offset = ((page - 1).coerceAtLeast(0)) * 30
+        if (category == SearchCategory.NOVEL) {
+            val appMode = mode.appNovelMode ?: RankingMode.DAILY.appNovelMode ?: "day"
+            val (code, body) = getAppJson(
+                "/v1/novel/ranking?mode=$appMode&filter=for_android&offset=$offset",
+            )
+            if (code != 200) throw PixivException("HTTP $code", code)
+            val json = JSONObject(body)
+            return@withContext parseNovelList(json.optJSONArray("novels"))
+        }
         val appMode = when (category) {
-            SearchCategory.MANGA -> when (mode) {
-                RankingMode.DAILY -> "day_manga"
-                RankingMode.WEEKLY -> "week_manga"
-                RankingMode.MONTHLY -> "month_manga"
-                RankingMode.ROOKIE -> "week_rookie_manga"
-            }
-
-            else -> when (mode) {
-                RankingMode.DAILY -> "day"
-                RankingMode.WEEKLY -> "week"
-                RankingMode.MONTHLY -> "month"
-                RankingMode.ROOKIE -> "day_rookie"
-            }
+            SearchCategory.MANGA -> mode.appMangaMode ?: RankingMode.DAILY.appMangaMode ?: "day_manga"
+            else -> mode.appIllustMode
         }
         val (code, body) = getAppJson(
             "/v1/illust/ranking?mode=$appMode&filter=for_android&offset=$offset",
         )
         if (code != 200) throw PixivException("HTTP $code", code)
         val json = JSONObject(body)
-        parseIllustList(json.optJSONArray("illusts"), forcedCategory = category)
+        val items = parseIllustList(
+            json.optJSONArray("illusts"),
+            forcedCategory = if (category == SearchCategory.MANGA) SearchCategory.MANGA else null,
+        )
+        if (category == SearchCategory.ILLUST) {
+            items.filter { it.category == SearchCategory.ILLUST }
+        } else {
+            items
+        }
     }
 
     suspend fun illustDiscovery(limit: Int): List<SearchItem> = withContext(Dispatchers.IO) {
@@ -1468,6 +1609,7 @@ internal class PixivAppApi(
 
     private data class HomeCallBundle(
         val art: Pair<Int, String>?,
+        val manga: Pair<Int, String>?,
         val novel: Pair<Int, String>?,
         val followArt: Pair<Int, String>?,
         val followNovel: Pair<Int, String>?,

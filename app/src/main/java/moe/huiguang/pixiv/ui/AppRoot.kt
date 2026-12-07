@@ -139,11 +139,18 @@ fun AppRoot(container: AppContainer) {
     var homeScrollTopActive by remember { mutableStateOf(false) }
     var homeAutoScrollingToTop by remember { mutableStateOf(false) }
     val activeHomeFirstItem by remember(homeTabState) {
-        derivedStateOf { homeTabState.gridStates[homeTabState.section].firstVisibleItemIndex }
+        derivedStateOf { homeTabState.activeGridState().firstVisibleItemIndex }
     }
     val homeShowThreshold = 4 * homeColumns + 1
     val homeHideThreshold = 2 * homeColumns
-    LaunchedEffect(homeTabState.section, activeHomeFirstItem, homeShowThreshold, homeHideThreshold, homeAutoScrollingToTop) {
+    LaunchedEffect(
+        homeTabState.categoryIndex,
+        homeTabState.section,
+        activeHomeFirstItem,
+        homeShowThreshold,
+        homeHideThreshold,
+        homeAutoScrollingToTop,
+    ) {
         if (homeAutoScrollingToTop) {
             homeScrollTopActive = false
             if (activeHomeFirstItem <= 1) {
@@ -299,6 +306,7 @@ fun AppRoot(container: AppContainer) {
                         settings = container.settings,
                         cache = container.homeFeedCache,
                         tabState = homeTabState,
+                        engagement = container.engagement,
                         staticBackdrop = staticBackdrop,
                         refreshBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[0],

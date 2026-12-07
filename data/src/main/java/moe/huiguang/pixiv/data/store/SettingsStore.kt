@@ -5,7 +5,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import moe.huiguang.pixiv.data.media.DownloadFolderRule
 import moe.huiguang.pixiv.data.media.DownloadHistoryRecord
+import moe.huiguang.pixiv.data.model.FollowingRestrict
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.RankingMode
+import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchRatingFilter
 import moe.huiguang.pixiv.data.model.SearchSortOrder
 import moe.huiguang.pixiv.data.net.Session
@@ -215,6 +218,12 @@ data class SettingsState(
     val homeRecommendedFilter: Int = 7,
     val homeRankingTab: Int = 0,
     val homeFollowingFilter: Int = 7,
+    val homeCategory: SearchCategory = SearchCategory.ILLUST,
+    val homeIllustRankingMode: RankingMode = RankingMode.DAILY,
+    val homeMangaRankingMode: RankingMode = RankingMode.DAILY,
+    val homeNovelRankingMode: RankingMode = RankingMode.DAILY,
+    val homeFollowingRestrict: FollowingRestrict = FollowingRestrict.ALL,
+    val homeBookmarkPrivate: Boolean = false,
     val searchSortOrder: SearchSortOrder = SearchSortOrder.NEWEST,
     val searchRatingFilter: SearchRatingFilter = SearchRatingFilter.ALL,
     val searchHistoryFilter: Int = 0,
@@ -463,6 +472,39 @@ class SettingsStore(private val store: KeyValueStore) {
         if (safe == 0) return
         store.putString(KEY_HOME_FOLLOWING_FILTER, safe.toString())
         _state.value = _state.value.copy(homeFollowingFilter = safe)
+    }
+
+    fun setHomeCategory(category: SearchCategory) {
+        store.putString(KEY_HOME_CATEGORY, category.name)
+        _state.value = _state.value.copy(homeCategory = category)
+    }
+
+    fun setHomeRankingMode(category: SearchCategory, mode: RankingMode) {
+        val safe = if (mode.supports(category)) mode else RankingMode.DAILY
+        when (category) {
+            SearchCategory.ILLUST -> {
+                store.putString(KEY_HOME_ILLUST_RANKING_MODE, safe.name)
+                _state.value = _state.value.copy(homeIllustRankingMode = safe)
+            }
+            SearchCategory.MANGA -> {
+                store.putString(KEY_HOME_MANGA_RANKING_MODE, safe.name)
+                _state.value = _state.value.copy(homeMangaRankingMode = safe)
+            }
+            SearchCategory.NOVEL -> {
+                store.putString(KEY_HOME_NOVEL_RANKING_MODE, safe.name)
+                _state.value = _state.value.copy(homeNovelRankingMode = safe)
+            }
+        }
+    }
+
+    fun setHomeFollowingRestrict(restrict: FollowingRestrict) {
+        store.putString(KEY_HOME_FOLLOWING_RESTRICT, restrict.apiValue)
+        _state.value = _state.value.copy(homeFollowingRestrict = restrict)
+    }
+
+    fun setHomeBookmarkPrivate(privateOnly: Boolean) {
+        store.putBoolean(KEY_HOME_BOOKMARK_PRIVATE, privateOnly)
+        _state.value = _state.value.copy(homeBookmarkPrivate = privateOnly)
     }
 
     fun setSearchSortOrder(order: SearchSortOrder) {
@@ -859,6 +901,23 @@ class SettingsStore(private val store: KeyValueStore) {
             homeRecommendedFilter = coerceCategoryMask(readInt(KEY_HOME_RECOMMENDED_FILTER, 7)),
             homeRankingTab = readInt(KEY_HOME_RANKING_TAB, 0).coerceIn(0, 5),
             homeFollowingFilter = coerceCategoryMask(readInt(KEY_HOME_FOLLOWING_FILTER, 7)),
+            homeCategory = store.getString(KEY_HOME_CATEGORY)
+                ?.let { raw -> SearchCategory.entries.firstOrNull { it.name == raw } }
+                ?: SearchCategory.ILLUST,
+            homeIllustRankingMode = RankingMode.fromNameOrDefault(
+                store.getString(KEY_HOME_ILLUST_RANKING_MODE),
+                SearchCategory.ILLUST,
+            ),
+            homeMangaRankingMode = RankingMode.fromNameOrDefault(
+                store.getString(KEY_HOME_MANGA_RANKING_MODE),
+                SearchCategory.MANGA,
+            ),
+            homeNovelRankingMode = RankingMode.fromNameOrDefault(
+                store.getString(KEY_HOME_NOVEL_RANKING_MODE),
+                SearchCategory.NOVEL,
+            ),
+            homeFollowingRestrict = FollowingRestrict.fromApiValue(store.getString(KEY_HOME_FOLLOWING_RESTRICT)),
+            homeBookmarkPrivate = store.getBoolean(KEY_HOME_BOOKMARK_PRIVATE, false),
             searchSortOrder = store.getString(KEY_SEARCH_SORT_ORDER)
                 ?.let { raw -> SearchSortOrder.entries.firstOrNull { it.name == raw } }
                 ?: SearchSortOrder.NEWEST,
@@ -1100,6 +1159,12 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_HOME_RECOMMENDED_FILTER = "home_recommended_filter"
         private const val KEY_HOME_RANKING_TAB = "home_ranking_tab"
         private const val KEY_HOME_FOLLOWING_FILTER = "home_following_filter"
+        private const val KEY_HOME_CATEGORY = "home_category"
+        private const val KEY_HOME_ILLUST_RANKING_MODE = "home_illust_ranking_mode"
+        private const val KEY_HOME_MANGA_RANKING_MODE = "home_manga_ranking_mode"
+        private const val KEY_HOME_NOVEL_RANKING_MODE = "home_novel_ranking_mode"
+        private const val KEY_HOME_FOLLOWING_RESTRICT = "home_following_restrict"
+        private const val KEY_HOME_BOOKMARK_PRIVATE = "home_bookmark_private"
         private const val KEY_SEARCH_SORT_ORDER = "search_sort_order"
         private const val KEY_SEARCH_RATING_FILTER = "search_rating_filter"
         private const val KEY_SEARCH_HISTORY_FILTER = "search_history_filter"
