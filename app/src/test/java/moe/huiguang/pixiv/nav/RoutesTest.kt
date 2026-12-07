@@ -11,7 +11,8 @@ class RouteCodecTest {
     @Test
     fun `every route survives a round trip`() {
         val routes = listOf(
-            Route.Home, Route.Search, Route.Profile, Route.Login, Route.Settings,
+            Route.Home, Route.Search, Route.Profile, Route.Login,
+            Route.AccountManagement, Route.AccountInfo, Route.Settings,
             Route.LanguageSettings, Route.AutomationSettings,
             Route.NotificationSettings,
             Route.ContentFilter, Route.QualitySettings, Route.HomeLayoutSettings, Route.ShareFormat,
@@ -62,7 +63,7 @@ class RouteTest {
     @Test
     fun `secondary routes are pages`() {
         val pages = listOf(
-            Route.Login, Route.Settings, Route.LanguageSettings, Route.AutomationSettings,
+            Route.Login, Route.AccountManagement, Route.AccountInfo, Route.Settings, Route.LanguageSettings, Route.AutomationSettings,
             Route.NotificationSettings,
             Route.ContentFilter, Route.QualitySettings, Route.HomeLayoutSettings, Route.ShareFormat,
             Route.History, Route.Bookmarks, Route.About, Route.AboutDoc("ack"),

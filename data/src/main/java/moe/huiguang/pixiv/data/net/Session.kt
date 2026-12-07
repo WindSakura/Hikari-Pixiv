@@ -19,6 +19,71 @@ data class Session(
 }
 
 /**
+ * Persisted account entry supporting multi-account switching, account metadata
+ * display, and Refresh Token export. Passwords are never stored.
+ */
+data class StoredAccount(
+    val userId: String,
+    val cookie: String = "",
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val expiresAtMillis: Long = 0L,
+    val name: String = "",
+    val account: String = "",
+    val mailAddress: String = "",
+    val avatarUrl: String = "",
+    val isPremium: Boolean = false,
+    val xRestrict: Int = 0,
+    val isMailAuthorized: Boolean = false,
+    val metadataSynced: Boolean = false,
+) {
+    val isOAuth: Boolean
+        get() = accessToken.isNotBlank() || refreshToken.isNotBlank()
+
+    val hasCookie: Boolean
+        get() = cookie.isNotBlank()
+
+    val canExportToken: Boolean
+        get() = refreshToken.isNotBlank()
+
+    fun toSession(): Session = Session(
+        cookie = cookie,
+        userId = userId,
+        accessToken = accessToken,
+        refreshToken = refreshToken,
+        expiresAtMillis = expiresAtMillis,
+    )
+
+    fun maskedMailAddress(): String = maskEmailAddress(mailAddress)
+}
+
+/**
+ * Masks the local-part of [email] (e.g. `alice@example.com` -> `*****@example.com`)
+ * so account summaries avoid exposing the raw address on screen.
+ */
+fun maskEmailAddress(email: String): String {
+    val trimmed = email.trim()
+    if (trimmed.isEmpty()) return ""
+    val at = trimmed.indexOf('@')
+    if (at <= 0 || at >= trimmed.lastIndex) {
+        return "*".repeat(trimmed.length.coerceAtMost(8))
+    }
+    val localLen = at.coerceIn(3, 12)
+    return "*".repeat(localLen) + trimmed.substring(at)
+}
+
+/**
+ * Returns a redacted preview of a sensitive token (e.g. `abcd••••••••wxyz`) for
+ * confirmation dialogs without revealing the full secret by default.
+ */
+fun maskTokenPreview(token: String): String {
+    val trimmed = token.trim()
+    if (trimmed.isEmpty()) return ""
+    if (trimmed.length <= 10) return "•".repeat(trimmed.length)
+    return "${trimmed.take(4)}••••••••${trimmed.takeLast(4)}"
+}
+
+/**
  * Shared in-process credential state read by [PixivApi]'s interceptor and OAuth
  * refresh coordinator.
  *
@@ -43,6 +108,9 @@ object SessionHolder {
 
     @Volatile
     var onTokensRefreshed: ((accessToken: String, refreshToken: String, expiresAtMillis: Long, userId: String) -> Unit)? = null
+
+    @Volatile
+    var onOAuthTokenResponse: ((OAuthTokenResponse) -> Unit)? = null
 
     @Volatile
     var onOAuthInvalidated: (() -> Unit)? = null

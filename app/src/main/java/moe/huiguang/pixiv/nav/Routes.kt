@@ -13,6 +13,8 @@ sealed interface Route {
 
     // Secondary pages, each hosted by its own PageActivity.
     data object Login : Route
+    data object AccountManagement : Route
+    data object AccountInfo : Route
     data object Settings : Route
     data object LanguageSettings : Route
     data object AutomationSettings : Route
@@ -67,6 +69,8 @@ object RouteCodec {
         Route.Search -> "search"
         Route.Profile -> "profile"
         Route.Login -> "login"
+        Route.AccountManagement -> "accountmanagement"
+        Route.AccountInfo -> "accountinfo"
         Route.Settings -> "settings"
         Route.LanguageSettings -> "languagesettings"
         Route.AutomationSettings -> "automationsettings"
@@ -104,6 +108,8 @@ object RouteCodec {
             "search" -> Route.Search
             "profile" -> Route.Profile
             "login" -> Route.Login
+            "accountmanagement" -> Route.AccountManagement
+            "accountinfo" -> Route.AccountInfo
             "settings" -> Route.Settings
             "languagesettings" -> Route.LanguageSettings
             "automationsettings" -> Route.AutomationSettings

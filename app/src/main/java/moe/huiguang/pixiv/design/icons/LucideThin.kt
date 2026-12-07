@@ -45,6 +45,7 @@ import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Sun
+import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.X
 
 /**
@@ -80,6 +81,7 @@ object LucideThin {
     val RotateCcw: ImageVector = Lucide.RotateCcw.withStrokeWidth(STROKE_WIDTH)
     val Search: ImageVector = Lucide.Search.withStrokeWidth(STROKE_WIDTH)
     val Sun: ImageVector = Lucide.Sun.withStrokeWidth(STROKE_WIDTH)
+    val Trash2: ImageVector = Lucide.Trash2.withStrokeWidth(STROKE_WIDTH)
     val X: ImageVector = Lucide.X.withStrokeWidth(STROKE_WIDTH)
 }
 

@@ -159,10 +159,25 @@ class HomeViewModel(
         _state.value = HomeUiState.Content(pending)
     }
 
-    /** Loads once per account; a no-op while content for the same key exists. */
+    /** Loads once per account; resets account-scoped state immediately when [sessionId] changes. */
     fun ensureLoaded(sessionId: String?) {
-        owner = sessionId
         val key = sessionId ?: GUEST
+        val accountChanged = loadedKey != null && loadedKey != key
+        owner = sessionId
+        if (accountChanged) {
+            loadJob?.cancel()
+            loadJob = null
+            inFlight = false
+            pixivisionJob?.cancel()
+            pixivisionJob = null
+            pixivisionFetched = false
+            _pendingRefreshFeed.value = null
+            resetPaginationState()
+            val cached = cache.load(sessionId)?.deduplicated()
+            _state.value = cached?.let { HomeUiState.Content(it) } ?: HomeUiState.Loading
+            load()
+            return
+        }
         if (loadedKey == key && _state.value is HomeUiState.Content) {
             if (refreshPending) {
                 refreshPending = false

@@ -29,6 +29,7 @@ import moe.huiguang.pixiv.data.model.SearchSortOrder
 import moe.huiguang.pixiv.data.model.SeriesContent
 import moe.huiguang.pixiv.data.model.SeriesLink
 import moe.huiguang.pixiv.data.model.SeriesNav
+import moe.huiguang.pixiv.data.model.TrendingTagItem
 import moe.huiguang.pixiv.data.model.UserProfile
 import moe.huiguang.pixiv.data.model.UserSearchItem
 import moe.huiguang.pixiv.data.model.UserSearchResult
@@ -114,6 +115,7 @@ internal class PixivAppApi(
                 SessionHolder.refreshToken = refreshed.refreshToken
                 SessionHolder.expiresAtMillis = refreshed.expiresAtMillis
                 SessionHolder.userId = refreshed.userId
+                SessionHolder.onOAuthTokenResponse?.invoke(refreshed)
                 SessionHolder.onTokensRefreshed?.invoke(
                     refreshed.accessToken,
                     refreshed.refreshToken,
@@ -472,17 +474,25 @@ internal class PixivAppApi(
         parseNovelList(json.optJSONArray("novels")).take(limit)
     }
 
-    suspend fun trendingTags(limit: Int, includeAdult: Boolean): List<String> = withContext(Dispatchers.IO) {
-        val (code, body) = getAppJson("/v1/trending-tags/illust?filter=for_android")
-        if (code != 200) return@withContext emptyList()
-        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext emptyList()
-        val list = parseTrendingTags(json)
-        if (includeAdult) {
-            list.take(limit)
-        } else {
-            list.filterNot { it.equals("R-18", true) || it.equals("R-18G", true) }.take(limit)
+    suspend fun trendingTags(limit: Int, includeAdult: Boolean): List<String> =
+        trendingTagItems(limit = limit, includeAdult = includeAdult).map { it.tag }
+
+    suspend fun trendingTagItems(limit: Int, includeAdult: Boolean): List<TrendingTagItem> =
+        withContext(Dispatchers.IO) {
+            val (code, body) = getAppJson("/v1/trending-tags/illust?filter=for_android")
+            if (code != 200) throw PixivException("HTTP $code", code)
+            val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext emptyList()
+            val list = parseTrendingTagItems(json)
+            if (includeAdult) {
+                list.take(limit)
+            } else {
+                list.filterNot {
+                    it.xRestrict > 0 ||
+                        it.tag.equals("R-18", true) ||
+                        it.tag.equals("R-18G", true)
+                }.take(limit)
+            }
         }
-    }
 
     // ------------------------------------------------------------------ works
 
@@ -1479,12 +1489,37 @@ internal class PixivAppApi(
         }
     }
 
-    private fun parseTrendingTags(json: JSONObject): List<String> {
+    private fun parseTrendingTags(json: JSONObject): List<String> =
+        parseTrendingTagItems(json).map { it.tag }
+
+    private fun parseTrendingTagItems(json: JSONObject): List<TrendingTagItem> {
         val arr = json.optJSONArray("trend_tags") ?: return emptyList()
         return buildList {
+            val seen = HashSet<String>()
             for (i in 0 until arr.length()) {
-                val tag = arr.optJSONObject(i)?.optString("tag")?.trim().orEmpty()
-                if (tag.isNotEmpty()) add(tag)
+                val item = arr.optJSONObject(i) ?: continue
+                val tag = item.optString("tag").trim()
+                if (tag.isEmpty() || !seen.add(tag.lowercase())) continue
+                val translated = item.optString("translated_name").trim()
+                    .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+                val illust = item.optJSONObject("illust")
+                val urls = illust?.optJSONObject("image_urls")
+                val thumb = listOf("square_medium", "medium", "large")
+                    .firstNotNullOfOrNull { key ->
+                        urls?.optString(key)?.trim()?.takeIf { it.isNotEmpty() }
+                    }.orEmpty()
+                val illustId = illust?.optString("id")?.trim()
+                    ?.takeIf { it.isNotEmpty() && it != "0" }.orEmpty()
+                add(
+                    TrendingTagItem(
+                        tag = tag,
+                        translatedName = translated,
+                        thumbUrl = thumb,
+                        illustId = illustId,
+                        xRestrict = illust?.optInt("x_restrict", 0) ?: 0,
+                        aiType = illust?.optInt("illust_ai_type", illust.optInt("ai_type", 0)) ?: 0,
+                    ),
+                )
             }
         }
     }

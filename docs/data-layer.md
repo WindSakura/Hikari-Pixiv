@@ -13,7 +13,7 @@
 | `PixivApi` | `net/PixivApi.kt` | Web Ajax + `app-api.pixiv.net` 双轨客户端，支持注入 `baseUrl`、`appApiBaseUrl`、`cookieProvider`、`oauthTokenProvider` 与 `debugLogging`。涵盖首页推荐、榜单、关注新作、搜索、作品/作者/系列详情、收藏与关注写操作及 `pixiv.me` 重定向解析，所有响应读取与解析均在 `Dispatchers.IO` 完成 |
 | `PixivOAuthClient` / `PixivAppApi` | `net/PixivOAuthClient.kt`、`net/PixivAppApi.kt` | Pixiv OAuth2 PKCE 授权 URL 构造、回调链接/code 解析、`/auth/token` 交换与单飞自动刷新，以及 OAuth 登录态下的 `app-api.pixiv.net` 接口适配 |
 | `PixivException` | `net/PixivApi.kt` | 传输或服务端异常类型（区分于「资源不存在」，404 等场景返回 `null`） |
-| `Session` / `SessionHolder` | `net/Session.kt` | 登录态凭证持有者（OAuth2 Token 与兼容 Cookie）与 Cookie 头规范化工具（`normalizeCookieHeader`） |
+| `Session` / `StoredAccount` / `SessionHolder` | `net/Session.kt` | 登录态凭证持有者（OAuth2 Token、多账号列表 `StoredAccount`、邮箱/Token 脱敏工具与兼容 Cookie）与 Cookie 头规范化工具（`normalizeCookieHeader`） |
 | `PixivisionParser` | `net/PixivisionParser.kt` | Pixivision 列表与特辑详情页面解析及官方封面回退构造 |
 | `AppUpdateService` | `net/AppUpdateService.kt` | 版本更新检查（GitHub Releases API / Atom 回退）、四语更新日志解析（支持 `<details><summary>` 折叠语言切换、标题与 HTML 语言注释标记）、APK 魔数校验与流式下载 |
 

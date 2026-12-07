@@ -73,6 +73,9 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenAbout: () -> Unit,
     onClearCaches: () -> Unit,
+    onOpenLogin: () -> Unit = {},
+    onOpenAccountManagement: () -> Unit = {},
+    onOpenAccountInfo: () -> Unit = {},
     onOpenContentFilter: () -> Unit = {},
     onOpenQualitySettings: () -> Unit = {},
     onOpenHomeLayoutSettings: () -> Unit = {},
@@ -163,27 +166,65 @@ fun SettingsScreen(
                         .fillMaxWidth(),
                 ) {
                     Group(title = stringResource(R.string.settings_account)) {
+                    val activeAccount = state.activeAccount
+                    val hasAccounts = state.session != null || state.accounts.isNotEmpty()
+                    val accountManageSummary = when {
+                        state.session != null -> {
+                            val label = activeAccount?.name?.takeIf { it.isNotBlank() }
+                                ?: state.sessionUserName.takeIf { it.isNotBlank() }
+                                ?: "UID ${state.session!!.userId}"
+                            if (state.accounts.size > 1) {
+                                stringResource(
+                                    R.string.settings_account_multi_summary,
+                                    label,
+                                    state.accounts.size,
+                                )
+                            } else {
+                                "$label · UID ${state.session!!.userId}"
+                            }
+                        }
+                        else -> stringResource(R.string.settings_not_logged_in)
+                    }
                     Item(
-                        trailing = {
+                        onClick = if (hasAccounts) onOpenAccountManagement else onOpenLogin,
+                        trailing = { NextChevron() },
+                        summary = {
                             Text(
-                                text = state.session?.let { "UID ${it.userId}" }
-                                    ?: stringResource(R.string.settings_not_logged_in),
-                                kind = CouiTextKind.ItemValue,
+                                text = accountManageSummary,
+                                kind = CouiTextKind.ItemSummary,
                                 color = colors.summary,
                             )
                         },
                     ) {
                         Text(
-                            text = if (state.session == null) {
-                                stringResource(R.string.settings_not_logged_in)
+                            text = if (hasAccounts) {
+                                stringResource(R.string.account_manage_title)
                             } else {
-                                stringResource(R.string.settings_logged_in)
+                                stringResource(R.string.login_title)
                             },
                             kind = CouiTextKind.ItemTitle,
                             color = colors.title,
                         )
                     }
                     if (state.session != null) {
+                        Divider()
+                        Item(
+                            onClick = onOpenAccountInfo,
+                            trailing = { NextChevron() },
+                            summary = {
+                                Text(
+                                    text = stringResource(R.string.account_info_entry_summary),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.summary,
+                                )
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.account_info_title),
+                                kind = CouiTextKind.ItemTitle,
+                                color = colors.title,
+                            )
+                        }
                         Divider()
                         Item(onClick = { confirmLogout = true }) {
                             Text(
@@ -541,8 +582,16 @@ fun SettingsScreen(
     Dialog(
         visible = confirmLogout,
         onDismissRequest = { confirmLogout = false },
-        title = stringResource(R.string.profile_logout_confirm),
-        message = stringResource(R.string.profile_logout_message),
+        title = if (state.accounts.size > 1) {
+            stringResource(R.string.account_logout_all_confirm)
+        } else {
+            stringResource(R.string.profile_logout_confirm)
+        },
+        message = if (state.accounts.size > 1) {
+            stringResource(R.string.account_logout_all_message)
+        } else {
+            stringResource(R.string.profile_logout_message)
+        },
         material = dialogMaterial,
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(

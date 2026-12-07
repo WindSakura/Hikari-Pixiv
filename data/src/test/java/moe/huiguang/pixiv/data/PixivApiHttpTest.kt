@@ -860,6 +860,7 @@ class PixivApiHttpTest {
             api.client.newCall(directReq).execute().close()
             assertNull(capturedCookieOnAppApi)
         } finally {
+            SessionHolder.onOAuthTokenResponse = null
             SessionHolder.onTokensRefreshed = null
             SessionHolder.accessToken = null
             SessionHolder.refreshToken = null
@@ -868,6 +869,65 @@ class PixivApiHttpTest {
             appServer.stop(0)
             appPool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `extractTrendingTagItems pairs popular tags with distinct covers and respects adult filter`() {
+        val items = listOf(
+            SearchItem(
+                id = "1",
+                category = SearchCategory.ILLUST,
+                title = "Sky",
+                thumbUrl = "https://i.pximg.net/1.jpg",
+                fullUrl = "https://i.pximg.net/1.jpg",
+                userId = "10",
+                userName = "A",
+                xRestrict = 0,
+                width = 800,
+                height = 800,
+                pageCount = 1,
+                textCount = 0,
+                tags = listOf("オリジナル", "青空", "1000users入り"),
+                seriesTitle = null,
+            ),
+            SearchItem(
+                id = "2",
+                category = SearchCategory.ILLUST,
+                title = "Clouds",
+                thumbUrl = "https://i.pximg.net/2.jpg",
+                fullUrl = "https://i.pximg.net/2.jpg",
+                userId = "11",
+                userName = "B",
+                xRestrict = 0,
+                width = 800,
+                height = 800,
+                pageCount = 1,
+                textCount = 0,
+                tags = listOf("オリジナル", "風景"),
+                seriesTitle = null,
+            ),
+            SearchItem(
+                id = "3",
+                category = SearchCategory.ILLUST,
+                title = "Adult",
+                thumbUrl = "https://i.pximg.net/3.jpg",
+                fullUrl = "https://i.pximg.net/3.jpg",
+                userId = "12",
+                userName = "C",
+                xRestrict = 1,
+                width = 800,
+                height = 800,
+                pageCount = 1,
+                textCount = 0,
+                tags = listOf("R-18", "secret_tag"),
+                seriesTitle = null,
+            ),
+        )
+        val safe = moe.huiguang.pixiv.data.net.extractTrendingTagItems(items, limit = 10, includeAdult = false)
+        assertEquals(listOf("オリジナル", "青空", "風景"), safe.map { it.tag })
+        assertEquals("https://i.pximg.net/1.jpg", safe[0].thumbUrl)
+        assertEquals("https://i.pximg.net/2.jpg", safe[2].thumbUrl)
+        assertFalse(safe.any { it.tag == "1000users入り" || it.tag == "R-18" || it.tag == "secret_tag" })
     }
 
     private companion object {

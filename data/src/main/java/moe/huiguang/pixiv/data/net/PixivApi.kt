@@ -48,6 +48,7 @@ import moe.huiguang.pixiv.data.model.SeriesContent
 import moe.huiguang.pixiv.data.model.SeriesLink
 import moe.huiguang.pixiv.data.model.SeriesNav
 import moe.huiguang.pixiv.data.model.TagMetadata
+import moe.huiguang.pixiv.data.model.TrendingTagItem
 import moe.huiguang.pixiv.data.model.UserProfile
 import moe.huiguang.pixiv.data.model.WatchedSeriesUpdate
 import moe.huiguang.pixiv.data.model.UserSearchItem
@@ -622,10 +623,24 @@ class PixivApi(
     /** Fetches live popular search tags from public daily ranking items. */
     suspend fun trendingTags(limit: Int = 12, includeAdult: Boolean = false): List<String> =
         withContext(Dispatchers.IO) {
-            if (useAppApi()) return@withContext appApi.trendingTags(limit, includeAdult)
+            if (useAppApi()) {
+                return@withContext runCatching { appApi.trendingTags(limit, includeAdult) }.getOrDefault(emptyList())
+            }
             val ranked = runCatching { rankingPage(page = 1, category = null, mode = RankingMode.DAILY) }
                 .getOrDefault(emptyList())
             extractTrendingTags(ranked, limit = limit, includeAdult = includeAdult)
+        }
+
+    /**
+     * Fetches recommended/trending tags paired with representative cover artwork thumbnails.
+     * Uses Pixiv App API `/v1/trending-tags/illust` when authenticated, and falls back to
+     * aggregating ranked illustrations for guest or legacy cookie sessions.
+     */
+    suspend fun trendingTagItems(limit: Int = 36, includeAdult: Boolean = false): List<TrendingTagItem> =
+        withContext(Dispatchers.IO) {
+            if (useAppApi()) return@withContext appApi.trendingTagItems(limit, includeAdult)
+            val ranked = rankingPage(page = 1, category = SearchCategory.ILLUST, mode = RankingMode.DAILY)
+            extractTrendingTagItems(ranked, limit = limit, includeAdult = includeAdult)
         }
 
     /** Fetches the latest Pixivision editorial features in the active app language. */
@@ -2792,6 +2807,53 @@ fun extractTrendingTags(
         .sortedByDescending { it.value }
         .take(limit)
         .map { it.key }
+}
+
+/**
+ * Aggregates popular tags paired with representative cover artwork thumbnails
+ * from ranked items (used as the guest/web fallback for `/v1/trending-tags/illust`).
+ */
+fun extractTrendingTagItems(
+    items: List<SearchItem>,
+    limit: Int = 36,
+    includeAdult: Boolean = false,
+): List<TrendingTagItem> {
+    if (items.isEmpty() || limit <= 0) return emptyList()
+    val counts = LinkedHashMap<String, Int>()
+    val candidatesByTag = LinkedHashMap<String, MutableList<SearchItem>>()
+    for (item in items) {
+        if (!includeAdult && item.isAdult) continue
+        val seenOnWork = HashSet<String>()
+        for (rawTag in item.tags) {
+            val tag = rawTag.trim()
+            if (tag.isEmpty()) continue
+            val lower = tag.lowercase()
+            if (!seenOnWork.add(lower)) continue
+            if (!includeAdult && (lower == "r-18" || lower == "r-18g")) continue
+            if (USERS_MILESTONE_REGEX.containsMatchIn(tag)) continue
+            counts[tag] = (counts[tag] ?: 0) + 1
+            if (item.thumbUrl.isNotBlank()) {
+                candidatesByTag.getOrPut(tag) { mutableListOf() }.add(item)
+            }
+        }
+    }
+    val usedCovers = HashSet<String>()
+    return counts.entries
+        .sortedByDescending { it.value }
+        .take(limit)
+        .map { (tag, _) ->
+            val candidates = candidatesByTag[tag].orEmpty()
+            val chosen = candidates.firstOrNull { it.id !in usedCovers } ?: candidates.firstOrNull()
+            if (chosen != null) usedCovers.add(chosen.id)
+            TrendingTagItem(
+                tag = tag,
+                translatedName = "",
+                thumbUrl = chosen?.thumbUrl.orEmpty(),
+                illustId = chosen?.id.orEmpty(),
+                xRestrict = chosen?.xRestrict ?: 0,
+                aiType = chosen?.aiType ?: 0,
+            )
+        }
 }
 
 private data class Quadruple<A, B, C, D>(

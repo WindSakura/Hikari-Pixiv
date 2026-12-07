@@ -117,6 +117,7 @@ import moe.huiguang.pixiv.design.components.contentTagColors
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
+import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.author.ProfileHeader
 import moe.huiguang.pixiv.ui.common.IntroCard
 import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
@@ -502,6 +503,7 @@ private fun MockHomeScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MockSearchScreen(
     history: List<HistoryEntry>,
@@ -591,19 +593,100 @@ private fun MockSearchScreen(
                         )
                     }
                 }
-                items(history, key = { "${it.kind}-${it.pid}" }) { entry ->
+                item(key = "mock-history-chips") {
                     CenteredReadableBox {
-                        WorkRow(
-                            thumbUrl = entry.thumbUrl,
-                            title = entry.title,
-                            author = entry.userName,
-                            meta = workMeta(entry.kind, entry.illustType, entry.pid),
-                            listQuality = listQuality,
-                            xRestrict = entry.xRestrict,
-                            aiType = entry.aiType,
-                            contentFilter = contentFilter,
-                            onClick = onOpenDetail,
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                stringResource(R.string.dev_mock_tag_original),
+                                stringResource(R.string.dev_mock_tag_girl),
+                                stringResource(R.string.dev_mock_tag_night),
+                                stringResource(R.string.dev_mock_tag_landscape),
+                            ).forEach { term ->
+                                TagButton(
+                                    text = term,
+                                    onClick = onOpenSearchResults,
+                                    backdrop = staticBackdrop,
+                                )
+                            }
+                        }
+                    }
+                }
+                item(key = "mock-trending-hdr") {
+                    CenteredReadableBox {
+                        Text(
+                            text = stringResource(R.string.search_trending_tags_label),
+                            kind = CouiTextKind.ItemSummary,
+                            color = colors.summary,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                         )
+                    }
+                }
+                item(key = "mock-trending-grid") {
+                    val mockTags = listOf(
+                        stringResource(R.string.dev_mock_tag_original),
+                        stringResource(R.string.dev_mock_tag_sky),
+                        stringResource(R.string.dev_mock_tag_fantasy),
+                        stringResource(R.string.dev_mock_tag_light),
+                        stringResource(R.string.dev_mock_tag_daily),
+                        stringResource(R.string.dev_mock_tag_girl),
+                    )
+                    CenteredReadableBox {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            mockTags.chunked(3).forEachIndexed { rowIdx, row ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    row.forEachIndexed { colIdx, tag ->
+                                        val entry = history.getOrNull((rowIdx * 3 + colIdx) % history.size.coerceAtLeast(1))
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .aspectRatio(1f)
+                                                .clip(CachedCouiShape(14.dp, 3f))
+                                                .background(colors.card)
+                                                .clickable(onClick = onOpenTag),
+                                        ) {
+                                            if (entry != null) {
+                                                RetryableImage(
+                                                    url = entry.thumbUrl,
+                                                    contentDescription = tag,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                            Box(
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .background(Color(0x66000000)),
+                                            )
+                                            BasicText(
+                                                text = "#$tag",
+                                                style = TextStyle(
+                                                    color = Color.White,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .padding(8.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
