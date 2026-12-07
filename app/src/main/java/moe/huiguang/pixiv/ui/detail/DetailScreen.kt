@@ -244,8 +244,16 @@ fun DetailScreen(
     }
 
     DisposableEffect(lifecycleOwner) {
+        var leftForeground = false
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> leftForeground = true
+                Lifecycle.Event.ON_RESUME -> if (leftForeground) {
+                    leftForeground = false
+                    resumeTick++
+                }
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -370,6 +378,7 @@ fun DetailScreen(
 
     // Silent status refresh on resume / cached entry so cloud changes sync back.
     LaunchedEffect(workId, resumeTick) {
+        if (resumeTick == 0 && cached == null) return@LaunchedEffect
         val fresh = runCatching { api.illust(workId) }.getOrNull() ?: return@LaunchedEffect
         detail = fresh
         cache.put(workId, ArtworkCache.Entry(fresh, pages))

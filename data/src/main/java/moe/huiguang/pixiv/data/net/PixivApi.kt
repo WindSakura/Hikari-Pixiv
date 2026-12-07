@@ -3013,15 +3013,22 @@ internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont
  * Reads an OkHttp call's HTTP code and full body text on OkHttp's background dispatcher
  * thread, preventing synchronous socket/gzip/UTF-8 blocking on Main without extra coroutine hops.
  */
-internal suspend fun Call.awaitResponseText(): Pair<Int, String> =
+internal data class HttpTextResponse(
+    val code: Int,
+    val body: String,
+    val retryAfterSeconds: Long? = null,
+)
+
+internal suspend fun Call.awaitHttpTextResponse(): HttpTextResponse =
     suspendCancellableCoroutine { cont ->
         cont.invokeOnCancellation { cancel() }
         enqueue(object : Callback {
             override fun onResponse(call: Call, response: Response) {
                 try {
                     val code = response.code
+                    val retryAfter = response.header("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it >= 0L }
                     val text = response.use { it.body.string() }
-                    cont.resume(code to text) { _, _, _ -> }
+                    cont.resume(HttpTextResponse(code = code, body = text, retryAfterSeconds = retryAfter)) { _, _, _ -> }
                 } catch (e: Exception) {
                     if (!cont.isCancelled) cont.resumeWithException(e)
                 }
@@ -3032,3 +3039,8 @@ internal suspend fun Call.awaitResponseText(): Pair<Int, String> =
             }
         })
     }
+
+internal suspend fun Call.awaitResponseText(): Pair<Int, String> {
+    val resp = awaitHttpTextResponse()
+    return resp.code to resp.body
+}

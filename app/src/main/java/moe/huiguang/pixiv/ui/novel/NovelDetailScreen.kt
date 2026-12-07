@@ -176,8 +176,16 @@ fun NovelDetailScreen(
     val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dialogDark) else null
 
     DisposableEffect(lifecycleOwner) {
+        var leftForeground = false
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> leftForeground = true
+                Lifecycle.Event.ON_RESUME -> if (leftForeground) {
+                    leftForeground = false
+                    resumeTick++
+                }
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -252,6 +260,7 @@ fun NovelDetailScreen(
     }
 
     LaunchedEffect(novelId, resumeTick) {
+        if (resumeTick == 0) return@LaunchedEffect
         val fresh = runCatching { api.novel(novelId) }.getOrNull() ?: return@LaunchedEffect
         novel = fresh
         cache.put(novelId, fresh)
