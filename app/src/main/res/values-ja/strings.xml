@@ -223,6 +223,12 @@
     <string name="history_clear">全消去</string>
     <string name="history_clear_message">端末内の閲覧履歴のみを削除します。ブックマークには影響しません。</string>
     <string name="history_empty">閲覧履歴はまだありません</string>
+    <string name="history_no_matches">一致する閲覧履歴がありません</string>
+    <string name="history_menu_like_header">いいね絞り込み</string>
+    <string name="history_filter_liked">いいね済み</string>
+    <string name="history_filter_unliked">未いいね</string>
+    <string name="history_search_cd">閲覧履歴を検索</string>
+    <string name="history_search_placeholder">タイトル・タグを検索</string>
     <string name="bookmarks_cloud_empty">Pixiv のブックマークはまだありません</string>
     <string name="bookmarks_need_login">Pixiv のブックマークを表示するにはログインが必要です</string>
     <string name="author_following">フォロー中</string>

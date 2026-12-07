@@ -792,6 +792,43 @@ class StoreTest {
         reloaded.removeBookmark("42", "bm-1")
         assertEquals(1, ReadingStore(kv).bookmarksFor("42").size)
     }
+
+    @Test
+    fun `history persists tags and bookmark status and supports live bookmark updates`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        store.addHistory(
+            HistoryEntry(
+                pid = "1001",
+                kind = HistoryEntry.KIND_ILLUST,
+                title = "Starlight",
+                thumbUrl = "https://i.pximg.net/1001.jpg",
+                at = 1_000L,
+                userName = "Artist",
+                userId = "88",
+                tags = listOf("オリジナル", "星空"),
+                isBookmarked = false,
+                bookmarkCount = 12,
+            ),
+        )
+
+        val reloaded = SettingsStore(kv)
+        val first = reloaded.current.history.single()
+        assertEquals("88", first.userId)
+        assertEquals(listOf("オリジナル", "星空"), first.tags)
+        assertFalse(first.isBookmarked)
+        assertEquals(12, first.bookmarkCount)
+
+        reloaded.updateHistoryBookmark("1001", HistoryEntry.KIND_ILLUST, bookmarked = true)
+        val afterLike = SettingsStore(kv).current.history.single()
+        assertTrue(afterLike.isBookmarked)
+        assertEquals(13, afterLike.bookmarkCount)
+
+        reloaded.updateHistoryBookmark("1001", HistoryEntry.KIND_ILLUST, bookmarked = false)
+        val afterUnlike = SettingsStore(kv).current.history.single()
+        assertFalse(afterUnlike.isBookmarked)
+        assertEquals(12, afterUnlike.bookmarkCount)
+    }
 }
 
 class UrlTest {

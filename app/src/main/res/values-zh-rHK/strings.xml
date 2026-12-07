@@ -222,6 +222,12 @@
     <string name="history_clear">清空</string>
     <string name="history_clear_message">會刪除本機的瀏覽歷史，收藏不受影響。</string>
     <string name="history_empty">還沒有瀏覽記錄</string>
+    <string name="history_no_matches">沒有符合條件的歷史記錄</string>
+    <string name="history_menu_like_header">喜歡篩選</string>
+    <string name="history_filter_liked">已喜歡</string>
+    <string name="history_filter_unliked">未喜歡</string>
+    <string name="history_search_cd">搜尋歷史記錄</string>
+    <string name="history_search_placeholder">搜尋作品名稱或標籤</string>
     <string name="bookmarks_cloud_empty">Pixiv 上還沒有收藏</string>
     <string name="bookmarks_need_login">登入後才能讀取 Pixiv 收藏</string>
     <string name="author_following">關注</string>

@@ -273,7 +273,21 @@ fun NovelDetailScreen(
                 illustType = -1,
                 xRestrict = work.xRestrict,
                 aiType = work.aiType,
+                userId = work.userId,
+                tags = work.tags,
+                isBookmarked = !work.bookmarkId.isNullOrEmpty(),
+                bookmarkCount = work.bookmarkCount,
             ),
+        )
+    }
+
+    LaunchedEffect(current?.id, bookmarkedNovels[novelId]) {
+        val id = current?.id ?: return@LaunchedEffect
+        val override = bookmarkedNovels[id] ?: return@LaunchedEffect
+        settings.updateHistoryBookmark(
+            pid = id,
+            kind = moe.huiguang.pixiv.data.model.HistoryEntry.KIND_NOVEL,
+            bookmarked = override,
         )
     }
 

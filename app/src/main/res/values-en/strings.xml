@@ -223,6 +223,12 @@
     <string name="history_clear">Clear</string>
     <string name="history_clear_message">Clears local browsing history; bookmarks stay.</string>
     <string name="history_empty">No browsing history yet</string>
+    <string name="history_no_matches">No matching history</string>
+    <string name="history_menu_like_header">Like filter</string>
+    <string name="history_filter_liked">Liked</string>
+    <string name="history_filter_unliked">Not liked</string>
+    <string name="history_search_cd">Search history</string>
+    <string name="history_search_placeholder">Search title or tag</string>
     <string name="bookmarks_cloud_empty">No bookmarks on Pixiv yet</string>
     <string name="bookmarks_need_login">Sign in to use Pixiv bookmarks</string>
     <string name="author_following">Follow</string>

@@ -302,6 +302,8 @@ fun PageContent(
                 settings = container.settings,
                 onBack = onBack,
                 onOpen = { entry -> onOpen(entry.toRoute()) },
+                favorites = container.favorites,
+                engagement = container.engagement,
             )
 
             Route.Bookmarks -> BookmarksScreen(

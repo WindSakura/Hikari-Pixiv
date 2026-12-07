@@ -153,6 +153,10 @@ data class HistoryEntry(
     val illustType: Int = 0,
     val xRestrict: Int = 0,
     val aiType: Int = 0,
+    val userId: String = "",
+    val tags: List<String> = emptyList(),
+    val isBookmarked: Boolean = false,
+    val bookmarkCount: Int = -1,
 ) {
     companion object {
         const val KIND_ILLUST = "illust"

@@ -1045,6 +1045,28 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(history = next)
     }
 
+    /** Synchronizes the bookmarked/liked status on an existing history record if present. */
+    fun updateHistoryBookmark(pid: String, kind: String, bookmarked: Boolean) {
+        val current = _state.value.history
+        var changed = false
+        val next = current.map { entry ->
+            if (entry.pid == pid && entry.kind == kind && entry.isBookmarked != bookmarked) {
+                changed = true
+                val nextCount = when {
+                    entry.bookmarkCount < 0 -> entry.bookmarkCount
+                    bookmarked -> entry.bookmarkCount + 1
+                    else -> (entry.bookmarkCount - 1).coerceAtLeast(0)
+                }
+                entry.copy(isBookmarked = bookmarked, bookmarkCount = nextCount)
+            } else {
+                entry
+            }
+        }
+        if (!changed) return
+        store.putString(KEY_HISTORY, encodeHistory(next))
+        _state.value = _state.value.copy(history = next)
+    }
+
     fun clearHistory() {
         store.remove(KEY_HISTORY)
         _state.value = _state.value.copy(history = emptyList())
@@ -1400,6 +1422,17 @@ class SettingsStore(private val store: KeyValueStore) {
                     val o = array.optJSONObject(i) ?: continue
                     val pid = o.optString("pid")
                     if (pid.isEmpty()) continue
+                    val tagsArr = o.optJSONArray("tags")
+                    val tags = if (tagsArr != null) {
+                        buildList {
+                            for (j in 0 until tagsArr.length()) {
+                                val t = tagsArr.optString(j).trim()
+                                if (t.isNotEmpty()) add(t)
+                            }
+                        }
+                    } else {
+                        emptyList()
+                    }
                     add(
                         HistoryEntry(
                             pid = pid,
@@ -1411,6 +1444,10 @@ class SettingsStore(private val store: KeyValueStore) {
                             illustType = o.optInt("type", 0),
                             xRestrict = o.optInt("xr", 0),
                             aiType = o.optInt("ai", 0),
+                            userId = o.optString("uid"),
+                            tags = tags,
+                            isBookmarked = o.optBoolean("bm", false),
+                            bookmarkCount = if (o.has("bmc")) o.optInt("bmc", -1) else -1,
                         ),
                     )
                 }
@@ -1434,6 +1471,10 @@ class SettingsStore(private val store: KeyValueStore) {
                     put("type", e.illustType)
                     if (e.xRestrict != 0) put("xr", e.xRestrict)
                     if (e.aiType != 0) put("ai", e.aiType)
+                    if (e.userId.isNotEmpty()) put("uid", e.userId)
+                    if (e.tags.isNotEmpty()) put("tags", JSONArray(e.tags))
+                    if (e.isBookmarked) put("bm", true)
+                    if (e.bookmarkCount >= 0) put("bmc", e.bookmarkCount)
                 },
             )
         }

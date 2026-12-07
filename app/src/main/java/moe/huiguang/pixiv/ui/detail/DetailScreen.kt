@@ -442,7 +442,20 @@ fun DetailScreen(
                 illustType = work.illustType,
                 xRestrict = work.xRestrict,
                 aiType = work.aiType,
+                userId = work.userId,
+                tags = work.tags,
+                isBookmarked = isFavorite,
+                bookmarkCount = work.bookmarkCount,
             ),
+        )
+    }
+
+    LaunchedEffect(current?.id, isFavorite) {
+        val id = current?.id ?: return@LaunchedEffect
+        settings.updateHistoryBookmark(
+            pid = id,
+            kind = moe.huiguang.pixiv.data.model.HistoryEntry.KIND_ILLUST,
+            bookmarked = isFavorite,
         )
     }
 
