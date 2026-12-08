@@ -2,6 +2,8 @@ package moe.huiguang.pixiv.ui.profile
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -43,11 +45,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.backdrop.CouiBackdrop
+import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
@@ -55,6 +60,7 @@ import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.UserProfile
 import moe.huiguang.pixiv.data.net.PixivApi
@@ -97,6 +103,7 @@ fun ProfileTab(
     staticBackdrop: CouiBackdrop,
     scrollToTopTick: Int = 0,
     onLogin: () -> Unit,
+    onOpenAccountManagement: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenBookmarks: () -> Unit,
@@ -114,8 +121,16 @@ fun ProfileTab(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner) {
+        var leftForeground = false
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> leftForeground = true
+                Lifecycle.Event.ON_RESUME -> if (leftForeground) {
+                    leftForeground = false
+                    resumeTick++
+                }
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -132,7 +147,11 @@ fun ProfileTab(
         profile = loaded
         worksCount = works
         profileCache.put(uid, SelfProfileCache.Entry(loaded, works))
-        settings.setSessionUserName(loaded.name)
+        settings.updateAccountProfile(
+            userId = uid,
+            name = loaded.name,
+            avatarUrl = loaded.avatarUrl,
+        )
     }
 
     val effectDark = isDarkBackdrop(colors.background)
@@ -186,11 +205,18 @@ fun ProfileTab(
                 }
             }
         } else {
+            val activeAccount = state.activeAccount
             Group(title = stringResource(R.string.profile_group_account)) {
                 AccountHeader(
                     profile = profile,
+                    fallbackName = activeAccount?.name.orEmpty().ifBlank { state.sessionUserName },
+                    fallbackAvatarUrl = activeAccount?.avatarUrl.orEmpty(),
+                    handle = activeAccount?.account.orEmpty(),
                     uid = session.userId,
+                    accountCount = state.accounts.size,
+                    dark = CouiTheme.isDark,
                     colors = colors,
+                    onClick = onOpenAccountManagement,
                 )
             }
 
@@ -269,7 +295,7 @@ fun ProfileTab(
             }
         }
 
-        Group(title = stringResource(R.string.settings_title)) {
+        Group {
             Item(
                 onClick = onOpenSettings,
                 trailing = { NextChevron() },
@@ -292,18 +318,42 @@ fun ProfileTab(
 @Composable
 private fun AccountHeader(
     profile: UserProfile?,
+    fallbackName: String,
+    fallbackAvatarUrl: String,
+    handle: String,
     uid: String,
+    accountCount: Int,
+    dark: Boolean,
     colors: CouiPageColors,
+    onClick: () -> Unit,
 ) {
+    val source = remember { MutableInteractionSource() }
+    val avatarUrl = profile?.avatarUrl?.takeIf { it.isNotBlank() } ?: fallbackAvatarUrl
+    val displayName = profile?.name?.takeIf { it.isNotBlank() }
+        ?: fallbackName.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.search_loading)
+    val subtitle = if (handle.isNotBlank()) "UID $uid · @$handle" else "UID $uid"
+    val trailingHint = if (accountCount > 1) {
+        stringResource(R.string.account_switch_count, accountCount)
+    } else {
+        stringResource(R.string.account_manage_short)
+    }
     Row(
         Modifier
-            .fillMaxSize()
+            .fillMaxWidth()
+            .couiButtonFeedback(dark, source, enabled = true, list = true)
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (profile != null && profile.avatarUrl.isNotBlank()) {
+        if (avatarUrl.isNotBlank()) {
             RetryableImage(
-                url = profile.avatarUrl,
+                url = avatarUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -320,7 +370,7 @@ private fun AccountHeader(
                 contentAlignment = Alignment.Center,
             ) {
                 BasicText(
-                    text = profile?.name?.take(1) ?: "?",
+                    text = displayName.take(1).ifEmpty { "?" },
                     style = TextStyle(color = colors.accent, fontSize = 22.sp),
                 )
             }
@@ -328,17 +378,28 @@ private fun AccountHeader(
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                text = profile?.name ?: stringResource(R.string.search_loading),
+                text = displayName,
                 kind = CouiTextKind.ItemTitle,
                 color = colors.title,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "UID $uid",
+                text = subtitle,
                 kind = CouiTextKind.ItemSummary,
                 color = colors.summary,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = trailingHint,
+            kind = CouiTextKind.ItemValue,
+            color = colors.summary,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(4.dp))
+        NextChevron()
     }
 }

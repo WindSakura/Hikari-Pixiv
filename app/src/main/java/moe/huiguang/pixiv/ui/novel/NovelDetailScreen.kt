@@ -191,8 +191,16 @@ fun NovelDetailScreen(
     val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dialogDark) else null
 
     DisposableEffect(lifecycleOwner) {
+        var leftForeground = false
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> leftForeground = true
+                Lifecycle.Event.ON_RESUME -> if (leftForeground) {
+                    leftForeground = false
+                    resumeTick++
+                }
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -279,6 +287,7 @@ fun NovelDetailScreen(
     }
 
     LaunchedEffect(novelId, resumeTick) {
+        if (resumeTick == 0) return@LaunchedEffect
         val fresh = runCatching { api.novel(novelId) }.getOrNull() ?: return@LaunchedEffect
         novel = fresh
         cache.put(novelId, fresh)
@@ -305,8 +314,21 @@ fun NovelDetailScreen(
                 illustType = -1,
                 xRestrict = work.xRestrict,
                 aiType = work.aiType,
+                userId = work.userId,
                 tags = work.tags,
+                isBookmarked = !work.bookmarkId.isNullOrEmpty(),
+                bookmarkCount = work.bookmarkCount,
             ),
+        )
+    }
+
+    LaunchedEffect(current?.id, bookmarkedNovels[novelId]) {
+        val id = current?.id ?: return@LaunchedEffect
+        val override = bookmarkedNovels[id] ?: return@LaunchedEffect
+        settings.updateHistoryBookmark(
+            pid = id,
+            kind = moe.huiguang.pixiv.data.model.HistoryEntry.KIND_NOVEL,
+            bookmarked = override,
         )
     }
 

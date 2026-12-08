@@ -20,9 +20,12 @@ object HomeFeedCodec {
         root.put("novelFallback", feed.novelFollowingFallback)
         root.put("tags", JSONArray(feed.tags))
         root.put("recommended", itemsToJson(feed.recommended))
+        if (feed.mangaRecommended.isNotEmpty()) root.put("mangaRecommended", itemsToJson(feed.mangaRecommended))
         root.put("ranking", itemsToJson(feed.ranking))
+        if (feed.mangaRanking.isNotEmpty()) root.put("mangaRanking", itemsToJson(feed.mangaRanking))
         root.put("following", itemsToJson(feed.following))
         if (feed.novelRecommended.isNotEmpty()) root.put("novelRecommended", itemsToJson(feed.novelRecommended))
+        if (feed.novelRanking.isNotEmpty()) root.put("novelRanking", itemsToJson(feed.novelRanking))
         if (feed.novelFollowing.isNotEmpty()) root.put("novelFollowing", itemsToJson(feed.novelFollowing))
         root.put("pixivision", pixivisionToJson(feed.pixivision))
         return root.toString()
@@ -34,9 +37,12 @@ object HomeFeedCodec {
             val root = JSONObject(raw)
             HomeFeed(
                 recommended = itemsFromJson(root.optJSONArray("recommended")),
+                mangaRecommended = itemsFromJson(root.optJSONArray("mangaRecommended")),
                 ranking = itemsFromJson(root.optJSONArray("ranking")),
+                mangaRanking = itemsFromJson(root.optJSONArray("mangaRanking")),
                 following = itemsFromJson(root.optJSONArray("following")),
                 novelRecommended = itemsFromJson(root.optJSONArray("novelRecommended")),
+                novelRanking = itemsFromJson(root.optJSONArray("novelRanking")),
                 novelFollowing = itemsFromJson(root.optJSONArray("novelFollowing")),
                 pixivision = pixivisionFromJson(root.optJSONArray("pixivision")),
                 tags = root.optJSONArray("tags")?.let { array ->

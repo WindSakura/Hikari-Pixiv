@@ -69,6 +69,7 @@ import com.itos.coui.navigation.NavigationBar
 import moe.huiguang.pixiv.AppContainer
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchMode
+import moe.huiguang.pixiv.data.store.HomeDisplayLayout
 import moe.huiguang.pixiv.data.search.SearchIntent
 import moe.huiguang.pixiv.data.search.SearchIntentParser
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
@@ -146,11 +147,19 @@ fun AppRoot(container: AppContainer) {
     var homeScrollTopActive by remember { mutableStateOf(false) }
     var homeAutoScrollingToTop by remember { mutableStateOf(false) }
     val activeHomeFirstItem by remember(homeTabState) {
-        derivedStateOf { homeTabState.gridStates[homeTabState.section].firstVisibleItemIndex }
+        derivedStateOf { homeTabState.activeGridState().firstVisibleItemIndex }
     }
-    val homeShowThreshold = 4 * homeColumns + 1
-    val homeHideThreshold = 2 * homeColumns
-    LaunchedEffect(homeTabState.section, activeHomeFirstItem, homeShowThreshold, homeHideThreshold, homeAutoScrollingToTop) {
+    val activeHomeIsList = settingsState.homeLayoutFor(homeTabState.category) == HomeDisplayLayout.LIST
+    val homeShowThreshold = if (activeHomeIsList) 6 else 4 * homeColumns + 1
+    val homeHideThreshold = if (activeHomeIsList) 2 else 2 * homeColumns
+    LaunchedEffect(
+        homeTabState.categoryIndex,
+        homeTabState.section,
+        activeHomeFirstItem,
+        homeShowThreshold,
+        homeHideThreshold,
+        homeAutoScrollingToTop,
+    ) {
         if (homeAutoScrollingToTop) {
             homeScrollTopActive = false
             if (activeHomeFirstItem <= 1) {
@@ -190,6 +199,29 @@ fun AppRoot(container: AppContainer) {
         scrollToTopTicks[1] = scrollToTopTicks[1] + 1
     }
     val open: (Route) -> Unit = { route -> PageActivity.open(context, route) }
+    fun submitSearch(rawQuery: String, mode: SearchMode) {
+        val intent = SearchIntentParser.parse(rawQuery) ?: return
+        when (intent) {
+            is SearchIntent.Direct -> {
+                val route = when (intent.kind) {
+                    SearchIntent.Kind.NOVEL -> Route.Detail("novel", intent.id)
+                    SearchIntent.Kind.AUTHOR -> Route.Author(intent.id)
+                    else -> Route.Detail("illust", intent.id)
+                }
+                open(route)
+            }
+
+            is SearchIntent.Text -> {
+                container.settings.addSearchHistory(intent.query, mode)
+                open(
+                    Route.SearchResults(
+                        intent.query,
+                        if (mode == SearchMode.TAG) "tag" else "keyword",
+                    ),
+                )
+            }
+        }
+    }
 
     LaunchedEffect(page) {
         if (page != 1 && searchTabState.searching) {
@@ -306,6 +338,7 @@ fun AppRoot(container: AppContainer) {
                         settings = container.settings,
                         cache = container.homeFeedCache,
                         tabState = homeTabState,
+                        engagement = container.engagement,
                         staticBackdrop = staticBackdrop,
                         refreshBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[0],
@@ -317,12 +350,14 @@ fun AppRoot(container: AppContainer) {
 
                     1 -> SearchTab(
                         padding = contentPadding,
+                        api = container.api,
                         settings = container.settings,
                         tabState = searchTabState,
                         staticBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[1],
                         onScrollToTopFinished = { searchAutoScrollingToTop = false },
-                        onOpenHistory = { entry -> open(entry.toRoute()) },
+                        onSubmitSearch = ::submitSearch,
+                        onOpenWork = { kind, id -> open(Route.Detail(kind, id)) },
                     )
 
                     else -> ProfileTab(
@@ -334,6 +369,7 @@ fun AppRoot(container: AppContainer) {
                         staticBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[2],
                         onLogin = { open(Route.Login) },
+                        onOpenAccountManagement = { open(Route.AccountManagement) },
                         onOpenSettings = { open(Route.Settings) },
                         onOpenHistory = { open(Route.History) },
                         onOpenBookmarks = { open(Route.Bookmarks) },
@@ -357,12 +393,11 @@ fun AppRoot(container: AppContainer) {
 
             1 -> SearchTopBar(
                 tabState = searchTabState,
-                hasHistory = settingsState.history.isNotEmpty(),
+                hasSearchHistory = settingsState.searchHistory.isNotEmpty(),
                 backdrop = bodyBackdrop,
                 staticBackdrop = staticBackdrop,
                 statusTop = statusTop,
-                onSubmit = { query, mode -> searchRoute(query, mode)?.let(open) },
-                settings = container.settings,
+                onSubmit = ::submitSearch,
             )
 
             else -> ProfileTopBar(
@@ -467,20 +502,3 @@ fun AppRoot(container: AppContainer) {
         }
     }
 }
-
-/** PID / author links open directly; everything else becomes a keyword or tag search. */
-private fun searchRoute(query: String, mode: SearchMode): Route? =
-    when (val intent = SearchIntentParser.parse(query)) {
-        is SearchIntent.Direct -> when (intent.kind) {
-            SearchIntent.Kind.NOVEL -> Route.Detail("novel", intent.id)
-            SearchIntent.Kind.AUTHOR -> Route.Author(intent.id)
-            else -> Route.Detail("illust", intent.id)
-        }
-
-        is SearchIntent.Text -> Route.SearchResults(
-            intent.query,
-            if (mode == SearchMode.TAG) "tag" else "keyword",
-        )
-
-        null -> null
-    }

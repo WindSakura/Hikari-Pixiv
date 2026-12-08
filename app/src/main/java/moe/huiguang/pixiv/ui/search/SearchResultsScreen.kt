@@ -119,8 +119,11 @@ import moe.huiguang.pixiv.design.WindowWidthTier
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.rememberWindowWidthTier
+import moe.huiguang.pixiv.data.repo.EngagementRepository
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
+import moe.huiguang.pixiv.design.components.resolveCardLikeState
+import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
 import moe.huiguang.pixiv.design.components.GlowChip
@@ -162,6 +165,7 @@ fun SearchResultsScreen(
     api: PixivApi,
     cache: SearchResultsCache,
     settings: SettingsStore,
+    engagement: EngagementRepository? = null,
     onBack: () -> Unit,
     onOpenWork: (SearchItem) -> Unit,
     onOpenAuthor: (String) -> Unit,
@@ -172,6 +176,18 @@ fun SearchResultsScreen(
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val settingsState by settings.state.collectAsState()
+    val bookmarkedIllusts by engagement?.bookmarkedIllusts?.collectAsState() ?: remember { mutableStateOf(emptyMap()) }
+    val bookmarkedNovels by engagement?.bookmarkedNovels?.collectAsState() ?: remember { mutableStateOf(emptyMap()) }
+    val toggleCardLike: (SearchItem) -> Unit = { item ->
+        if (settingsState.session == null || engagement == null) {
+            onLogin()
+        } else {
+            engagement.toggleBookmark(
+                entry = item.toFavoriteEntry(),
+                fallbackBookmarked = item.isBookmarked,
+            )
+        }
+    }
     val overscroll = rememberCouiOverscrollEffect()
     val scope = rememberCoroutineScope()
     var sortOrder by rememberSaveable { mutableStateOf(settingsState.searchSortOrder) }
@@ -563,6 +579,9 @@ fun SearchResultsScreen(
                             accentSummaryStyle = cardAccentSummaryStyle,
                             onLoadNextPage = { reset -> triggerLoadNextPage(resetError = reset) },
                             onOpenWork = onOpenWork,
+                            bookmarkedIllusts = bookmarkedIllusts,
+                            bookmarkedNovels = bookmarkedNovels,
+                            onToggleLike = toggleCardLike,
                         )
                     }
                 }
@@ -634,6 +653,9 @@ fun SearchResultsScreen(
                             accentSummaryStyle = cardAccentSummaryStyle,
                             onLoadNextPage = { reset -> triggerLoadNextPage(resetError = reset) },
                             onOpenWork = onOpenWork,
+                            bookmarkedIllusts = bookmarkedIllusts,
+                            bookmarkedNovels = bookmarkedNovels,
+                            onToggleLike = toggleCardLike,
                             headerContent = {
                                 TagHeaderCard(
                                     tag = query,
@@ -1061,6 +1083,9 @@ private fun SearchWorkGridPage(
     accentSummaryStyle: TextStyle,
     onLoadNextPage: (resetError: Boolean) -> Unit,
     onOpenWork: (SearchItem) -> Unit,
+    bookmarkedIllusts: Map<String, Boolean> = emptyMap(),
+    bookmarkedNovels: Map<String, Boolean> = emptyMap(),
+    onToggleLike: ((SearchItem) -> Unit)? = null,
     headerContent: (@Composable () -> Unit)? = null,
 ) {
     val appContext = LocalContext.current
@@ -1190,6 +1215,11 @@ private fun SearchWorkGridPage(
                         key = { "${it.category}-${it.id}" },
                         contentType = { if (it.category == SearchCategory.NOVEL) "novel" else "artwork" },
                     ) { item ->
+                        val (liked, likeCount) = resolveCardLikeState(
+                            item = item,
+                            bookmarkedIllusts = bookmarkedIllusts,
+                            bookmarkedNovels = bookmarkedNovels,
+                        )
                         ArtworkCard(
                             item = item,
                             contentFilter = contentFilter,
@@ -1200,6 +1230,9 @@ private fun SearchWorkGridPage(
                             titleStyle = titleStyle,
                             summaryStyle = summaryStyle,
                             accentSummaryStyle = accentSummaryStyle,
+                            isLiked = liked,
+                            likeCount = likeCount,
+                            onToggleLike = onToggleLike?.let { toggle -> { toggle(item) } },
                             onClick = { onOpenWork(item) },
                         )
                     }

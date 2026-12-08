@@ -37,6 +37,24 @@ enum class SearchMode(val sMode: String) {
     TAG("s_tag"),
 }
 
+/** One searched keyword or tag stored independently from work browsing history. */
+data class SearchHistoryEntry(
+    val query: String,
+    /** `"keyword"` or `"tag"`. */
+    val mode: String = "keyword",
+    val at: Long = 0L,
+)
+
+/** One Pixiv recommended/trending tag paired with its representative artwork cover. */
+data class TrendingTagItem(
+    val tag: String,
+    val translatedName: String = "",
+    val thumbUrl: String = "",
+    val illustId: String = "",
+    val xRestrict: Int = 0,
+    val aiType: Int = 0,
+)
+
 enum class SearchCategory { ILLUST, MANGA, NOVEL }
 
 /** Metadata for a novel series, from `/ajax/novel/series/{id}`. */
@@ -172,12 +190,66 @@ internal fun parseSeriesNav(b: JSONObject): SeriesNav? {
     )
 }
 
-/** Dimension selector for `/ranking.php`. */
-enum class RankingMode(val apiMode: String) {
-    DAILY("daily"),
-    WEEKLY("weekly"),
-    MONTHLY("monthly"),
-    ROOKIE("rookie"),
+/** Dimension selector for ranking across illust, manga, and novel categories. */
+enum class RankingMode(
+    val apiMode: String,
+    val appIllustMode: String,
+    val appMangaMode: String? = null,
+    val appNovelMode: String? = null,
+    val isR18: Boolean = false,
+) {
+    DAILY(apiMode = "daily", appIllustMode = "day", appMangaMode = "day_manga", appNovelMode = "day"),
+    WEEKLY(apiMode = "weekly", appIllustMode = "week", appMangaMode = "week_manga", appNovelMode = "week"),
+    MONTHLY(apiMode = "monthly", appIllustMode = "month", appMangaMode = "month_manga", appNovelMode = null),
+    MALE(apiMode = "male", appIllustMode = "day_male", appMangaMode = null, appNovelMode = "day_male"),
+    FEMALE(apiMode = "female", appIllustMode = "day_female", appMangaMode = null, appNovelMode = "day_female"),
+    ORIGINAL(apiMode = "original", appIllustMode = "week_original", appMangaMode = null, appNovelMode = null),
+    ROOKIE(apiMode = "rookie", appIllustMode = "week_rookie", appMangaMode = "week_rookie_manga", appNovelMode = "week_rookie"),
+    AI(apiMode = "daily_ai", appIllustMode = "day_ai", appMangaMode = null, appNovelMode = "week_ai"),
+    DAILY_R18(apiMode = "daily_r18", appIllustMode = "day_r18", appMangaMode = "day_r18_manga", appNovelMode = "day_r18", isR18 = true),
+    WEEKLY_R18(apiMode = "weekly_r18", appIllustMode = "week_r18", appMangaMode = "week_r18_manga", appNovelMode = "week_r18", isR18 = true),
+    ;
+
+    fun supports(category: SearchCategory): Boolean = when (category) {
+        SearchCategory.ILLUST -> true
+        SearchCategory.MANGA -> appMangaMode != null
+        SearchCategory.NOVEL -> appNovelMode != null
+    }
+
+    companion object {
+        fun modesFor(category: SearchCategory, includeR18: Boolean): List<RankingMode> {
+            val ordered = when (category) {
+                SearchCategory.ILLUST -> listOf(
+                    DAILY, WEEKLY, MONTHLY, MALE, FEMALE, ORIGINAL, ROOKIE, AI, DAILY_R18, WEEKLY_R18,
+                )
+                SearchCategory.MANGA -> listOf(
+                    DAILY, WEEKLY, MONTHLY, ROOKIE, DAILY_R18, WEEKLY_R18,
+                )
+                SearchCategory.NOVEL -> listOf(
+                    DAILY, MALE, FEMALE, WEEKLY, ROOKIE, AI, DAILY_R18, WEEKLY_R18,
+                )
+            }
+            return if (includeR18) ordered else ordered.filterNot { it.isR18 }
+        }
+
+        fun fromNameOrDefault(raw: String?, category: SearchCategory): RankingMode {
+            val parsed = entries.firstOrNull { it.name == raw }
+            return if (parsed != null && parsed.supports(category)) parsed else DAILY
+        }
+    }
+}
+
+/** Visibility filter for the following ("动态") feed. */
+enum class FollowingRestrict(val apiValue: String) {
+    ALL("all"),
+    PUBLIC("public"),
+    PRIVATE("private"),
+    ;
+
+    companion object {
+        fun fromApiValue(raw: String?): FollowingRestrict =
+            entries.firstOrNull { it.apiValue == raw || it.name == raw } ?: ALL
+    }
 }
 
 /** Sort order supported by Pixiv artwork/novel search for all accounts. */

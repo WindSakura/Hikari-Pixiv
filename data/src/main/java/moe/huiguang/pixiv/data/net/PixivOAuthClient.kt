@@ -30,6 +30,12 @@ data class OAuthTokenResponse(
     val userId: String,
     val userName: String = "",
     val userAccount: String = "",
+    val mailAddress: String = "",
+    val avatarUrl: String = "",
+    val isPremium: Boolean = false,
+    val xRestrict: Int = 0,
+    val isMailAuthorized: Boolean = false,
+    val hasUserMetadata: Boolean = false,
 )
 
 /** Raised when Pixiv OAuth2 code exchange or token refresh fails. */
@@ -153,6 +159,17 @@ class PixivOAuthClient(
         if (accessToken.isEmpty() || refreshToken.isEmpty() || userId.isEmpty()) {
             throw OAuthException("Incomplete OAuth token payload")
         }
+        val profileImages = user?.optJSONObject("profile_image_urls")
+        val avatarUrl = listOf("px_170x170", "px_50x50", "px_16x16")
+            .firstNotNullOfOrNull { key ->
+                profileImages?.optString(key)?.trim()?.takeIf { it.isNotEmpty() }
+            }.orEmpty()
+        val hasMetadata = user != null && (
+            user.has("mail_address") ||
+                user.has("is_premium") ||
+                user.has("x_restrict") ||
+                user.has("is_mail_authorized")
+            )
         return OAuthTokenResponse(
             accessToken = accessToken,
             refreshToken = refreshToken,
@@ -161,6 +178,12 @@ class PixivOAuthClient(
             userId = userId,
             userName = user?.optString("name")?.trim().orEmpty(),
             userAccount = user?.optString("account")?.trim().orEmpty(),
+            mailAddress = user?.optString("mail_address")?.trim().orEmpty(),
+            avatarUrl = avatarUrl,
+            isPremium = user?.optBoolean("is_premium", false) ?: false,
+            xRestrict = user?.optInt("x_restrict", 0) ?: 0,
+            isMailAuthorized = user?.optBoolean("is_mail_authorized", false) ?: false,
+            hasUserMetadata = hasMetadata,
         )
     }
 

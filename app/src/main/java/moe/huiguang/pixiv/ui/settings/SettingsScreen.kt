@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -73,15 +74,18 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenAbout: () -> Unit,
     onClearCaches: () -> Unit,
+    onOpenLogin: () -> Unit = {},
+    onOpenAccountManagement: () -> Unit = {},
+    onOpenAccountInfo: () -> Unit = {},
     onOpenContentFilter: () -> Unit = {},
     onOpenBlockedTags: () -> Unit = {},
     onOpenQualitySettings: () -> Unit = {},
+    onOpenHomeLayoutSettings: () -> Unit = {},
     onOpenShareFormat: () -> Unit = {},
     onOpenDownloadSettings: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onOpenLanguageSettings: () -> Unit = {},
     onOpenAutomationSettings: () -> Unit = {},
-    onLoggedOut: () -> Unit = { settings.logout() },
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
@@ -136,7 +140,6 @@ fun SettingsScreen(
         AppLanguage.JAPANESE -> stringResource(R.string.settings_language_ja)
     }
     var confirmClear by remember { mutableStateOf(false) }
-    var confirmLogout by remember { mutableStateOf(false) }
     var cleared by remember { mutableStateOf(false) }
 
     Box(
@@ -163,21 +166,43 @@ fun SettingsScreen(
                         .fillMaxWidth(),
                 ) {
                     Group(title = stringResource(R.string.settings_account)) {
+                    val activeAccount = state.activeAccount
+                    val hasAccounts = state.session != null || state.accounts.isNotEmpty()
+                    val accountManageSummary = when {
+                        state.session != null -> {
+                            val label = activeAccount?.name?.takeIf { it.isNotBlank() }
+                                ?: state.sessionUserName.takeIf { it.isNotBlank() }
+                                ?: "UID ${state.session!!.userId}"
+                            if (state.accounts.size > 1) {
+                                stringResource(
+                                    R.string.settings_account_multi_summary,
+                                    label,
+                                    state.accounts.size,
+                                )
+                            } else {
+                                "$label · UID ${state.session!!.userId}"
+                            }
+                        }
+                        else -> stringResource(R.string.settings_not_logged_in)
+                    }
                     Item(
-                        trailing = {
+                        onClick = if (hasAccounts) onOpenAccountManagement else onOpenLogin,
+                        trailing = { NextChevron() },
+                        summary = {
                             Text(
-                                text = state.session?.let { "UID ${it.userId}" }
-                                    ?: stringResource(R.string.settings_not_logged_in),
-                                kind = CouiTextKind.ItemValue,
+                                text = accountManageSummary,
+                                kind = CouiTextKind.ItemSummary,
                                 color = colors.summary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         },
                     ) {
                         Text(
-                            text = if (state.session == null) {
-                                stringResource(R.string.settings_not_logged_in)
+                            text = if (hasAccounts) {
+                                stringResource(R.string.account_manage_title)
                             } else {
-                                stringResource(R.string.settings_logged_in)
+                                stringResource(R.string.login_title)
                             },
                             kind = CouiTextKind.ItemTitle,
                             color = colors.title,
@@ -185,9 +210,19 @@ fun SettingsScreen(
                     }
                     if (state.session != null) {
                         Divider()
-                        Item(onClick = { confirmLogout = true }) {
+                        Item(
+                            onClick = onOpenAccountInfo,
+                            trailing = { NextChevron() },
+                            summary = {
+                                Text(
+                                    text = stringResource(R.string.account_info_entry_summary),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.summary,
+                                )
+                            },
+                        ) {
                             Text(
-                                text = stringResource(R.string.profile_logout),
+                                text = stringResource(R.string.account_info_title),
                                 kind = CouiTextKind.ItemTitle,
                                 color = colors.title,
                             )
@@ -271,6 +306,26 @@ fun SettingsScreen(
                             title = stringResource(R.string.settings_theme_dark),
                             selected = state.themeMode == ThemeMode.DARK,
                             onSelect = { settings.setThemeMode(ThemeMode.DARK) },
+                        )
+                    }
+                }
+
+                Group {
+                    Item(
+                        onClick = onOpenHomeLayoutSettings,
+                        trailing = { NextChevron() },
+                        summary = {
+                            Text(
+                                text = stringResource(R.string.settings_home_layout_summary),
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_home_layout),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
                         )
                     }
                 }
@@ -538,27 +593,6 @@ fun SettingsScreen(
 
     val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null
     val destructiveColors = CouiDialogDefaults.primaryActionColors(CouiDialogDefaults.colors(dark).destructive)
-    Dialog(
-        visible = confirmLogout,
-        onDismissRequest = { confirmLogout = false },
-        title = stringResource(R.string.profile_logout_confirm),
-        message = stringResource(R.string.profile_logout_message),
-        material = dialogMaterial,
-        backdrop = windowBackdrop,
-        confirmAction = CouiDialogAction(
-            text = stringResource(R.string.action_confirm),
-            onClick = {
-                onLoggedOut()
-                confirmLogout = false
-            },
-            style = CouiDialogActionStyle.Primary,
-            colors = destructiveColors,
-        ),
-        dismissAction = CouiDialogAction(
-            text = stringResource(R.string.action_cancel),
-            onClick = { confirmLogout = false },
-        ),
-    )
 
     Dialog(
         visible = confirmClear,

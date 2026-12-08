@@ -141,12 +141,7 @@ fun LoginScreen(
     fun completeLogin(tokens: OAuthTokenResponse) {
         loginSucceeded = true
         activeVerifier = null
-        settingsStore.saveOAuthSession(
-            accessToken = tokens.accessToken,
-            refreshToken = tokens.refreshToken,
-            expiresAtMillis = tokens.expiresAtMillis,
-            userId = tokens.userId,
-        )
+        settingsStore.saveOAuthAccount(tokens)
         clearLegacyWebViewCookies()
         onLoggedIn()
     }

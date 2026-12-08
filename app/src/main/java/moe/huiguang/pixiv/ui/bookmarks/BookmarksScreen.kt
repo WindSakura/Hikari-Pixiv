@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -36,6 +35,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,9 +76,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
-import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.data.model.BookmarkItem
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.SearchCategory
+import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.repo.EngagementEvent
 import moe.huiguang.pixiv.data.repo.EngagementKind
@@ -88,14 +89,10 @@ import moe.huiguang.pixiv.data.store.FavoriteStore
 import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.CenteredReadableBox
-import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
-import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
-import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
-import moe.huiguang.pixiv.design.components.formatThrowableMarker
 import moe.huiguang.pixiv.design.components.SwipeRevealActionRow
 import moe.huiguang.pixiv.design.components.SwipeRevealState
 import moe.huiguang.pixiv.design.components.TabActionBar
@@ -104,7 +101,13 @@ import moe.huiguang.pixiv.design.components.WorkRow
 import moe.huiguang.pixiv.design.components.WorkRowBody
 import moe.huiguang.pixiv.design.components.WorkRowListSkeleton
 import moe.huiguang.pixiv.design.components.dismissSwipeOnOutsideTap
+import moe.huiguang.pixiv.design.components.formatThrowableMarker
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.components.resolveCardLikeState
+import moe.huiguang.pixiv.design.components.toFavoriteEntry
+import moe.huiguang.pixiv.design.icons.LucideThin
+import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
+import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
 import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
@@ -113,14 +116,21 @@ import moe.huiguang.pixiv.ui.common.workMeta
 private val PurplePrivateDay = Color(0xFF8E44EC)
 private val PurplePrivateNight = Color(0xFF9E66FF)
 
-private const val BOOKMARK_FILTER_ILLUST = 1
-private const val BOOKMARK_FILTER_MANGA = 2
-private const val BOOKMARK_FILTER_NOVEL = 4
-private const val BOOKMARK_FILTER_ALL = BOOKMARK_FILTER_ILLUST or BOOKMARK_FILTER_MANGA or BOOKMARK_FILTER_NOVEL
+private val BOOKMARK_CATEGORIES = listOf(
+    SearchCategory.ILLUST,
+    SearchCategory.MANGA,
+    SearchCategory.NOVEL,
+)
+
 private const val MENU_VISIBILITY_PUBLIC = 10
 private const val MENU_VISIBILITY_PRIVATE = 11
 private const val MENU_LAYOUT_LIST = 20
 private const val MENU_LAYOUT_WATERFALL = 21
+
+private data class BookmarkBucketKey(
+    val privateOnly: Boolean,
+    val category: SearchCategory,
+)
 
 private data class BookmarkFeedState(
     val items: List<BookmarkItem>? = null,
@@ -132,9 +142,10 @@ private data class BookmarkFeedState(
 )
 
 /**
- * Bookmarks: displays the signed-in user's Pixiv public/private cloud bookmarks,
- * keeping both visibility pages alive in a persistent [HorizontalPager] so
- * SegmentedControl switches never recreate scroll views or trigger redundant reloads.
+ * Bookmarks: displays Pixiv cloud bookmarks separated into three dedicated category pages
+ * (Illustrations / Manga / Novels) via a floating bottom [TabActionBar] (or top
+ * [FloatingSegmentedControl] in landscape split). Public/private visibility and list/waterfall
+ * layout switches live together in the top-right overflow menu.
  */
 @Composable
 fun BookmarksScreen(
@@ -158,19 +169,20 @@ fun BookmarksScreen(
     val scope = rememberCoroutineScope()
 
     val isOtherUser = targetUserId != null
-    val pageCount = if (isOtherUser) 1 else 2
-    var savedVisibility by rememberSaveable { mutableIntStateOf(0) }
-    val visibilityPager = rememberPagerState(
-        initialPage = if (isOtherUser) 0 else savedVisibility.coerceIn(0, 1),
-        pageCount = { pageCount },
+    var privateOnly by rememberSaveable(targetUserId) { mutableStateOf(false) }
+    val effectivePrivateOnly = !isOtherUser && privateOnly
+
+    var savedCategoryIndex by rememberSaveable(targetUserId) { mutableIntStateOf(0) }
+    val categoryPager = rememberPagerState(
+        initialPage = savedCategoryIndex.coerceIn(0, BOOKMARK_CATEGORIES.lastIndex),
+        pageCount = { BOOKMARK_CATEGORIES.size },
     )
-    val activeVisibility by remember {
-        derivedStateOf { if (isOtherUser) 0 else visibilityPager.currentPage }
-    }
-    LaunchedEffect(visibilityPager) {
-        snapshotFlow { visibilityPager.settledPage }
+    val activeCategoryIndex by remember { derivedStateOf { categoryPager.currentPage } }
+    val activeCategory = BOOKMARK_CATEGORIES[activeCategoryIndex.coerceIn(0, BOOKMARK_CATEGORIES.lastIndex)]
+    LaunchedEffect(categoryPager) {
+        snapshotFlow { categoryPager.settledPage }
             .distinctUntilChanged()
-            .collect { savedVisibility = it }
+            .collect { savedCategoryIndex = it }
     }
 
     val session = state.session
@@ -180,10 +192,10 @@ fun BookmarksScreen(
     val bookmarkedIllusts by engagement?.bookmarkedIllusts?.collectAsState() ?: remember { mutableStateOf(emptyMap()) }
     val bookmarkedNovels by engagement?.bookmarkedNovels?.collectAsState() ?: remember { mutableStateOf(emptyMap()) }
 
-    fun cachedOrEmpty(privateOnly: Boolean): BookmarkFeedState {
+    fun cachedOrEmpty(priv: Boolean, cat: SearchCategory): BookmarkFeedState {
         val uid = effectiveUid ?: return BookmarkFeedState()
         if (session == null) return BookmarkFeedState()
-        val cached = bookmarksCache?.get(sessionUid, uid, privateOnly) ?: return BookmarkFeedState()
+        val cached = bookmarksCache?.get(sessionUid, uid, priv, cat) ?: return BookmarkFeedState()
         return BookmarkFeedState(
             items = cached.items,
             offset = cached.offset,
@@ -192,20 +204,32 @@ fun BookmarksScreen(
         )
     }
 
-    var filterMask by rememberSaveable { mutableIntStateOf(state.bookmarksCategoryMask) }
-    val activeFilterMask = filterMask.takeIf { (it and BOOKMARK_FILTER_ALL) != 0 } ?: BOOKMARK_FILTER_ALL
     var isWaterfall by rememberSaveable { mutableStateOf(state.bookmarksWaterfall) }
     var menuExpanded by remember { mutableStateOf(false) }
-    var publicFeed by remember(effectiveUid, sessionUid) { mutableStateOf(cachedOrEmpty(privateOnly = false)) }
-    var privateFeed by remember(effectiveUid, sessionUid) { mutableStateOf(cachedOrEmpty(privateOnly = true)) }
+    val feeds = remember(effectiveUid, sessionUid) {
+        mutableStateMapOf<BookmarkBucketKey, BookmarkFeedState>().apply {
+            for (priv in listOf(false, true)) {
+                for (cat in BOOKMARK_CATEGORIES) {
+                    put(BookmarkBucketKey(priv, cat), cachedOrEmpty(priv, cat))
+                }
+            }
+        }
+    }
+
+    fun feedOf(priv: Boolean, cat: SearchCategory): BookmarkFeedState =
+        feeds[BookmarkBucketKey(priv, cat)] ?: BookmarkFeedState()
+
     var resumeTick by remember { mutableIntStateOf(0) }
     val swipeController = remember { SwipeRevealState() }
-    val listStates = List(pageCount) { index ->
-        rememberSaveable(targetUserId, index, saver = LazyListState.Saver) { LazyListState() }
+    // 6 independent scroll slots: [0..2] public (illust/manga/novel), [3..5] private.
+    val listStates = List(6) { slot ->
+        rememberSaveable(targetUserId, slot, saver = LazyListState.Saver) { LazyListState() }
     }
-    val gridStates = List(pageCount) { index ->
-        rememberSaveable(targetUserId, index, saver = LazyStaggeredGridState.Saver) { LazyStaggeredGridState() }
+    val gridStates = List(6) { slot ->
+        rememberSaveable(targetUserId, slot, saver = LazyStaggeredGridState.Saver) { LazyStaggeredGridState() }
     }
+    fun scrollSlot(priv: Boolean, categoryIndex: Int): Int =
+        (if (priv) 3 else 0) + categoryIndex.coerceIn(0, 2)
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -226,18 +250,19 @@ fun BookmarksScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(activeVisibility, activeFilterMask, isWaterfall) {
+    LaunchedEffect(effectivePrivateOnly, activeCategoryIndex, isWaterfall) {
         swipeController.close()
     }
 
-    fun persistFeed(privateOnly: Boolean, feed: BookmarkFeedState) {
+    fun persistFeed(priv: Boolean, cat: SearchCategory, feed: BookmarkFeedState) {
         val uid = effectiveUid ?: return
         val items = feed.items ?: return
         if (session == null) return
         bookmarksCache?.put(
             sessionUserId = sessionUid,
             targetUserId = uid,
-            privateOnly = privateOnly,
+            privateOnly = priv,
+            category = cat,
             entry = BookmarksCache.Entry(
                 items = items,
                 offset = feed.offset,
@@ -247,20 +272,28 @@ fun BookmarksScreen(
         )
     }
 
-    fun updateFeed(privateOnly: Boolean, feed: BookmarkFeedState) {
-        if (privateOnly) privateFeed = feed else publicFeed = feed
-        persistFeed(privateOnly, feed)
+    fun updateFeed(priv: Boolean, cat: SearchCategory, feed: BookmarkFeedState) {
+        feeds[BookmarkBucketKey(priv, cat)] = feed
+        persistFeed(priv, cat, feed)
     }
 
-    suspend fun fetchInitial(privateOnly: Boolean, force: Boolean) {
+    suspend fun fetchInitial(priv: Boolean, cat: SearchCategory, force: Boolean) {
         if (session == null) return
         val uid = effectiveUid ?: return
-        val current = if (privateOnly) privateFeed else publicFeed
+        val key = BookmarkBucketKey(priv, cat)
+        val current = feeds[key] ?: BookmarkFeedState()
         if (!force && (current.items != null || current.error != null)) return
-        if (privateOnly) privateFeed = current.copy(error = null)
-        else publicFeed = current.copy(error = null)
+        feeds[key] = current.copy(error = null)
         val revisionAtFetch = addRevision
-        runCatching { api.bookmarks(uid, limit = 48, offset = 0, privateOnly = privateOnly) }
+        runCatching {
+            api.bookmarksForCategory(
+                userId = uid,
+                category = cat,
+                limit = 48,
+                offset = 0,
+                privateOnly = priv,
+            )
+        }
             .onSuccess { firstPage ->
                 val unique = firstPage.distinctBy { "${it.kind}-${it.id}" }
                 val updated = BookmarkFeedState(
@@ -271,29 +304,38 @@ fun BookmarksScreen(
                     loadingMore = false,
                     syncedAddRevision = revisionAtFetch,
                 )
-                updateFeed(privateOnly, updated)
+                updateFeed(priv, cat, updated)
             }
             .onFailure { err ->
                 if (err is CancellationException) throw err
-                val latest = if (privateOnly) privateFeed else publicFeed
+                val latest = feeds[key] ?: BookmarkFeedState()
                 if (latest.items == null) {
-                    val errored = latest.copy(error = formatThrowableMarker(err))
-                    if (privateOnly) privateFeed = errored else publicFeed = errored
+                    feeds[key] = latest.copy(error = formatThrowableMarker(err))
                 }
             }
     }
 
-    suspend fun mergeNewHeadBookmarks(targetRevision: Long) {
+    suspend fun mergeNewHeadBookmarks(cat: SearchCategory, targetRevision: Long) {
         if (session == null || isOtherUser) return
         val uid = effectiveUid ?: return
-        val existing = publicFeed.items ?: return
-        runCatching { api.bookmarks(uid, limit = 48, offset = 0, privateOnly = false) }
+        val key = BookmarkBucketKey(privateOnly = false, category = cat)
+        val existing = feeds[key]?.items ?: return
+        runCatching {
+            api.bookmarksForCategory(
+                userId = uid,
+                category = cat,
+                limit = 48,
+                offset = 0,
+                privateOnly = false,
+            )
+        }
             .onSuccess { freshPage ->
-                val latest = publicFeed
+                val latest = feeds[key] ?: BookmarkFeedState(items = existing)
                 val currentItems = latest.items ?: existing
                 val (merged, addedCount) = BookmarksCache.mergeHead(currentItems, freshPage)
                 updateFeed(
-                    privateOnly = false,
+                    priv = false,
+                    cat = cat,
                     feed = latest.copy(
                         items = merged,
                         offset = latest.offset + addedCount,
@@ -306,7 +348,7 @@ fun BookmarksScreen(
             }
     }
 
-    // Keep cached feeds synchronized when the user removes a bookmark inside Detail/Novel.
+    // Keep cached feeds synchronized when the user removes a bookmark inside Detail/Novel/Card.
     LaunchedEffect(engagement, sessionUid, isOtherUser) {
         val repo = engagement ?: return@LaunchedEffect
         if (isOtherUser) return@LaunchedEffect
@@ -315,44 +357,54 @@ fun BookmarksScreen(
             if (event.kind != EngagementKind.ILLUST && event.kind != EngagementKind.NOVEL) return@collect
             val targetKind = if (event.kind == EngagementKind.NOVEL) HistoryEntry.KIND_NOVEL else HistoryEntry.KIND_ILLUST
             bookmarksCache?.removeWork(sessionUid, targetKind, event.id)
-            publicFeed.items?.let { cur ->
-                val filtered = cur.filterNot { it.kind == targetKind && it.id == event.id }
-                if (filtered.size != cur.size) updateFeed(false, publicFeed.copy(items = filtered))
-            }
-            privateFeed.items?.let { cur ->
-                val filtered = cur.filterNot { it.kind == targetKind && it.id == event.id }
-                if (filtered.size != cur.size) updateFeed(true, privateFeed.copy(items = filtered))
+            for (priv in listOf(false, true)) {
+                for (cat in BOOKMARK_CATEGORIES) {
+                    val curFeed = feedOf(priv, cat)
+                    val cur = curFeed.items ?: continue
+                    val filtered = cur.filterNot { it.kind == targetKind && it.id == event.id }
+                    if (filtered.size != cur.size) {
+                        updateFeed(priv, cat, curFeed.copy(items = filtered))
+                    }
+                }
             }
         }
     }
 
     // Load initial page only when needed; returning with cached pages avoids full reload.
-    LaunchedEffect(effectiveUid, session?.userId, activeVisibility) {
-        val privateOnly = !isOtherUser && activeVisibility == 1
-        fetchInitial(privateOnly = privateOnly, force = false)
-        if (!isOtherUser && !privateOnly && publicFeed.items != null && addRevision > publicFeed.syncedAddRevision) {
-            mergeNewHeadBookmarks(addRevision)
+    LaunchedEffect(effectiveUid, session?.userId, effectivePrivateOnly, activeCategory) {
+        fetchInitial(priv = effectivePrivateOnly, cat = activeCategory, force = false)
+        val pubFeed = feedOf(priv = false, cat = activeCategory)
+        if (!isOtherUser && !effectivePrivateOnly && pubFeed.items != null && addRevision > pubFeed.syncedAddRevision) {
+            mergeNewHeadBookmarks(activeCategory, addRevision)
         }
     }
 
-    LaunchedEffect(resumeTick) {
-        if (resumeTick > 0 && !isOtherUser && addRevision > publicFeed.syncedAddRevision && publicFeed.items != null) {
-            mergeNewHeadBookmarks(addRevision)
+    LaunchedEffect(resumeTick, activeCategory) {
+        val pubFeed = feedOf(priv = false, cat = activeCategory)
+        if (resumeTick > 0 && !isOtherUser && addRevision > pubFeed.syncedAddRevision && pubFeed.items != null) {
+            mergeNewHeadBookmarks(activeCategory, addRevision)
         }
     }
 
-    fun loadMore(targetVisibility: Int) {
+    fun loadMore(priv: Boolean, cat: SearchCategory) {
         if (session == null) return
         val uid = effectiveUid ?: return
-        val privateOnly = !isOtherUser && targetVisibility == 1
-        val current = if (privateOnly) privateFeed else publicFeed
+        val key = BookmarkBucketKey(priv, cat)
+        val current = feeds[key] ?: BookmarkFeedState()
         if (current.loadingMore || current.ended) return
-        if (privateOnly) privateFeed = current.copy(loadingMore = true)
-        else publicFeed = current.copy(loadingMore = true)
+        feeds[key] = current.copy(loadingMore = true)
         scope.launch {
-            runCatching { api.bookmarks(uid, limit = 48, offset = current.offset, privateOnly = privateOnly) }
+            runCatching {
+                api.bookmarksForCategory(
+                    userId = uid,
+                    category = cat,
+                    limit = 48,
+                    offset = current.offset,
+                    privateOnly = priv,
+                )
+            }
                 .onSuccess { nextPage ->
-                    val latest = if (privateOnly) privateFeed else publicFeed
+                    val latest = feeds[key] ?: BookmarkFeedState()
                     val existing = latest.items.orEmpty()
                     val known = existing.mapTo(HashSet()) { "${it.kind}-${it.id}" }
                     val fresh = nextPage.filter { known.add("${it.kind}-${it.id}") }
@@ -362,35 +414,35 @@ fun BookmarksScreen(
                         ended = nextPage.isEmpty() || fresh.isEmpty(),
                         loadingMore = false,
                     )
-                    updateFeed(privateOnly, updated)
+                    updateFeed(priv, cat, updated)
                 }
                 .onFailure { err ->
                     if (err is CancellationException) throw err
-                    val latest = if (privateOnly) privateFeed else publicFeed
+                    val latest = feeds[key] ?: BookmarkFeedState()
                     val updated = latest.copy(loadingMore = false, ended = true)
-                    updateFeed(privateOnly, updated)
+                    updateFeed(priv, cat, updated)
                 }
         }
     }
 
-    fun toggleVisibility(item: BookmarkItem, fromPrivate: Boolean) {
+    fun toggleVisibility(item: BookmarkItem, fromPrivate: Boolean, cat: SearchCategory) {
         val uid = session?.userId ?: return
         val makePrivate = !fromPrivate
-        val sourceState = if (fromPrivate) privateFeed else publicFeed
+        val sourceState = feedOf(fromPrivate, cat)
         val sourceList = sourceState.items ?: return
         val sourceIndex = sourceList.indexOfFirst { it.kind == item.kind && it.id == item.id }
         if (sourceIndex < 0) return
 
         val remainingSource = sourceList.filterNot { it.kind == item.kind && it.id == item.id }
-        updateFeed(fromPrivate, sourceState.copy(items = remainingSource))
+        updateFeed(fromPrivate, cat, sourceState.copy(items = remainingSource))
 
-        val targetState = if (makePrivate) privateFeed else publicFeed
+        val targetState = feedOf(makePrivate, cat)
         val targetItems = targetState.items
         val prependedToTarget = targetItems != null &&
             targetItems.none { it.kind == item.kind && it.id == item.id }
         if (prependedToTarget) {
             val nextTarget = listOf(item) + targetItems.orEmpty()
-            updateFeed(makePrivate, targetState.copy(items = nextTarget))
+            updateFeed(makePrivate, cat, targetState.copy(items = nextTarget))
         }
 
         scope.launch {
@@ -417,43 +469,45 @@ fun BookmarksScreen(
                 }
                 Toast.makeText(context, resources.getString(msgRes), Toast.LENGTH_SHORT).show()
             } else {
-                val latestSource = if (fromPrivate) privateFeed else publicFeed
+                val latestSource = feedOf(fromPrivate, cat)
                 val currentItems = latestSource.items.orEmpty()
                 if (currentItems.none { it.kind == item.kind && it.id == item.id }) {
                     val restored = currentItems.toMutableList().apply {
                         add(sourceIndex.coerceIn(0, size), item)
                     }
-                    updateFeed(fromPrivate, latestSource.copy(items = restored))
+                    updateFeed(fromPrivate, cat, latestSource.copy(items = restored))
                 }
                 if (prependedToTarget) {
-                    val latestTarget = if (makePrivate) privateFeed else publicFeed
+                    val latestTarget = feedOf(makePrivate, cat)
                     val revertedTarget = latestTarget.items?.filterNot { it.kind == item.kind && it.id == item.id }
-                    updateFeed(makePrivate, latestTarget.copy(items = revertedTarget))
+                    updateFeed(makePrivate, cat, latestTarget.copy(items = revertedTarget))
                 }
                 Toast.makeText(context, resources.getString(R.string.action_failed), Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    val visibilityLabels = listOf(
-        stringResource(R.string.bookmarks_visibility_public),
-        stringResource(R.string.bookmarks_visibility_private),
+    val categoryLabels = listOf(
+        stringResource(R.string.filter_illust),
+        stringResource(R.string.filter_manga),
+        stringResource(R.string.filter_novel),
     )
     val isLandscapeSplit = rememberIsLandscapeSplit()
-    val showVisibilitySwitcher = !isOtherUser && session != null
+    val showCategorySwitcher = session != null
     val effectDark = isDarkBackdrop(colors.background)
     val waterfallColumns = rememberAdaptiveGridColumns().coerceAtLeast(1)
     var scrollTopActive by remember(targetUserId) { mutableStateOf(false) }
     var autoScrollingToTop by remember(targetUserId) { mutableStateOf(false) }
-    val activeFirstItem by remember(activeVisibility, isWaterfall, listStates, gridStates) {
+    val activeSlot = scrollSlot(effectivePrivateOnly, activeCategoryIndex)
+    val activeFirstItem by remember(activeSlot, isWaterfall, listStates, gridStates) {
         derivedStateOf {
-            if (isWaterfall) gridStates[activeVisibility].firstVisibleItemIndex
-            else listStates[activeVisibility].firstVisibleItemIndex
+            if (isWaterfall) gridStates[activeSlot].firstVisibleItemIndex
+            else listStates[activeSlot].firstVisibleItemIndex
         }
     }
     val showThreshold = if (isWaterfall) 4 * waterfallColumns + 1 else 6
     val hideThreshold = if (isWaterfall) 2 * waterfallColumns else 2
-    LaunchedEffect(activeVisibility, isWaterfall, activeFirstItem, showThreshold, hideThreshold, autoScrollingToTop) {
+    LaunchedEffect(activeSlot, isWaterfall, activeFirstItem, showThreshold, hideThreshold, autoScrollingToTop) {
         if (autoScrollingToTop) {
             scrollTopActive = false
             if (activeFirstItem <= 1) {
@@ -467,14 +521,15 @@ fun BookmarksScreen(
     }
 
     val density = LocalDensity.current
-    fun scrollBookmarksToTop(targetPage: Int = activeVisibility) {
+    fun scrollBookmarksToTop(targetCategoryIndex: Int = activeCategoryIndex) {
+        val targetSlot = scrollSlot(effectivePrivateOnly, targetCategoryIndex)
         autoScrollingToTop = true
         scrollTopActive = false
         scope.launch {
             try {
                 if (isWaterfall) {
                     smoothScrollStaggeredGridToTop(
-                        gridState = gridStates[targetPage],
+                        gridState = gridStates[targetSlot],
                         densityPx = density.density,
                         columns = waterfallColumns,
                         firstGridItemIndex = 1,
@@ -482,7 +537,7 @@ fun BookmarksScreen(
                     )
                 } else {
                     smoothScrollListToTop(
-                        listState = listStates[targetPage],
+                        listState = listStates[targetSlot],
                         densityPx = density.density,
                     )
                 }
@@ -490,6 +545,17 @@ fun BookmarksScreen(
                 autoScrollingToTop = false
             }
         }
+    }
+
+    val toggleCardBookmark: ((SearchItem) -> Unit)? = if (session != null && engagement != null) {
+        { searchItem ->
+            engagement.toggleBookmark(
+                entry = searchItem.toFavoriteEntry(),
+                fallbackBookmarked = searchItem.isBookmarked,
+            )
+        }
+    } else {
+        null
     }
 
     Box(
@@ -511,14 +577,21 @@ fun BookmarksScreen(
                 .background(colors.background),
         ) {
             HorizontalPager(
-                state = visibilityPager,
+                state = categoryPager,
                 beyondViewportPageCount = 1,
-                userScrollEnabled = !isOtherUser,
+                userScrollEnabled = session != null,
                 modifier = Modifier.fillMaxSize(),
-            ) { selectedVisibility ->
-                val isPrivate = !isOtherUser && selectedVisibility == 1
-                val feed = if (isPrivate) privateFeed else publicFeed
-                val visibleItems = remember(feed.items, activeFilterMask, state.contentFilter, bookmarkedIllusts, bookmarkedNovels, isOtherUser) {
+            ) { categoryIndex ->
+                val cat = BOOKMARK_CATEGORIES[categoryIndex]
+                val feed = feedOf(effectivePrivateOnly, cat)
+                val slot = scrollSlot(effectivePrivateOnly, categoryIndex)
+                val visibleItems = remember(
+                    feed.items,
+                    state.contentFilter,
+                    bookmarkedIllusts,
+                    bookmarkedNovels,
+                    isOtherUser,
+                ) {
                     feed.items?.filter { item ->
                         val removedInSession = !isOtherUser && if (item.kind == HistoryEntry.KIND_NOVEL) {
                             bookmarkedNovels[item.id] == false
@@ -526,7 +599,6 @@ fun BookmarksScreen(
                             bookmarkedIllusts[item.id] == false
                         }
                         !removedInSession &&
-                            matchesBookmarkFilter(item, activeFilterMask) &&
                             !state.contentFilter.shouldHide(item.xRestrict, item.aiType)
                     }
                 }
@@ -534,7 +606,7 @@ fun BookmarksScreen(
                     session = session != null,
                     showVisibilitySwitch = !isOtherUser,
                     isOtherUser = isOtherUser,
-                    isPrivate = isPrivate,
+                    isPrivate = effectivePrivateOnly,
                     isWaterfall = isWaterfall,
                     contentFilter = state.contentFilter,
                     waterfallQuality = state.waterfallQuality,
@@ -542,59 +614,67 @@ fun BookmarksScreen(
                     items = visibleItems,
                     error = feed.error,
                     loadingMore = feed.loadingMore,
-                    listState = listStates[selectedVisibility],
-                    gridState = gridStates[selectedVisibility],
+                    listState = listStates[slot],
+                    gridState = gridStates[slot],
                     topPadding = statusTop + 56.dp + 8.dp,
-                    bottomPadding = navBottom + if (!isLandscapeSplit && showVisibilitySwitcher) 88.dp else 24.dp,
+                    bottomPadding = navBottom + if (!isLandscapeSplit && showCategorySwitcher) 88.dp else 24.dp,
                     staticBackdrop = staticBackdrop,
                     swipeController = swipeController,
+                    bookmarkedIllusts = bookmarkedIllusts,
+                    bookmarkedNovels = bookmarkedNovels,
                     onOpen = onOpen,
-                    onToggleVisibility = { item -> toggleVisibility(item, fromPrivate = isPrivate) },
-                    onLoadMore = { loadMore(selectedVisibility) },
+                    onToggleLike = toggleCardBookmark,
+                    onToggleVisibility = { item -> toggleVisibility(item, fromPrivate = effectivePrivateOnly, cat = cat) },
+                    onLoadMore = { loadMore(effectivePrivateOnly, cat) },
                     onRetry = {
-                        scope.launch { fetchInitial(privateOnly = isPrivate, force = true) }
+                        scope.launch { fetchInitial(priv = effectivePrivateOnly, cat = cat, force = true) }
                     },
                 )
             }
         }
 
-        if (!isLandscapeSplit && showVisibilitySwitcher) {
+        if (!isLandscapeSplit && showCategorySwitcher) {
             val navItems = listOf(
                 CouiNavigationItem(
-                    title = stringResource(R.string.bookmarks_visibility_public),
-                    icon = CouiIcons.Outlined.Favorite,
-                    selectedIcon = CouiIcons.Filled.Favorite,
+                    title = stringResource(R.string.filter_illust),
+                    icon = CouiIcons.Outlined.Photo,
+                    selectedIcon = CouiIcons.Filled.Photo,
                 ),
                 CouiNavigationItem(
-                    title = stringResource(R.string.bookmarks_visibility_private),
-                    icon = CouiIcons.Filled.Lock,
-                    selectedIcon = CouiIcons.Filled.Lock,
+                    title = stringResource(R.string.filter_manga),
+                    icon = CouiIcons.Outlined.Album,
+                    selectedIcon = CouiIcons.Filled.Album,
+                ),
+                CouiNavigationItem(
+                    title = stringResource(R.string.filter_novel),
+                    icon = CouiIcons.Filled.BookOpen,
+                    selectedIcon = CouiIcons.Filled.BookOpen,
                 ),
             )
             TabActionBar(
                 backdrop = backdrop,
                 items = navItems,
-                selectedIndex = activeVisibility,
+                selectedIndex = activeCategoryIndex,
                 onSelection = { target ->
-                    scope.launch { visibilityPager.animateScrollToPage(target) }
+                    scope.launch { categoryPager.animateScrollToPage(target) }
                 },
                 onDoubleTap = { target -> scrollBookmarksToTop(target) },
                 primaryVisible = state.bottomBarScrollToTop && scrollTopActive && !autoScrollingToTop,
                 primaryDescription = stringResource(R.string.action_scroll_to_top),
-                onPrimaryClick = { scrollBookmarksToTop(activeVisibility) },
+                onPrimaryClick = { scrollBookmarksToTop(activeCategoryIndex) },
                 primaryOnLeft = state.leftHanded,
                 dark = effectDark,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
 
-        val landscapeSwitcher: (@Composable () -> Unit)? = if (isLandscapeSplit && showVisibilitySwitcher) {
+        val landscapeSwitcher: (@Composable () -> Unit)? = if (isLandscapeSplit && showCategorySwitcher) {
             {
                 FloatingSegmentedControl(
-                    labels = visibilityLabels,
-                    selectedIndex = activeVisibility,
+                    labels = categoryLabels,
+                    selectedIndex = activeCategoryIndex,
                     onSelected = { target ->
-                        scope.launch { visibilityPager.animateScrollToPage(target) }
+                        scope.launch { categoryPager.animateScrollToPage(target) }
                     },
                     backdrop = backdrop,
                     dark = dark,
@@ -604,7 +684,9 @@ fun BookmarksScreen(
             null
         }
         SecondaryTopBar(
-            title = stringResource(R.string.bookmarks_title),
+            title = stringResource(
+                if (effectivePrivateOnly) R.string.bookmarks_visibility_private else R.string.bookmarks_title,
+            ),
             backdrop = backdrop,
             onBack = onBack,
             afterTitle = if (state.leftHanded && landscapeSwitcher != null) {
@@ -626,23 +708,20 @@ fun BookmarksScreen(
                         dark = dark,
                         blurRadius = 20f,
                     )
-                    val illustSelected = (activeFilterMask and BOOKMARK_FILTER_ILLUST) != 0
-                    val mangaSelected = (activeFilterMask and BOOKMARK_FILTER_MANGA) != 0
-                    val novelSelected = (activeFilterMask and BOOKMARK_FILTER_NOVEL) != 0
                     val menuItems = buildList {
                         if (!isOtherUser) {
                             add(
                                 CouiMenuItem(
                                     value = MENU_VISIBILITY_PUBLIC,
                                     text = stringResource(R.string.bookmarks_visibility_public),
-                                    selected = activeVisibility == 0,
+                                    selected = !effectivePrivateOnly,
                                 ),
                             )
                             add(
                                 CouiMenuItem(
                                     value = MENU_VISIBILITY_PRIVATE,
                                     text = stringResource(R.string.bookmarks_visibility_private),
-                                    selected = activeVisibility == 1,
+                                    selected = effectivePrivateOnly,
                                 ),
                             )
                         }
@@ -661,34 +740,14 @@ fun BookmarksScreen(
                                 selected = isWaterfall,
                             ),
                         )
-                        add(
-                            CouiMenuItem(
-                                value = BOOKMARK_FILTER_ILLUST,
-                                text = stringResource(R.string.filter_illust),
-                                selected = illustSelected,
-                                dividerBefore = true,
-                            ),
-                        )
-                        add(
-                            CouiMenuItem(
-                                value = BOOKMARK_FILTER_MANGA,
-                                text = stringResource(R.string.filter_manga),
-                                selected = mangaSelected,
-                            ),
-                        )
-                        add(
-                            CouiMenuItem(
-                                value = BOOKMARK_FILTER_NOVEL,
-                                text = stringResource(R.string.filter_novel),
-                                selected = novelSelected,
-                            ),
-                        )
                     }
                     Menu(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
                         showSelectionCheckmark = true,
-                        headerText = stringResource(R.string.search_menu_category_header),
+                        headerText = stringResource(
+                            if (isOtherUser) R.string.bookmarks_menu_view_header else R.string.bookmarks_menu_header,
+                        ),
                         headerTextAlign = TextAlign.Start,
                         modifier = Modifier.widthIn(min = 168.dp),
                         offset = DpOffset(0.dp, 8.dp),
@@ -697,11 +756,11 @@ fun BookmarksScreen(
                             when (item.value) {
                                 MENU_VISIBILITY_PUBLIC -> {
                                     menuExpanded = false
-                                    scope.launch { visibilityPager.animateScrollToPage(0) }
+                                    privateOnly = false
                                 }
                                 MENU_VISIBILITY_PRIVATE -> {
                                     menuExpanded = false
-                                    scope.launch { visibilityPager.animateScrollToPage(1) }
+                                    privateOnly = true
                                 }
                                 MENU_LAYOUT_LIST -> {
                                     menuExpanded = false
@@ -712,16 +771,6 @@ fun BookmarksScreen(
                                     menuExpanded = false
                                     isWaterfall = true
                                     settings.setBookmarksWaterfall(true)
-                                }
-                                BOOKMARK_FILTER_ILLUST,
-                                BOOKMARK_FILTER_MANGA,
-                                BOOKMARK_FILTER_NOVEL,
-                                -> {
-                                    val next = activeFilterMask xor item.value
-                                    if (next != 0) {
-                                        filterMask = next
-                                        settings.setBookmarksCategoryMask(next)
-                                    }
                                 }
                             }
                         },
@@ -751,7 +800,10 @@ private fun BookmarksContent(
     bottomPadding: Dp,
     staticBackdrop: CouiBackdrop,
     swipeController: SwipeRevealState,
+    bookmarkedIllusts: Map<String, Boolean>,
+    bookmarkedNovels: Map<String, Boolean>,
     onOpen: (String, String) -> Unit,
+    onToggleLike: ((SearchItem) -> Unit)?,
     onToggleVisibility: (BookmarkItem) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
@@ -829,11 +881,24 @@ private fun BookmarksContent(
                             key = { "${if (isPrivate) "priv" else "pub"}-${it.kind}-${it.id}" },
                             contentType = { if (it.kind == HistoryEntry.KIND_NOVEL) "novel" else "artwork" },
                         ) { item ->
+                            val searchItem = remember(item, isOtherUser) {
+                                item.toSearchItem().let { mapped ->
+                                    if (isOtherUser) mapped else mapped.copy(isBookmarked = true)
+                                }
+                            }
+                            val (liked, likeCount) = resolveCardLikeState(
+                                item = searchItem,
+                                bookmarkedIllusts = bookmarkedIllusts,
+                                bookmarkedNovels = bookmarkedNovels,
+                            )
                             ArtworkCard(
-                                item = item.toSearchItem(),
+                                item = searchItem,
                                 contentFilter = contentFilter,
                                 maskBlockedTags = true,
                                 imageQuality = waterfallQuality,
+                                isLiked = liked,
+                                likeCount = likeCount,
+                                onToggleLike = onToggleLike?.let { toggle -> { toggle(searchItem) } },
                                 onClick = { onOpen(item.kind, item.id) },
                             )
                         }
@@ -903,6 +968,17 @@ private fun BookmarksContent(
                             key = { "${if (isPrivate) "priv" else "pub"}-${it.kind}-${it.id}" },
                             contentType = { "bookmarkRow" },
                         ) { item ->
+                            val searchItem = remember(item, isOtherUser) {
+                                item.toSearchItem().let { mapped ->
+                                    if (isOtherUser) mapped else mapped.copy(isBookmarked = true)
+                                }
+                            }
+                            val (liked, likeCount) = resolveCardLikeState(
+                                item = searchItem,
+                                bookmarkedIllusts = bookmarkedIllusts,
+                                bookmarkedNovels = bookmarkedNovels,
+                            )
+                            val rowToggleLike = onToggleLike?.let { toggle -> { toggle(searchItem) } }
                             CenteredReadableBox {
                                 if (showVisibilitySwitch) {
                                     val rowKey = "${if (isPrivate) "priv" else "pub"}-${item.kind}-${item.id}"
@@ -935,6 +1011,9 @@ private fun BookmarksContent(
                                             tags = item.tags,
                                             maskBlockedTags = true,
                                             contentFilter = contentFilter,
+                                            isLiked = liked,
+                                            likeCount = likeCount,
+                                            onToggleLike = rowToggleLike,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(10.dp),
@@ -952,6 +1031,9 @@ private fun BookmarksContent(
                                         tags = item.tags,
                                         maskBlockedTags = true,
                                         contentFilter = contentFilter,
+                                        isLiked = liked,
+                                        likeCount = likeCount,
+                                        onToggleLike = rowToggleLike,
                                         onClick = { onOpen(item.kind, item.id) },
                                     )
                                 }
@@ -1015,13 +1097,4 @@ private fun EmptyHint(text: String) {
     ) {
         Text(text = text, kind = CouiTextKind.ItemSummary, color = colors.summary)
     }
-}
-
-internal fun matchesBookmarkFilter(item: BookmarkItem, filterMask: Int): Boolean {
-    val bit = when {
-        item.kind == HistoryEntry.KIND_NOVEL -> BOOKMARK_FILTER_NOVEL
-        item.kind == HistoryEntry.KIND_ILLUST && item.illustType == 1 -> BOOKMARK_FILTER_MANGA
-        else -> BOOKMARK_FILTER_ILLUST
-    }
-    return (filterMask and bit) != 0
 }

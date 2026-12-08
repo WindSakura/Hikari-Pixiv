@@ -142,11 +142,18 @@ class AppContainer(context: Context) {
 
     init {
         val currentSession = settings.current.session
-        if (currentSession != null && settings.current.sessionUserName.isBlank()) {
+        val activeAccount = settings.current.activeAccount
+        if (currentSession != null && (settings.current.sessionUserName.isBlank() || activeAccount?.avatarUrl.isNullOrBlank())) {
             appScope.launch {
-                runCatching { api.user(currentSession.userId)?.name }
+                runCatching { api.user(currentSession.userId) }
                     .getOrNull()
-                    ?.let(settings::setSessionUserName)
+                    ?.let { profile ->
+                        settings.updateAccountProfile(
+                            userId = currentSession.userId,
+                            name = profile.name,
+                            avatarUrl = profile.avatarUrl,
+                        )
+                    }
             }
         }
         downloadManager = DownloadManager(
@@ -305,7 +312,56 @@ class AppContainer(context: Context) {
         runCatching { app.cacheDir.resolve("updates").deleteRecursively() }
     }
 
-    /** Clears stored session, WebView cookies/storage, and session-scoped caches. */
+    /** Resets session-scoped caches when switching accounts or signing in as a new account. */
+    fun onAccountSessionChanged() {
+        favorites.clear()
+        engagement.clear()
+        api.clearCsrfCache()
+        api.clearSeriesCache()
+        selfProfileCache.clear()
+        bookmarksCache.clear()
+        artworkCache.clear()
+        novelCache.clear()
+        searchCache.clear()
+        homeFeedCache.clear()
+        settings.clearNotificationBaselines()
+        PixivNotificationPollWorker.syncSchedule(app, settings.current)
+    }
+
+    /** Switches active account to [userId] and resets all account-scoped caches. */
+    fun switchAccount(userId: String): Boolean {
+        if (!settings.switchAccount(userId)) return false
+        onAccountSessionChanged()
+        val active = settings.current.activeAccount
+        if (active != null && (active.name.isBlank() || active.avatarUrl.isBlank())) {
+            appScope.launch {
+                runCatching { api.user(userId) }.getOrNull()?.let { profile ->
+                    settings.updateAccountProfile(
+                        userId = userId,
+                        name = profile.name,
+                        avatarUrl = profile.avatarUrl,
+                    )
+                }
+            }
+        }
+        return true
+    }
+
+    /** Removes [userId]; resets account-scoped caches if it was the active account. */
+    fun removeAccount(userId: String): Boolean {
+        val wasActive = settings.current.session?.userId == userId
+        if (!settings.removeAccount(userId)) return false
+        if (wasActive) {
+            onAccountSessionChanged()
+            if (settings.current.session == null) {
+                oauthCallbackRelay.consume()
+                clearLegacyWebViewStorage()
+            }
+        }
+        return true
+    }
+
+    /** Clears all stored accounts, WebView cookies/storage, and session-scoped caches. */
     fun logout() {
         settings.logout()
         PixivNotificationPollWorker.syncSchedule(app, settings.current)
@@ -323,6 +379,10 @@ class AppContainer(context: Context) {
         imageLoader.memoryCache?.clear()
         imageLoader.diskCache?.clear()
         runCatching { app.cacheDir.resolve("updates").deleteRecursively() }
+        clearLegacyWebViewStorage()
+    }
+
+    private fun clearLegacyWebViewStorage() {
         runCatching {
             CookieManager.getInstance().apply {
                 removeAllCookies(null)

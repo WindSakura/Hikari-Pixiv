@@ -3,7 +3,9 @@ package moe.huiguang.pixiv.data
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import moe.huiguang.pixiv.data.model.RankingMode
@@ -13,6 +15,7 @@ import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.model.SearchRatingFilter
 import moe.huiguang.pixiv.data.model.SearchSortOrder
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.PixivException
 import moe.huiguang.pixiv.data.net.PixivOAuthClient
 import moe.huiguang.pixiv.data.net.SessionHolder
 import moe.huiguang.pixiv.data.net.extractTrendingTags
@@ -921,11 +924,189 @@ class PixivApiHttpTest {
             api.client.newCall(directReq).execute().close()
             assertNull(capturedCookieOnAppApi)
         } finally {
+            SessionHolder.onOAuthTokenResponse = null
             SessionHolder.onTokensRefreshed = null
             SessionHolder.accessToken = null
             SessionHolder.refreshToken = null
             SessionHolder.expiresAtMillis = 0L
             SessionHolder.userId = null
+            appServer.stop(0)
+            appPool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `extractTrendingTagItems pairs popular tags with distinct covers and respects adult filter`() {
+        val items = listOf(
+            SearchItem(
+                id = "1",
+                category = SearchCategory.ILLUST,
+                title = "Sky",
+                thumbUrl = "https://i.pximg.net/1.jpg",
+                fullUrl = "https://i.pximg.net/1.jpg",
+                userId = "10",
+                userName = "A",
+                xRestrict = 0,
+                width = 800,
+                height = 800,
+                pageCount = 1,
+                textCount = 0,
+                tags = listOf("オリジナル", "青空", "1000users入り"),
+                seriesTitle = null,
+            ),
+            SearchItem(
+                id = "2",
+                category = SearchCategory.ILLUST,
+                title = "Clouds",
+                thumbUrl = "https://i.pximg.net/2.jpg",
+                fullUrl = "https://i.pximg.net/2.jpg",
+                userId = "11",
+                userName = "B",
+                xRestrict = 0,
+                width = 800,
+                height = 800,
+                pageCount = 1,
+                textCount = 0,
+                tags = listOf("オリジナル", "風景"),
+                seriesTitle = null,
+            ),
+            SearchItem(
+                id = "3",
+                category = SearchCategory.ILLUST,
+                title = "Adult",
+                thumbUrl = "https://i.pximg.net/3.jpg",
+                fullUrl = "https://i.pximg.net/3.jpg",
+                userId = "12",
+                userName = "C",
+                xRestrict = 1,
+                width = 800,
+                height = 800,
+                pageCount = 1,
+                textCount = 0,
+                tags = listOf("R-18", "secret_tag"),
+                seriesTitle = null,
+            ),
+        )
+        val safe = moe.huiguang.pixiv.data.net.extractTrendingTagItems(items, limit = 10, includeAdult = false)
+        assertEquals(listOf("オリジナル", "青空", "風景"), safe.map { it.tag })
+        assertEquals("https://i.pximg.net/1.jpg", safe[0].thumbUrl)
+        assertEquals("https://i.pximg.net/2.jpg", safe[2].thumbUrl)
+        assertFalse(safe.any { it.tag == "1000users入り" || it.tag == "R-18" || it.tag == "secret_tag" })
+    }
+
+    @Test
+    fun `app api signs client headers, deduplicates and caches detail gets, and backs off on 429`() = runBlocking {
+        val illustDetailHits = AtomicInteger(0)
+        val novelDetailHits = AtomicInteger(0)
+        val novelWebviewHits = AtomicInteger(0)
+        val novelTextFallbackHits = AtomicInteger(0)
+        val rateLimitedNovelHits = AtomicInteger(0)
+        var capturedClientTime: String? = null
+        var capturedClientHash: String? = null
+        var transient429Remaining = 1
+
+        val appPool = Executors.newCachedThreadPool()
+        val appServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = appPool
+            createContext("/") { ex ->
+                val path = ex.requestURI.path
+                val query = ex.requestURI.rawQuery.orEmpty()
+                if (capturedClientTime == null) {
+                    capturedClientTime = ex.requestHeaders.getFirst("X-Client-Time")
+                    capturedClientHash = ex.requestHeaders.getFirst("X-Client-Hash")
+                }
+                var retryAfter: String? = null
+                val (code, body) = when {
+                    path == "/v1/illust/detail" -> {
+                        val hit = illustDetailHits.incrementAndGet()
+                        if (hit == 1 && transient429Remaining > 0) {
+                            transient429Remaining--
+                            retryAfter = "1"
+                            429 to """{"error":{"user_message":"Rate Limit"}}"""
+                        } else {
+                            200 to APP_ILLUST_DETAIL_JSON
+                        }
+                    }
+                    path == "/v2/novel/detail" && query.contains("9999") -> {
+                        novelDetailHits.incrementAndGet()
+                        Thread.sleep(40L)
+                        200 to APP_NOVEL_DETAIL_JSON
+                    }
+                    path == "/webview/v2/novel" && query.contains("9999") -> {
+                        novelWebviewHits.incrementAndGet()
+                        200 to APP_NOVEL_WEBVIEW_HTML
+                    }
+                    path == "/v2/novel/detail" && query.contains("4290") -> {
+                        rateLimitedNovelHits.incrementAndGet()
+                        retryAfter = "5"
+                        429 to """{"error":{"user_message":"Rate Limit"}}"""
+                    }
+                    path == "/v1/novel/text" -> {
+                        novelTextFallbackHits.incrementAndGet()
+                        200 to """{"novel_text":"fallback"}"""
+                    }
+                    path == "/v2/illust/bookmark/add" -> 200 to "{}"
+                    else -> 404 to "{}"
+                }
+                val bytes = body.toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", if (path == "/webview/v2/novel") "text/html; charset=utf-8" else "application/json; charset=utf-8")
+                if (retryAfter != null) ex.responseHeaders.add("Retry-After", retryAfter)
+                ex.sendResponseHeaders(code, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        try {
+            val port = appServer.address.port
+            var fakeNow = 10_000L
+            val api = PixivApi(
+                baseUrl = baseUrl,
+                cookieProvider = { null },
+                appApiBaseUrl = "http://127.0.0.1:$port",
+                oauthTokenProvider = { "valid_token" },
+                oauthRefreshTokenProvider = { "valid_refresh" },
+                oauthExpiresAtProvider = { 999_999_999L },
+                oauthUserIdProvider = { "555" },
+                clockMillis = { fakeNow },
+            )
+
+            // 1. Transient 429 on GET is retried once and succeeds; X-Client-Time/Hash are signed.
+            val illust = api.illust("8888")
+            assertNotNull(illust)
+            assertEquals(2, illustDetailHits.get())
+            assertNotNull(capturedClientTime)
+            assertEquals(PixivOAuthClient.computeClientHash(capturedClientTime!!), capturedClientHash)
+
+            // 2. Subsequent illustPages hits the 15s detail cache (0 extra network calls).
+            val pages = api.illustPages("8888")
+            assertEquals(1, pages.size)
+            assertEquals(2, illustDetailHits.get())
+
+            // 3. Bookmark write invalidates the detail cache.
+            assertNotNull(api.addBookmark("8888", novel = false))
+            assertNotNull(api.illust("8888"))
+            assertEquals(3, illustDetailHits.get())
+
+            // 4. Concurrent novel fetches coalesce onto a single network call per endpoint.
+            val (n1, n2) = coroutineScope {
+                val d1 = async { api.novel("9999") }
+                val d2 = async { api.novel("9999") }
+                d1.await() to d2.await()
+            }
+            assertNotNull(n1)
+            assertNotNull(n2)
+            assertEquals(1, novelDetailHits.get())
+            assertEquals(1, novelWebviewHits.get())
+
+            // 5. Hard 429 with Retry-After > 3s activates cooldown and prevents immediate re-hammering.
+            val first429 = runCatching { api.novel("4290") }.exceptionOrNull()
+            assertTrue(first429 is PixivException && first429.code == 429)
+            val hitsAfterFirst = rateLimitedNovelHits.get()
+            val second429 = runCatching { api.novel("4290") }.exceptionOrNull()
+            assertTrue(second429 is PixivException && second429.code == 429)
+            assertEquals(hitsAfterFirst, rateLimitedNovelHits.get())
+            assertEquals(0, novelTextFallbackHits.get())
+        } finally {
             appServer.stop(0)
             appPool.shutdownNow()
         }
