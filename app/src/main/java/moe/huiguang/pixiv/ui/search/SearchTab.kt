@@ -269,6 +269,9 @@ fun SearchTopBar(
         )
     }
 
+    // COUI SearchBar passes blurRadius = 0f in systemMaterial(), so supply a
+    // pre-blurred backdrop matching COUI's 14.dp frosted glass blur for both the SearchBar and
+    // its Cancel capsule, while keeping SearchBar outside TopAppBarSurface's LocalCouiToolbarBackdrop.
     val searchBlurPx = with(density) { 14.dp.toPx() }
     val searchBackdrop = rememberCouiBackdrop()
 
@@ -731,7 +734,6 @@ fun SearchTab(
                         }
                     }
                 }
-
                 trendingRows.isEmpty() -> {
                     item(key = "trend-empty") {
                         CenteredReadableBox {

@@ -49,24 +49,29 @@ private val TRAILING_PUNCTUATION = setOf(
 private val RESERVED_X_SEGMENTS = setOf("i", "intent", "share", "search", "explore", "home", "hashtag")
 
 /**
- * Extracts validated `http`/`https` links from an author's bio [comment] and optional [webpage],
- * deduplicating repeated targets while keeping text ranges for inline link annotation.
+ * Extracts validated `http`/`https` links from an author's bio [comment], optional [webpage],
+ * and structured [extraUrls] (such as Pixiv `social` entries), deduplicating repeated targets
+ * while keeping text ranges for inline link annotation.
  */
 fun extractProfileLinks(
     comment: String,
     webpage: String? = null,
     webpageFallbackLabel: String = "主页",
+    extraUrls: List<String> = emptyList(),
 ): List<AuthorLink> {
     val result = mutableListOf<AuthorLink>()
     val seen = HashSet<String>()
 
-    webpage?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
-        normalizeSafeHttpUrl(raw)?.let { cleanUrl ->
-            if (seen.add(dedupKey(cleanUrl))) {
-                result += buildAuthorLink(cleanUrl, range = null, webpageFallbackLabel = webpageFallbackLabel)
-            }
+    fun addStandalone(rawUrl: String?) {
+        val raw = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val cleanUrl = normalizeSafeHttpUrl(raw) ?: return
+        if (seen.add(dedupKey(cleanUrl))) {
+            result += buildAuthorLink(cleanUrl, range = null, webpageFallbackLabel = webpageFallbackLabel)
         }
     }
+
+    addStandalone(webpage)
+    extraUrls.forEach(::addStandalone)
 
     if (comment.isNotBlank()) {
         for (match in URL_REGEX.findAll(comment)) {
@@ -195,7 +200,11 @@ private fun normalizeSafeHttpUrl(raw: String): String? {
 private fun dedupKey(url: String): String {
     val parsed = runCatching { URL(url) }.getOrNull() ?: return url.lowercase(Locale.ROOT)
     val scheme = parsed.protocol?.lowercase(Locale.ROOT).orEmpty()
-    val host = parsed.host?.lowercase(Locale.ROOT).orEmpty().removePrefix("www.")
+    val rawHost = parsed.host?.lowercase(Locale.ROOT).orEmpty().removePrefix("www.")
+    val host = when (rawHost) {
+        "twitter.com", "mobile.twitter.com" -> "x.com"
+        else -> rawHost
+    }
     val path = parsed.path?.trimEnd('/').orEmpty()
     val query = parsed.query?.let { "?$it" }.orEmpty()
     return "$scheme://$host$path$query"

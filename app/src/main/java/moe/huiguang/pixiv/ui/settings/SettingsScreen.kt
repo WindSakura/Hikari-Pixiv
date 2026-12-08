@@ -78,6 +78,7 @@ fun SettingsScreen(
     onOpenAccountManagement: () -> Unit = {},
     onOpenAccountInfo: () -> Unit = {},
     onOpenContentFilter: () -> Unit = {},
+    onOpenBlockedTags: () -> Unit = {},
     onOpenQualitySettings: () -> Unit = {},
     onOpenHomeLayoutSettings: () -> Unit = {},
     onOpenShareFormat: () -> Unit = {},
@@ -243,6 +244,24 @@ fun SettingsScreen(
                     ) {
                         Text(
                             text = stringResource(R.string.settings_content_filter),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
+                        )
+                    }
+                    Divider()
+                    Item(
+                        onClick = onOpenBlockedTags,
+                        trailing = { NextChevron() },
+                        summary = {
+                            Text(
+                                text = stringResource(R.string.settings_tag_blocking_summary),
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_tag_blocking),
                             kind = CouiTextKind.ItemTitle,
                             color = colors.title,
                         )

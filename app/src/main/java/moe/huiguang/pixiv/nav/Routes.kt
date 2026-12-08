@@ -29,6 +29,7 @@ sealed interface Route {
     data object NotificationSettings : Route
     data object History : Route
     data object Bookmarks : Route
+    data class TagBookmarks(val initialTab: Int = 0) : Route
     data object About : Route
     data class AboutDoc(val doc: String) : Route
     data object DeveloperOptions : Route
@@ -85,6 +86,7 @@ object RouteCodec {
         Route.NotificationSettings -> "notificationsettings"
         Route.History -> "history"
         Route.Bookmarks -> "bookmarks"
+        is Route.TagBookmarks -> "tagbookmarks|${route.initialTab.coerceIn(0, 1)}"
         Route.About -> "about"
         is Route.AboutDoc -> "aboutdoc|${encodeComponent(route.doc)}"
         Route.DeveloperOptions -> "devoptions"
@@ -124,6 +126,11 @@ object RouteCodec {
             "notificationsettings" -> Route.NotificationSettings
             "history" -> Route.History
             "bookmarks" -> Route.Bookmarks
+            "tagbookmarks" -> when (parts.size) {
+                1 -> Route.TagBookmarks(0)
+                2 -> parts[1].toIntOrNull()?.takeIf { it in 0..1 }?.let { Route.TagBookmarks(it) }
+                else -> null
+            }
             "about" -> Route.About
             "aboutdoc" -> if (parts.size == 2) {
                 val doc = decodeComponent(parts[1])

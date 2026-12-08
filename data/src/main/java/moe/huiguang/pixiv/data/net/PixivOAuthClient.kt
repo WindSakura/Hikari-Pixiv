@@ -132,7 +132,7 @@ class PixivOAuthClient(
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
-            throw OAuthException(e.message ?: "Network error", code = -1)
+            throw OAuthException(sanitizeUserFacingError(e.message, "Network error"), code = -1)
         }
 
         if (statusCode !in 200..299) {

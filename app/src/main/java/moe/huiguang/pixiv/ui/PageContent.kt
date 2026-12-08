@@ -22,13 +22,14 @@ import moe.huiguang.pixiv.ui.dev.DevMockPageScreen
 import moe.huiguang.pixiv.ui.dev.DeveloperOptionsScreen
 import moe.huiguang.pixiv.ui.common.PlaceholderScreen
 import moe.huiguang.pixiv.ui.common.comingSoon
-import moe.huiguang.pixiv.ui.detail.DetailScreen
+import moe.huiguang.pixiv.ui.detail.IllustDetailScreen
 import moe.huiguang.pixiv.ui.download.DownloadFolderRuleScreen
 import moe.huiguang.pixiv.ui.download.DownloadHistoryScreen
 import moe.huiguang.pixiv.ui.download.DownloadNameFormatScreen
 import moe.huiguang.pixiv.ui.download.DownloadSettingsScreen
 import moe.huiguang.pixiv.ui.history.HistoryScreen
 import moe.huiguang.pixiv.ui.login.LoginScreen
+import moe.huiguang.pixiv.ui.manga.MangaDetailScreen
 import moe.huiguang.pixiv.ui.novel.NovelDetailScreen
 import moe.huiguang.pixiv.ui.pixivision.PixivisionScreen
 import moe.huiguang.pixiv.ui.profile.ProfileListScreen
@@ -43,6 +44,7 @@ import moe.huiguang.pixiv.ui.settings.NotificationSettingsScreen
 import moe.huiguang.pixiv.ui.settings.QualitySettingsScreen
 import moe.huiguang.pixiv.ui.settings.SettingsScreen
 import moe.huiguang.pixiv.ui.settings.ShareFormatScreen
+import moe.huiguang.pixiv.ui.tags.TagManagerScreen
 import moe.huiguang.pixiv.ui.viewer.ViewerScreen
 
 /**
@@ -71,8 +73,8 @@ fun PageContent(
                 onLogin = { onOpen(Route.Login) },
             )
 
-            is Route.Detail -> if (route.kind == "novel") {
-                NovelDetailScreen(
+            is Route.Detail -> when (route.kind) {
+                "novel" -> NovelDetailScreen(
                     novelId = route.id,
                     api = container.api,
                     cache = container.novelCache,
@@ -90,8 +92,8 @@ fun PageContent(
                     onOpenAsIllust = { id -> onOpen(Route.Detail("illust", id)) },
                     settings = container.settings,
                 )
-            } else {
-                DetailScreen(
+
+                "manga" -> MangaDetailScreen(
                     workId = route.id,
                     api = container.api,
                     cache = container.artworkCache,
@@ -103,7 +105,26 @@ fun PageContent(
                     onOpenViewer = { page -> onOpen(Route.Viewer(route.id, page)) },
                     onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
                     onOpenSeries = { seriesId, startId ->
-                        onOpen(Route.Series("illust", seriesId, startId))
+                        onOpen(Route.Series("manga", seriesId, startId))
+                    },
+                    onOpenLinked = { kind, id -> onOpen(Route.Detail(kind, id)) },
+                    onSearchTag = { tag -> onOpen(Route.SearchResults(tag, "tag")) },
+                    onOpenAsNovel = { id -> onOpen(Route.Detail("novel", id)) },
+                )
+
+                else -> IllustDetailScreen(
+                    workId = route.id,
+                    api = container.api,
+                    cache = container.artworkCache,
+                    downloads = container.downloads,
+                    downloadManager = container.downloadManager,
+                    engagement = container.engagement,
+                    settings = container.settings,
+                    onBack = onBack,
+                    onOpenViewer = { page -> onOpen(Route.Viewer(route.id, page)) },
+                    onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
+                    onOpenSeries = { seriesKind, seriesId, startId ->
+                        onOpen(Route.Series(seriesKind, seriesId, startId))
                     },
                     onOpenLinked = { kind, id -> onOpen(Route.Detail(kind, id)) },
                     onSearchTag = { tag -> onOpen(Route.SearchResults(tag, "tag")) },
@@ -151,7 +172,7 @@ fun PageContent(
                     if (route.kind == "novel") {
                         onOpen(Route.Reader(link.id))
                     } else {
-                        onOpen(Route.Detail("illust", link.id))
+                        onOpen(Route.Detail(if (route.kind == "manga") "manga" else "illust", link.id))
                     }
                 },
             )
@@ -228,6 +249,7 @@ fun PageContent(
                 onOpenAccountManagement = { onOpen(Route.AccountManagement) },
                 onOpenAccountInfo = { onOpen(Route.AccountInfo) },
                 onOpenContentFilter = { onOpen(Route.ContentFilter) },
+                onOpenBlockedTags = { onOpen(Route.TagBookmarks(initialTab = 1)) },
                 onOpenQualitySettings = { onOpen(Route.QualitySettings) },
                 onOpenHomeLayoutSettings = { onOpen(Route.HomeLayoutSettings) },
                 onOpenShareFormat = { onOpen(Route.ShareFormat) },
@@ -318,6 +340,14 @@ fun PageContent(
                 engagement = container.engagement,
             )
 
+            is Route.TagBookmarks -> TagManagerScreen(
+                initialTab = route.initialTab,
+                api = container.api,
+                settings = container.settings,
+                onBack = onBack,
+                onOpenTag = { tag -> onOpen(Route.SearchResults(tag, "tag")) },
+            )
+
             is Route.UserBookmarks -> BookmarksScreen(
                 api = container.api,
                 settings = container.settings,
@@ -377,6 +407,7 @@ internal fun kindOf(item: SearchItem): String = when (item.category) {
 /** Opens a history row on the page that produced it. */
 internal fun HistoryEntry.toRoute(): Route = when (kind) {
     HistoryEntry.KIND_AUTHOR -> Route.Author(pid)
+    HistoryEntry.KIND_PIXIVISION -> Route.Pixivision(pid)
     HistoryEntry.KIND_NOVEL -> Route.Detail("novel", pid)
-    else -> Route.Detail("illust", pid)
+    else -> Route.Detail(if (illustType == 1) "manga" else "illust", pid)
 }

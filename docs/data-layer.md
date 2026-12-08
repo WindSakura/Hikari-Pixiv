@@ -77,24 +77,25 @@
 .\gradlew.bat :data:testDebugUnitTest --offline
 ```
 
-当前共包含 **18 个测试类、165 项测试用例**：
+当前共包含 **19 个测试类、176 项测试用例**：
 
 | 测试类 | 用例数 | 覆盖范围 |
 | --- | --- | --- |
-| `PixivApiHttpTest` | 35 | Ajax 接口解析、系列列表与回退、5xx 重试、跨站重定向脱敏、主机白名单、并发解析与取消语义 |
-| `StoreTest` | 29 | 设置项与阅读排版持久化、登出清理、历史与书签去重与上限控制 |
+| `PixivApiHttpTest` | 36 | Ajax 接口解析、系列列表与回退、5xx 重试、跨站重定向脱敏、主机白名单、并发解析与取消语义 |
+| `StoreTest` | 31 | 设置项与阅读排版持久化、登出清理、历史与书签去重与上限控制 |
 | `NovelBlocksTest` | 14 | 小说章节、`[newpage]`、内嵌插图、注音、空白缩进及全文搜索命中 |
 | `AppUpdateServiceTest` | 12 | 版本比较、GitHub Release JSON / Atom 解析、折叠语言切换与四语日志提取及下载校验 |
 | `SearchIntentTest` | 12 | 数字 PID、各类 Pixiv URL 与纯关键词识别 |
 | `LinkedWorksTest` | 10 | 简介 HTML 清洗、关联作品与作者链接提取及去重 |
 | `ExternalPixivLinkParserTest` | 9 | 外部深链、插画/漫画系列、短链、`userinfo` 拒绝与超时错误识别 |
-| `EngagementRepositoryTest` | 6 | 收藏/关注请求节流与 429 退避策略 |
+| `EngagementRepositoryTest` | 7 | 收藏/关注请求节流与 429 退避策略 |
+| `RecommendQualityTest` | 7 | 登录态与访客态首页推荐流质量过滤、软重排与同作者聚合上限 |
 | `FavoriteStoreTest` | 6 | 作品收藏、作者关注、系列追更的持久化与迁移 |
 | `PixivOAuthClientTest` | 6 | OAuth2 PKCE、Client Hash、Token 交换/刷新、重定向禁用与官方域名校验 |
 | `HomeFeedCacheTest` | 5 | 按账号隔离缓存与跨账号清理 |
 | `DownloadFormattingTest` | 4 | 自定义命名模板与按作者/标签/日期分目录规则 |
 | `ShareFormatAndStorageTest` | 4 | 自定义分享格式与 SAF 目录树路径展示 |
-| `UrlTest` | 4 | 缩略图与 URL 规范化处理 |
+| `UrlTest` | 4 | 缩略图与 URL 规范化处理（位于 `StoreTest.kt`） |
 | `ChineseScriptConverterTest` | 3 | 本地简繁字符与常见词组双向转换 |
 | `HomeFeedTest` | 2 | 登录态首页聚合与未登录 400 降级逻辑 |
 | `NovelLanguageDetectorTest` | 2 | 中文/日语/其他语种小说识别 |

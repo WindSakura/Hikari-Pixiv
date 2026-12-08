@@ -40,6 +40,7 @@ import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.nav.ExternalLinkIntegration
 
 private val ExternalUrlCardShape = CouiShape(14.dp, 3f)
 
@@ -57,12 +58,19 @@ fun ExternalLinkConfirmDialog(
 ) {
     val borderColor = if (dark) Color(0x24FFFFFF) else Color(0x16000000)
     val urlSurface = if (dark) Color(0x18FFFFFF) else Color(0x0B000000)
+    val isCleartextHttp = url.trim().startsWith("http://", ignoreCase = true)
     Dialog(
         visible = visible,
         onDismissRequest = onDismiss,
         dark = dark,
         title = stringResource(R.string.author_external_link_title),
-        message = stringResource(R.string.author_external_link_message),
+        message = stringResource(
+            if (isCleartextHttp) {
+                R.string.author_external_link_http_warning
+            } else {
+                R.string.author_external_link_message
+            },
+        ),
         placement = CouiDialogPlacement.Bottom,
         material = material,
         backdrop = backdrop,
@@ -174,7 +182,7 @@ internal fun openExternalUrl(context: Context, url: String) {
     }
 }
 
-private const val EXTERNAL_LINK_ACTIVITY = "moe.huiguang.pixiv.nav.ExternalAppLinkAlias"
+private const val EXTERNAL_LINK_ACTIVITY = ExternalLinkIntegration.WEB_LINK_ACTIVITY
 
 private fun queryExternalViewTargets(
     pm: PackageManager,

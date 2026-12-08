@@ -98,4 +98,22 @@ class AuthorLinksTest {
         assertTrue(xDark.red > xLight.red && xDark.blue > xLight.blue)
         assertTrue(afdianColor.blue > afdianColor.green && afdianColor.red > 0.4f)
     }
+
+    @Test
+    fun includesExtraSocialUrlsAndDeduplicatesAgainstWebpage() {
+        val links = extractProfileLinks(
+            comment = "FANBOX: https://haruneko.fanbox.cc/",
+            webpage = "https://mobile.twitter.com/springcat_nyan",
+            extraUrls = listOf(
+                "https://twitter.com/springcat_nyan",
+                "https://pawoo.net/@springcat",
+            ),
+        )
+
+        assertEquals(3, links.size)
+        assertEquals(AuthorLinkPlatform.X, links[0].platform)
+        assertEquals(AuthorLinkPlatform.WEBSITE, links[1].platform)
+        assertEquals("pawoo.net", links[1].label)
+        assertEquals(AuthorLinkPlatform.FANBOX, links[2].platform)
+    }
 }

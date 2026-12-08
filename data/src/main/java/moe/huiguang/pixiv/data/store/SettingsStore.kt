@@ -8,6 +8,8 @@ import moe.huiguang.pixiv.data.media.DownloadHistoryRecord
 import moe.huiguang.pixiv.data.model.FollowingRestrict
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.RankingMode
+import moe.huiguang.pixiv.data.model.RecommendFilterConfig
+import moe.huiguang.pixiv.data.model.RecommendQualityLevel
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchHistoryEntry
 import moe.huiguang.pixiv.data.model.SearchMode
@@ -115,11 +117,12 @@ enum class ContentFilterPolicy(val key: String) {
     }
 }
 
-/** Content warning badge types ordered by visual display priority: R18G > R18 > AI. */
+/** Content warning badge types ordered by visual display priority: BLOCKED > R18G > R18 > AI. */
 enum class ContentBadgeKind {
     R18G,
     R18,
     AI,
+    BLOCKED,
 }
 
 /** Combined filtering & masking rules evaluated by feeds, cards, and detail screens. */
@@ -127,19 +130,47 @@ data class ContentFilter(
     val r18: ContentFilterPolicy = ContentFilterPolicy.SHOW,
     val r18g: ContentFilterPolicy = ContentFilterPolicy.SHOW,
     val ai: ContentFilterPolicy = ContentFilterPolicy.SHOW,
+    val blockedTags: Set<String> = emptySet(),
 ) {
-    fun shouldHide(xRestrict: Int, aiType: Int): Boolean =
+    private val normalizedBlockedTags: Set<String> =
+        if (blockedTags.isEmpty()) emptySet()
+        else blockedTags.mapTo(HashSet(blockedTags.size)) { it.trim().lowercase() }
+
+    fun hasBlockedTag(tags: List<String>): Boolean =
+        normalizedBlockedTags.isNotEmpty() && tags.any { it.trim().lowercase() in normalizedBlockedTags }
+
+    fun shouldHide(xRestrict: Int, aiType: Int, tags: List<String> = emptyList()): Boolean =
         (xRestrict == 2 && r18g == ContentFilterPolicy.FILTER) ||
             (xRestrict == 1 && r18 == ContentFilterPolicy.FILTER) ||
-            (aiType == 2 && ai == ContentFilterPolicy.FILTER)
+            (aiType == 2 && ai == ContentFilterPolicy.FILTER) ||
+            hasBlockedTag(tags)
 
-    fun shouldBlur(xRestrict: Int, aiType: Int): Boolean =
+    fun withoutBlockedTag(tag: String): ContentFilter {
+        val target = tag.trim()
+        if (target.isEmpty() || blockedTags.isEmpty()) return this
+        val remaining = blockedTags.filterNot { it.trim().equals(target, ignoreCase = true) }.toSet()
+        return if (remaining.size == blockedTags.size) this else copy(blockedTags = remaining)
+    }
+
+    fun shouldBlur(
+        xRestrict: Int,
+        aiType: Int,
+        tags: List<String> = emptyList(),
+        maskBlockedTags: Boolean = false,
+    ): Boolean =
         (xRestrict == 2 && r18g == ContentFilterPolicy.BLUR) ||
             (xRestrict == 1 && r18 == ContentFilterPolicy.BLUR) ||
-            (aiType == 2 && ai == ContentFilterPolicy.BLUR)
+            (aiType == 2 && ai == ContentFilterPolicy.BLUR) ||
+            (maskBlockedTags && hasBlockedTag(tags))
 
-    /** Active warning badges sorted by priority: R-18G, then R-18, then AI. */
-    fun activeBadges(xRestrict: Int, aiType: Int): List<ContentBadgeKind> = buildList {
+    /** Active warning badges sorted by priority: Blocked tag (when masked), R-18G, R-18, AI. */
+    fun activeBadges(
+        xRestrict: Int,
+        aiType: Int,
+        tags: List<String> = emptyList(),
+        maskBlockedTags: Boolean = false,
+    ): List<ContentBadgeKind> = buildList {
+        if (maskBlockedTags && hasBlockedTag(tags)) add(ContentBadgeKind.BLOCKED)
         if (xRestrict == 2 && r18g != ContentFilterPolicy.FILTER) add(ContentBadgeKind.R18G)
         if (xRestrict == 1 && r18 != ContentFilterPolicy.FILTER) add(ContentBadgeKind.R18)
         if (aiType == 2 && ai != ContentFilterPolicy.FILTER) add(ContentBadgeKind.AI)
@@ -193,6 +224,8 @@ data class SettingsState(
     val r18Filter: ContentFilterPolicy = ContentFilterPolicy.SHOW,
     val r18gFilter: ContentFilterPolicy = ContentFilterPolicy.SHOW,
     val aiFilter: ContentFilterPolicy = ContentFilterPolicy.SHOW,
+    val recommendQuality: RecommendQualityLevel = RecommendQualityLevel.STANDARD,
+    val hideBookmarkedInRecommend: Boolean = false,
     val waterfallQuality: ImageQuality = ImageQuality.LOW,
     val listQuality: ImageQuality = ImageQuality.MEDIUM,
     val detailQuality: ImageQuality = ImageQuality.MEDIUM,
@@ -205,6 +238,7 @@ data class SettingsState(
     val history: List<HistoryEntry> = emptyList(),
     val searchHistory: List<SearchHistoryEntry> = emptyList(),
     val favoriteTags: List<String> = emptyList(),
+    val blockedTags: List<String> = emptyList(),
     val downloadTreeUri: String = "",
     val downloadNameFormat: String = "",
     val downloadAutoFolder: Boolean = true,
@@ -226,6 +260,9 @@ data class SettingsState(
     val notifPixivision: Boolean = true,
     val notifDownload: Boolean = true,
     val notifAppUpdate: Boolean = true,
+    val notifPollIntervalMinutes: Int = SettingsStore.DEFAULT_NOTIF_POLL_INTERVAL_MINUTES,
+    val notifWifiOnly: Boolean = false,
+    val notifQuietHours: Boolean = false,
     val autoFollowOnBookmark: Boolean = false,
     val autoDownloadOnBookmark: Boolean = false,
     val autoBookmarkOnDownload: Boolean = false,
@@ -255,7 +292,15 @@ data class SettingsState(
     val activeAccount: StoredAccount?
         get() = session?.userId?.let { uid -> accounts.firstOrNull { it.userId == uid } }
     val revealR18: Boolean get() = r18Filter == ContentFilterPolicy.SHOW
-    val contentFilter: ContentFilter get() = ContentFilter(r18 = r18Filter, r18g = r18gFilter, ai = aiFilter)
+    val contentFilter: ContentFilter
+        get() = ContentFilter(
+            r18 = r18Filter,
+            r18g = r18gFilter,
+            ai = aiFilter,
+            blockedTags = blockedTags.toSet(),
+        )
+    val recommendFilter: RecommendFilterConfig
+        get() = RecommendFilterConfig(level = recommendQuality, hideBookmarked = hideBookmarkedInRecommend)
     val anyPixivNotificationEnabled: Boolean
         get() = notifFollowedYou || notifMyPixivApproved || notifFollowingWorks || notifSeriesUpdates || notifPixivision
     val requiresSignedInNotificationPoll: Boolean
@@ -599,6 +644,16 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(aiFilter = policy)
     }
 
+    fun setRecommendQuality(level: RecommendQualityLevel) {
+        store.putString(KEY_RECOMMEND_QUALITY, level.key)
+        _state.value = _state.value.copy(recommendQuality = level)
+    }
+
+    fun setHideBookmarkedInRecommend(hide: Boolean) {
+        store.putBoolean(KEY_HIDE_BOOKMARKED_IN_RECOMMEND, hide)
+        _state.value = _state.value.copy(hideBookmarkedInRecommend = hide)
+    }
+
     fun setWaterfallQuality(quality: ImageQuality) {
         val safe = ImageQuality.coerceCardQuality(quality)
         store.putString(KEY_WATERFALL_QUALITY, safe.key)
@@ -659,6 +714,40 @@ class SettingsStore(private val store: KeyValueStore) {
     fun setNotifAppUpdate(enabled: Boolean) {
         store.putBoolean(KEY_NOTIF_APP_UPDATE, enabled)
         _state.value = _state.value.copy(notifAppUpdate = enabled)
+    }
+
+    fun setNotifPollIntervalMinutes(minutes: Int) {
+        val safe = coerceNotifPollInterval(minutes)
+        store.putString(KEY_NOTIF_POLL_INTERVAL_MINUTES, safe.toString())
+        _state.value = _state.value.copy(notifPollIntervalMinutes = safe)
+    }
+
+    fun setNotifWifiOnly(enabled: Boolean) {
+        store.putBoolean(KEY_NOTIF_WIFI_ONLY, enabled)
+        _state.value = _state.value.copy(notifWifiOnly = enabled)
+    }
+
+    fun setNotifQuietHours(enabled: Boolean) {
+        store.putBoolean(KEY_NOTIF_QUIET_HOURS, enabled)
+        _state.value = _state.value.copy(notifQuietHours = enabled)
+    }
+
+    fun lastForegroundFollowFeedAt(): Long = readLong(KEY_NOTIF_LAST_FOREGROUND_FOLLOW_AT)
+
+    fun markForegroundFollowFeedActive(nowMs: Long = System.currentTimeMillis()) {
+        store.putString(KEY_NOTIF_LAST_FOREGROUND_FOLLOW_AT, nowMs.toString())
+    }
+
+    fun lastPixivisionPollAt(): Long = readLong(KEY_NOTIF_LAST_PIXIVISION_AT)
+
+    fun markPixivisionPolled(nowMs: Long = System.currentTimeMillis()) {
+        store.putString(KEY_NOTIF_LAST_PIXIVISION_AT, nowMs.toString())
+    }
+
+    fun lastLocalSeriesPollAt(): Long = readLong(KEY_NOTIF_LAST_LOCAL_SERIES_AT)
+
+    fun markLocalSeriesPolled(nowMs: Long = System.currentTimeMillis()) {
+        store.putString(KEY_NOTIF_LAST_LOCAL_SERIES_AT, nowMs.toString())
     }
 
     fun setAutoFollowOnBookmark(enabled: Boolean) {
@@ -799,8 +888,14 @@ class SettingsStore(private val store: KeyValueStore) {
     private fun coerceCategoryMask(mask: Int): Int =
         (mask and 7).takeIf { it != 0 } ?: 7
 
+    private fun coerceNotifPollInterval(minutes: Int): Int =
+        if (minutes in NOTIF_POLL_INTERVAL_OPTIONS) minutes else DEFAULT_NOTIF_POLL_INTERVAL_MINUTES
+
     private fun readInt(key: String, default: Int): Int =
         store.getString(key)?.toIntOrNull() ?: default
+
+    private fun readLong(key: String, default: Long = 0L): Long =
+        store.getString(key)?.toLongOrNull() ?: default
 
     /**
      * Compares incoming newest [currentIds] against stored seen IDs for [baselineKey].
@@ -826,6 +921,9 @@ class SettingsStore(private val store: KeyValueStore) {
         store.remove(KEY_NOTIF_SEEN_FOLLOW_WORKS)
         store.remove(KEY_NOTIF_SEEN_SERIES_EPISODES)
         store.remove(KEY_NOTIF_SEEN_PIXIVISION)
+        store.remove(KEY_NOTIF_LAST_PIXIVISION_AT)
+        store.remove(KEY_NOTIF_LAST_LOCAL_SERIES_AT)
+        store.remove(KEY_NOTIF_LAST_FOREGROUND_FOLLOW_AT)
     }
 
     fun setBottomBarScrollToTop(enabled: Boolean) {
@@ -1129,20 +1227,35 @@ class SettingsStore(private val store: KeyValueStore) {
     }
 
     /** Toggles bookmarking [tag] locally; returns `true` when [tag] is now favorited. */
-    fun toggleFavoriteTag(tag: String): Boolean {
+    fun toggleFavoriteTag(tag: String): Boolean =
+        toggleTagPreference(KEY_FAVORITE_TAGS, _state.value.favoriteTags, tag) { next ->
+            _state.value = _state.value.copy(favoriteTags = next)
+        }
+
+    /** Toggles blocking [tag] locally; returns `true` when [tag] is now blocked. */
+    fun toggleBlockedTag(tag: String): Boolean =
+        toggleTagPreference(KEY_BLOCKED_TAGS, _state.value.blockedTags, tag) { next ->
+            _state.value = _state.value.copy(blockedTags = next)
+        }
+
+    private inline fun toggleTagPreference(
+        key: String,
+        currentList: List<String>,
+        tag: String,
+        apply: (List<String>) -> Unit,
+    ): Boolean {
         val normalized = tag.trim()
         if (normalized.isEmpty()) return false
-        val currentList = _state.value.favoriteTags
-        val alreadyFavorited = normalized in currentList
-        val next = if (alreadyFavorited) {
+        val alreadyPresent = normalized in currentList
+        val next = if (alreadyPresent) {
             currentList.filterNot { it == normalized }
         } else {
             listOf(normalized) + currentList
         }
-        if (next.isEmpty()) store.remove(KEY_FAVORITE_TAGS)
-        else store.putString(KEY_FAVORITE_TAGS, encodeStringList(next))
-        _state.value = _state.value.copy(favoriteTags = next)
-        return !alreadyFavorited
+        if (next.isEmpty()) store.remove(key)
+        else store.putString(key, encodeStringList(next))
+        apply(next)
+        return !alreadyPresent
     }
 
     private fun load(): SettingsState {
@@ -1206,6 +1319,8 @@ class SettingsStore(private val store: KeyValueStore) {
         val r18Filter = ContentFilterPolicy.fromKey(store.getString(KEY_R18_POLICY)) ?: legacyDefaultPolicy
         val r18gFilter = ContentFilterPolicy.fromKey(store.getString(KEY_R18G_POLICY)) ?: r18Filter
         val aiFilter = ContentFilterPolicy.fromKey(store.getString(KEY_AI_POLICY)) ?: ContentFilterPolicy.SHOW
+        val recommendQuality = RecommendQualityLevel.fromKey(store.getString(KEY_RECOMMEND_QUALITY))
+        val hideBookmarkedInRecommend = store.getBoolean(KEY_HIDE_BOOKMARKED_IN_RECOMMEND, false)
         return SettingsState(
             session = session,
             sessionUserName = resolvedUserName,
@@ -1213,6 +1328,8 @@ class SettingsStore(private val store: KeyValueStore) {
             r18Filter = r18Filter,
             r18gFilter = r18gFilter,
             aiFilter = aiFilter,
+            recommendQuality = recommendQuality,
+            hideBookmarkedInRecommend = hideBookmarkedInRecommend,
             waterfallQuality = ImageQuality.coerceCardQuality(
                 ImageQuality.fromKey(store.getString(KEY_WATERFALL_QUALITY), ImageQuality.LOW),
             ),
@@ -1229,6 +1346,7 @@ class SettingsStore(private val store: KeyValueStore) {
             history = loadHistory(),
             searchHistory = loadSearchHistory(),
             favoriteTags = loadStringList(KEY_FAVORITE_TAGS),
+            blockedTags = loadStringList(KEY_BLOCKED_TAGS),
             downloadTreeUri = store.getString(KEY_DOWNLOAD_TREE_URI).orEmpty(),
             downloadNameFormat = store.getString(KEY_DOWNLOAD_NAME_FORMAT).orEmpty(),
             downloadAutoFolder = store.getBoolean(KEY_DOWNLOAD_AUTO_FOLDER, true),
@@ -1251,6 +1369,11 @@ class SettingsStore(private val store: KeyValueStore) {
             notifPixivision = store.getBoolean(KEY_NOTIF_PIXIVISION, true),
             notifDownload = store.getBoolean(KEY_NOTIF_DOWNLOAD, true),
             notifAppUpdate = store.getBoolean(KEY_NOTIF_APP_UPDATE, true),
+            notifPollIntervalMinutes = coerceNotifPollInterval(
+                readInt(KEY_NOTIF_POLL_INTERVAL_MINUTES, DEFAULT_NOTIF_POLL_INTERVAL_MINUTES),
+            ),
+            notifWifiOnly = store.getBoolean(KEY_NOTIF_WIFI_ONLY, false),
+            notifQuietHours = store.getBoolean(KEY_NOTIF_QUIET_HOURS, false),
             autoFollowOnBookmark = store.getBoolean(KEY_AUTO_FOLLOW_ON_BOOKMARK, false),
             autoDownloadOnBookmark = store.getBoolean(KEY_AUTO_DOWNLOAD_ON_BOOKMARK, false),
             autoBookmarkOnDownload = store.getBoolean(KEY_AUTO_BOOKMARK_ON_DOWNLOAD, false),
@@ -1472,7 +1595,7 @@ class SettingsStore(private val store: KeyValueStore) {
                     if (e.xRestrict != 0) put("xr", e.xRestrict)
                     if (e.aiType != 0) put("ai", e.aiType)
                     if (e.userId.isNotEmpty()) put("uid", e.userId)
-                    if (e.tags.isNotEmpty()) put("tags", JSONArray(e.tags))
+                    if (e.tags.isNotEmpty()) put("tags", JSONArray().apply { e.tags.forEach(::put) })
                     if (e.isBookmarked) put("bm", true)
                     if (e.bookmarkCount >= 0) put("bmc", e.bookmarkCount)
                 },
@@ -1588,6 +1711,8 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_R18_POLICY = "r18_policy"
         private const val KEY_R18G_POLICY = "r18g_policy"
         private const val KEY_AI_POLICY = "ai_policy"
+        private const val KEY_RECOMMEND_QUALITY = "recommend_quality"
+        private const val KEY_HIDE_BOOKMARKED_IN_RECOMMEND = "hide_bookmarked_in_recommend"
         private const val KEY_WATERFALL_QUALITY = "waterfall_quality"
         private const val KEY_LIST_QUALITY = "list_quality"
         private const val KEY_DETAIL_QUALITY = "detail_quality"
@@ -1600,6 +1725,7 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_HISTORY = "history"
         private const val KEY_SEARCH_HISTORY = "search_history"
         private const val KEY_FAVORITE_TAGS = "favorite_tags"
+        private const val KEY_BLOCKED_TAGS = "blocked_tags"
         private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
         private const val KEY_DOWNLOAD_NAME_FORMAT = "download_name_format"
         private const val KEY_DOWNLOAD_AUTO_FOLDER = "download_auto_folder"
@@ -1634,6 +1760,12 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_NOTIF_PIXIVISION = "notif_pixivision"
         private const val KEY_NOTIF_DOWNLOAD = "notif_download"
         private const val KEY_NOTIF_APP_UPDATE = "notif_app_update"
+        private const val KEY_NOTIF_POLL_INTERVAL_MINUTES = "notif_poll_interval_minutes"
+        private const val KEY_NOTIF_WIFI_ONLY = "notif_wifi_only"
+        private const val KEY_NOTIF_QUIET_HOURS = "notif_quiet_hours"
+        private const val KEY_NOTIF_LAST_PIXIVISION_AT = "notif_last_pixivision_at"
+        private const val KEY_NOTIF_LAST_LOCAL_SERIES_AT = "notif_last_local_series_at"
+        private const val KEY_NOTIF_LAST_FOREGROUND_FOLLOW_AT = "notif_last_foreground_follow_at"
         private const val KEY_AUTO_FOLLOW_ON_BOOKMARK = "auto_follow_on_bookmark"
         private const val KEY_AUTO_DOWNLOAD_ON_BOOKMARK = "auto_download_on_bookmark"
         private const val KEY_AUTO_BOOKMARK_ON_DOWNLOAD = "auto_bookmark_on_download"
@@ -1669,6 +1801,8 @@ class SettingsStore(private val store: KeyValueStore) {
         const val MIN_DOWNLOAD_CONCURRENCY = 1
         const val MAX_DOWNLOAD_CONCURRENCY = 5
         const val DEFAULT_DOWNLOAD_CONCURRENCY = 3
+        val NOTIF_POLL_INTERVAL_OPTIONS = listOf(30, 60, 120, 240)
+        const val DEFAULT_NOTIF_POLL_INTERVAL_MINUTES = 120
         private const val MIN_FONT = 13
         private const val MAX_FONT = 23
         private const val MIN_LINE_SPACING = 1.5f

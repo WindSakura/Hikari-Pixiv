@@ -5,7 +5,7 @@ package moe.huiguang.pixiv.ui.detail
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.net.Uri
+import android.content.res.Resources
 import android.widget.Toast
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -48,9 +48,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -62,29 +62,28 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
@@ -105,6 +104,7 @@ import com.itos.coui.theme.CouiColor
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBarSurface
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -129,347 +129,192 @@ import moe.huiguang.pixiv.data.store.ContentBadgeKind
 import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.FavoriteEntry
 import moe.huiguang.pixiv.data.store.ImageQuality
-import moe.huiguang.pixiv.design.AdaptiveTokens
-import moe.huiguang.pixiv.design.icons.LucideThin
+import moe.huiguang.pixiv.data.store.SettingsState
+import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.CenteredReadableBox
-import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
-import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
-import moe.huiguang.pixiv.design.components.DetailActionItem
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.resolveCardLikeState
 import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.ContentBadgeRow
-import moe.huiguang.pixiv.design.components.DetailSkeleton
 import moe.huiguang.pixiv.design.components.DetailActionBar
+import moe.huiguang.pixiv.design.components.DetailActionItem
+import moe.huiguang.pixiv.design.components.DetailSkeleton
+import moe.huiguang.pixiv.design.components.FollowChip
 import moe.huiguang.pixiv.design.components.GlowChip
-import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.GlowSurface
-import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
+import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.StatValue
-import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.TagButton
+import moe.huiguang.pixiv.design.components.buildWorkTagChips
+import moe.huiguang.pixiv.design.components.contentTagColors
 import moe.huiguang.pixiv.design.components.deriveMultiPageUrl
 import moe.huiguang.pixiv.design.components.detailMaxDecodeSizePx
+import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.design.components.resolveDetailImageUrl
 import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
 import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
+import moe.huiguang.pixiv.design.icons.LucideThin
+import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
+import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.IntroCard
 import moe.huiguang.pixiv.ui.common.LinkedWorksSection
+import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PRIVATE
+import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PUBLIC
+import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_REMOVE
 import moe.huiguang.pixiv.ui.common.SeriesSection
+import moe.huiguang.pixiv.ui.common.VisibilityChoiceDialog
 import moe.huiguang.pixiv.ui.common.WorkMetaHeader
+import moe.huiguang.pixiv.ui.common.buildVisibilityMenuItems
 import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
 import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
+import moe.huiguang.pixiv.ui.common.toggleBlockedTagWithToast
 import java.text.NumberFormat
-import java.util.Locale
 
-/**
- * Artwork / manga detail.
- *
- * Order follows the agreed reading flow: cover → type/PID → author → compact
- * stats → caption → tags (wrapped) → actions. The header floats over the cover
- * and blurs in with scroll; overscroll is disabled so the stretch effect cannot
- * clip the header or the cover at the end of the page.
- */
-@Composable
-fun DetailScreen(
-    workId: String,
-    api: PixivApi,
-    cache: ArtworkCache,
-    downloads: ImageDownloader,
-    downloadManager: DownloadManager? = null,
-    engagement: EngagementRepository,
-    settings: moe.huiguang.pixiv.data.store.SettingsStore,
-    onBack: () -> Unit,
-    onOpenViewer: (Int) -> Unit,
-    onOpenAuthor: (String) -> Unit,
-    onOpenSeries: (String, String) -> Unit,
-    onOpenLinked: (String, String) -> Unit,
-    onSearchTag: (String) -> Unit,
-    onOpenAsNovel: (String) -> Unit,
+/** Visual mode distinguishing illustration/ugoira details from manga details. */
+enum class ArtworkDetailKind(val routeKind: String) {
+    ILLUST("illust"),
+    MANGA("manga"),
+}
+
+/** Shared state holder and data/engagement controller for both illustration and manga details. */
+@Stable
+class ArtworkDetailController internal constructor(
+    val workId: String,
+    private val context: android.content.Context,
+    private val resources: Resources,
+    private val scope: CoroutineScope,
+    private val downloads: ImageDownloader,
+    private val downloadManager: DownloadManager?,
+    private val engagement: EngagementRepository,
+    private val api: PixivApi,
+    private val settings: SettingsStore,
 ) {
-    val colors = CouiPageDefaults.themeColors()
-    val context = LocalContext.current
-    val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
-    val lifecycleOwner = LocalLifecycleOwner.current
+    var detail by mutableStateOf<IllustDetail?>(null)
+        internal set
+    var pages by mutableStateOf<List<IllustPage>>(emptyList())
+        internal set
+    var loading by mutableStateOf(true)
+        internal set
+    var error by mutableStateOf<String?>(null)
+        internal set
+    var reloadKey by mutableIntStateOf(0)
+        internal set
+    var offlineRecord by mutableStateOf<OfflineIllustRecord?>(null)
+        internal set
+    var offlineChecked by mutableStateOf(downloadManager == null)
+        internal set
+    var avatar by mutableStateOf<String?>(null)
+        internal set
+    var authorWorks by mutableStateOf<List<SearchItem>>(emptyList())
+        internal set
+    var relatedWorks by mutableStateOf<List<SearchItem>>(emptyList())
+        internal set
+    var relatedNextIds by mutableStateOf<List<String>>(emptyList())
+        internal set
+    var relatedLoading by mutableStateOf(false)
+        internal set
+    var relatedLoadingMore by mutableStateOf(false)
+        internal set
+    var relatedMoreErrorMessage by mutableStateOf<String?>(null)
+        internal set
+    var pendingExternalUrl by mutableStateOf<String?>(null)
+        internal set
+    var externalLinkDialogVisible by mutableStateOf(false)
+        internal set
+    var isFavorite by mutableStateOf(false)
+        internal set
+    var isFavoritePrivate by mutableStateOf<Boolean?>(null)
+        internal set
+    var bookmarkedIllusts by mutableStateOf<Map<String, Boolean>>(emptyMap())
+        internal set
+    var bookmarkedNovels by mutableStateOf<Map<String, Boolean>>(emptyMap())
+        internal set
+    var followedAuthors by mutableStateOf<Map<String, Boolean>>(emptyMap())
+        internal set
+    var followedPrivate by mutableStateOf<Map<String, Boolean>>(emptyMap())
+        internal set
+    var bookmarkVisibilityDialogVisible by mutableStateOf(false)
+        internal set
+    var followVisibilityDialogVisible by mutableStateOf(false)
+        internal set
+    var settingsState by mutableStateOf(SettingsState())
+        internal set
 
-    val cached = remember(workId) { cache.get(workId) }
-    var detail by remember(workId) { mutableStateOf(cached?.detail) }
-    var pages by remember(workId) { mutableStateOf(cached?.pages ?: emptyList()) }
-    var loading by remember(workId) { mutableStateOf(cached == null) }
-    var error by remember(workId) { mutableStateOf<String?>(null) }
-    var reloadKey by remember { mutableIntStateOf(0) }
-    val offlineRevision = downloadManager?.offlineRevision?.collectAsState()?.value ?: 0
-    var offlineRecord by remember(workId) { mutableStateOf<OfflineIllustRecord?>(null) }
-    var offlineChecked by remember(workId) { mutableStateOf(downloadManager == null) }
-    var resumeTick by remember { mutableIntStateOf(0) }
-    var avatar by remember(workId) { mutableStateOf<String?>(null) }
-    var authorWorks by remember(workId) {
-        mutableStateOf(cached?.detail?.let { mergeCurrentIntoNeighbors(it.authorNeighborWorks, it) } ?: emptyList())
-    }
-    var relatedWorks by remember(workId) { mutableStateOf<List<SearchItem>>(emptyList()) }
-    var relatedNextIds by remember(workId) { mutableStateOf<List<String>>(emptyList()) }
-    var relatedLoading by remember(workId) { mutableStateOf(false) }
-    var relatedLoadingMore by remember(workId) { mutableStateOf(false) }
-    var relatedMoreErrorMessage by remember(workId) { mutableStateOf<String?>(null) }
-    var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
-    var externalLinkDialogVisible by remember { mutableStateOf(false) }
-
-    val dark = CouiTheme.isDark
-    val windowBackdrop = rememberCouiWindowBackdrop()
-    val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null
-    val bookmarkedIllusts by engagement.bookmarkedIllusts.collectAsState()
-    val bookmarkedNovels by engagement.bookmarkedNovels.collectAsState()
-    val followedAuthors by engagement.followedAuthors.collectAsState()
-    val isFavorite = bookmarkedIllusts[workId] ?: (detail?.bookmarkId != null)
-    val settingsState by settings.state.collectAsState()
-
-    fun handleCaptionLink(target: CaptionTarget) {
-        when (target) {
-            is CaptionTarget.Illust -> onOpenLinked("illust", target.id)
-            is CaptionTarget.Novel -> onOpenLinked("novel", target.id)
-            is CaptionTarget.User -> onOpenAuthor(target.id)
-            is CaptionTarget.External -> {
-                pendingExternalUrl = target.url
-                externalLinkDialogVisible = true
-            }
-        }
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        var leftForeground = false
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> leftForeground = true
-                Lifecycle.Event.ON_RESUME -> if (leftForeground) {
-                    leftForeground = false
-                    resumeTick++
-                }
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    fun requestReload() {
+        reloadKey++
     }
 
-    LaunchedEffect(engagement, workId, detail?.userId) {
-        engagement.events.collect { event ->
-            val currentWork = detail
-            when (event) {
-                is EngagementEvent.Succeeded -> {
-                    val matchesWork = event.kind == EngagementKind.ILLUST && event.id == workId
-                    if (matchesWork && currentWork != null) {
-                        val bid = if (event.active) engagement.bookmarkIdOf(workId, novel = false) else null
-                        val updated = currentWork.copy(bookmarkId = bid)
-                        detail = updated
-                        cache.put(workId, ArtworkCache.Entry(updated, pages))
-                        Toast.makeText(
-                            context,
-                            resources.getString(if (event.active) R.string.detail_favorited else R.string.detail_unfavorited),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                }
-
-                is EngagementEvent.Failed -> {
-                    val matchesWork = event.kind == EngagementKind.ILLUST && event.id == workId
-                    val matchesAuthor = event.kind == EngagementKind.FOLLOW && event.id == currentWork?.userId
-                    if (matchesWork || matchesAuthor) {
-                        Toast.makeText(
-                            context,
-                            event.reason?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.action_failed),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                }
-            }
+    private inline fun requireSignedIn(block: () -> Unit) {
+        if (settingsState.session == null) {
+            Toast.makeText(context, resources.getString(R.string.bookmarks_need_login), Toast.LENGTH_SHORT).show()
+        } else {
+            block()
         }
     }
 
-    LaunchedEffect(detail?.id, detail?.bookmarkId) {
-        val work = detail ?: return@LaunchedEffect
-        engagement.syncBookmark(
-            id = work.id,
-            novel = false,
-            bookmarkId = work.bookmarkId,
-            entry = FavoriteEntry(
-                id = work.id,
-                title = work.title,
-                thumbUrl = work.thumbUrl,
-                userName = work.userName,
-                userId = work.userId,
-                kind = "illust",
-                illustType = work.illustType,
-                savedAt = System.currentTimeMillis(),
-            ),
-        )
-    }
-
-    LaunchedEffect(workId, offlineRevision) {
-        val offline = downloadManager?.loadOfflineIllust(workId)
-        offlineRecord = offline
-        if (offline != null) {
-            val restoredPages = offline.resolvedPages()
-            if (detail == null) {
-                detail = offline.detail
-                pages = restoredPages
-                cache.put(workId, ArtworkCache.Entry(offline.detail, restoredPages))
-                error = null
-                loading = false
-            } else if (pages.isEmpty()) {
-                pages = restoredPages
-            }
-        }
-        offlineChecked = true
-    }
-
-    LaunchedEffect(workId, reloadKey) {
-        if (cached != null && reloadKey == 0) return@LaunchedEffect
-        val offline = downloadManager?.loadOfflineIllust(workId)
-        if (offline != null) {
-            offlineRecord = offline
-            val restoredPages = offline.resolvedPages()
-            if (detail == null) {
-                detail = offline.detail
-                pages = restoredPages
-                cache.put(workId, ArtworkCache.Entry(offline.detail, restoredPages))
-                error = null
-                loading = false
-            } else if (pages.isEmpty()) {
-                pages = restoredPages
-            }
-        }
-        offlineChecked = true
-        if (detail == null) {
-            loading = true
-            error = null
-        }
-        runCatching {
-            val loaded = api.illust(workId) ?: error(resources.getString(R.string.error_illust_not_found))
-            val loadedPages = api.illustPages(workId)
-            cache.put(workId, ArtworkCache.Entry(loaded, loadedPages))
-            loaded to loadedPages
-        }.onSuccess { (d, p) ->
-            detail = d
-            pages = p
-            error = null
-        }.onFailure { err ->
-            val fallbackOffline = offline ?: downloadManager?.loadOfflineIllust(workId)
-            if (fallbackOffline != null) {
-                val restoredPages = fallbackOffline.resolvedPages()
-                offlineRecord = fallbackOffline
-                if (detail == null) detail = fallbackOffline.detail
-                if (pages.isEmpty()) pages = restoredPages
-                cache.put(workId, ArtworkCache.Entry(detail ?: fallbackOffline.detail, pages))
-                error = null
-            } else if (detail == null) {
-                error = formatUiError(err, resources)
-            }
-        }
-        loading = false
-    }
-
-    // Silent status refresh on resume / cached entry so cloud changes sync back.
-    LaunchedEffect(workId, resumeTick) {
-        if (resumeTick == 0 && cached == null) return@LaunchedEffect
-        val fresh = runCatching { api.illust(workId) }.getOrNull() ?: return@LaunchedEffect
-        detail = fresh
-        cache.put(workId, ArtworkCache.Entry(fresh, pages))
-        engagement.syncBookmark(fresh.id, novel = false, bookmarkId = fresh.bookmarkId)
-    }
-
-    LaunchedEffect(detail?.userId, resumeTick) {
-        val currentWork = detail ?: return@LaunchedEffect
-        val uid = currentWork.userId
-        avatar = cache.avatar(uid) ?: currentWork.userAvatarUrl.takeIf { it.isNotEmpty() }
-        if (currentWork.authorNeighborWorks.isNotEmpty() && authorWorks.size <= 1) {
-            authorWorks = mergeCurrentIntoNeighbors(currentWork.authorNeighborWorks, currentWork)
-        }
-        runCatching { api.user(uid) }.getOrNull()?.let { u ->
-            engagement.syncFollow(uid, u.isFollowed)
-            if (avatar == null && u.avatarUrl.isNotEmpty()) {
-                cache.putAvatar(uid, u.avatarUrl)
-                avatar = u.avatarUrl
-            }
-        }
-        if (authorWorks.size < 5 && uid.isNotEmpty()) {
-            val fetched = runCatching { api.authorNeighborWorks(uid, workId, radius = 6) }.getOrNull()
-            if (!fetched.isNullOrEmpty() && fetched.size >= authorWorks.size) {
-                authorWorks = mergeCurrentIntoNeighbors(fetched, currentWork)
-            }
-        }
-    }
-
-    LaunchedEffect(workId, reloadKey) {
-        relatedLoading = true
-        relatedMoreErrorMessage = null
-        try {
-            val page = api.relatedIllustsInit(workId, limit = 18)
-            val seen = HashSet<String>().apply { add(workId) }
-            relatedWorks = page.items.filter { seen.add(it.id) }
-            relatedNextIds = page.nextIds.filter { it !in seen }
-        } catch (c: CancellationException) {
-            throw c
-        } catch (err: Throwable) {
-            if (relatedWorks.isEmpty()) {
-                relatedMoreErrorMessage = formatUiError(err, resources)
-            }
-        } finally {
-            relatedLoading = false
-        }
-    }
+    private fun IllustDetail.toFavoriteEntry(): FavoriteEntry = FavoriteEntry(
+        id = id,
+        title = title,
+        thumbUrl = thumbUrl,
+        userName = userName,
+        userId = userId,
+        kind = HistoryEntry.KIND_ILLUST,
+        illustType = illustType,
+        savedAt = System.currentTimeMillis(),
+    )
 
     fun toggleFollow() {
         val uid = detail?.userId ?: return
-        if (settingsState.session == null) {
-            Toast.makeText(context, resources.getString(R.string.bookmarks_need_login), Toast.LENGTH_SHORT).show()
-            return
+        requireSignedIn { engagement.toggleFollow(uid) }
+    }
+
+    fun followWithVisibility(makePrivate: Boolean) {
+        val uid = detail?.userId ?: return
+        requireSignedIn { engagement.followWithVisibility(uid, makePrivate) }
+    }
+
+    fun openFollowVisibilityPicker() {
+        if (detail?.userId.isNullOrEmpty()) return
+        requireSignedIn { followVisibilityDialogVisible = true }
+    }
+
+    fun toggleFavorite() {
+        val work = detail ?: return
+        requireSignedIn { engagement.toggleBookmark(work.toFavoriteEntry()) }
+    }
+
+    fun favoriteWithVisibility(makePrivate: Boolean) {
+        val work = detail ?: return
+        requireSignedIn { engagement.bookmarkWithVisibility(work.toFavoriteEntry(), makePrivate) }
+    }
+
+    fun openBookmarkVisibilityPicker() {
+        if (detail == null) return
+        requireSignedIn { bookmarkVisibilityDialogVisible = true }
+    }
+
+    fun toggleRelatedLike(item: SearchItem) {
+        requireSignedIn {
+            engagement.toggleBookmark(
+                entry = item.toFavoriteEntry(),
+                fallbackBookmarked = item.isBookmarked,
+            )
         }
-        engagement.toggleFollow(uid)
     }
 
-    val current = detail
-
-    // Record the visit so the history page has something to show.
-    LaunchedEffect(current?.id) {
-        val work = current ?: return@LaunchedEffect
-        settings.addHistory(
-            moe.huiguang.pixiv.data.model.HistoryEntry(
-                pid = work.id,
-                kind = moe.huiguang.pixiv.data.model.HistoryEntry.KIND_ILLUST,
-                title = work.title,
-                thumbUrl = work.thumbUrl,
-                at = System.currentTimeMillis(),
-                userName = work.userName,
-                illustType = work.illustType,
-                xRestrict = work.xRestrict,
-                aiType = work.aiType,
-                userId = work.userId,
-                tags = work.tags,
-                isBookmarked = isFavorite,
-                bookmarkCount = work.bookmarkCount,
-            ),
-        )
-    }
-
-    LaunchedEffect(current?.id, isFavorite) {
-        val id = current?.id ?: return@LaunchedEffect
-        settings.updateHistoryBookmark(
-            pid = id,
-            kind = moe.huiguang.pixiv.data.model.HistoryEntry.KIND_ILLUST,
-            bookmarked = isFavorite,
-        )
+    fun toggleBlockedTag(tag: String) {
+        toggleBlockedTagWithToast(context, resources, settings, tag)
     }
 
     fun downloadAll() {
-        val work = current ?: return
+        val work = detail ?: return
         val targets = pages.ifEmpty {
             listOf(IllustPage(work.previewUrl, work.originalUrl, work.width, work.height))
         }
@@ -521,28 +366,368 @@ fun DetailScreen(
         }
     }
 
-    fun toggleFavorite() {
-        val work = current ?: return
-        if (settingsState.session == null) {
-            Toast.makeText(context, resources.getString(R.string.bookmarks_need_login), Toast.LENGTH_SHORT).show()
-            return
+    internal suspend fun loadMoreRelated(batch: List<String>) {
+        if (batch.isEmpty()) return
+        relatedLoadingMore = true
+        relatedMoreErrorMessage = null
+        try {
+            val fresh = api.relatedIllustsByIds(batch)
+            val known = relatedWorks.mapTo(HashSet()) { it.id }.apply { add(workId) }
+            relatedWorks = relatedWorks + fresh.filter { known.add(it.id) }
+            relatedNextIds = relatedNextIds.drop(batch.size)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (err: Throwable) {
+            relatedMoreErrorMessage = formatUiError(err, resources)
+        } finally {
+            relatedLoadingMore = false
         }
-        val entry = FavoriteEntry(
+    }
+}
+
+/**
+ * Remembers and drives data loading, offline restoration, history recording, and engagement sync
+ * for an illustration or manga work.
+ */
+@Composable
+fun rememberArtworkDetailController(
+    workId: String,
+    api: PixivApi,
+    cache: ArtworkCache,
+    downloads: ImageDownloader,
+    downloadManager: DownloadManager?,
+    engagement: EngagementRepository,
+    settings: SettingsStore,
+): ArtworkDetailController {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val cached = remember(workId) { cache.get(workId) }
+    val controller = remember(workId, api, cache, downloads, downloadManager, engagement, settings) {
+        ArtworkDetailController(
+            workId = workId,
+            context = context,
+            resources = resources,
+            scope = scope,
+            downloads = downloads,
+            downloadManager = downloadManager,
+            engagement = engagement,
+            api = api,
+            settings = settings,
+        ).apply {
+            detail = cached?.detail
+            pages = cached?.pages ?: emptyList()
+            loading = cached == null
+            authorWorks = cached?.detail?.let { mergeCurrentIntoNeighbors(it.authorNeighborWorks, it) } ?: emptyList()
+        }
+    }
+
+    val offlineRevision = downloadManager?.offlineRevision?.collectAsState()?.value ?: 0
+    var resumeTick by remember { mutableIntStateOf(0) }
+    val bookmarkedIllusts by engagement.bookmarkedIllusts.collectAsState()
+    val bookmarkedNovels by engagement.bookmarkedNovels.collectAsState()
+    val bookmarkedIllustPrivate by engagement.bookmarkedIllustPrivate.collectAsState()
+    val followedAuthors by engagement.followedAuthors.collectAsState()
+    val followedPrivate by engagement.followedPrivate.collectAsState()
+    val settingsState by settings.state.collectAsState()
+
+    controller.isFavorite = bookmarkedIllusts[workId] ?: (controller.detail?.bookmarkId != null)
+    controller.isFavoritePrivate = if (controller.isFavorite) {
+        bookmarkedIllustPrivate[workId] ?: controller.detail?.isBookmarkPrivate
+    } else {
+        null
+    }
+    controller.bookmarkedIllusts = bookmarkedIllusts
+    controller.bookmarkedNovels = bookmarkedNovels
+    controller.followedAuthors = followedAuthors
+    controller.followedPrivate = followedPrivate
+    controller.settingsState = settingsState
+
+    DisposableEffect(lifecycleOwner) {
+        var leftForeground = false
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> leftForeground = true
+                Lifecycle.Event.ON_RESUME -> if (leftForeground) {
+                    leftForeground = false
+                    resumeTick++
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(engagement, workId, controller.detail?.userId) {
+        engagement.events.collect { event ->
+            val currentWork = controller.detail
+            when (event) {
+                is EngagementEvent.Succeeded -> {
+                    val matchesWork = event.kind == EngagementKind.ILLUST && event.id == workId
+                    if (matchesWork && currentWork != null) {
+                        val bid = if (event.active) engagement.bookmarkIdOf(workId, novel = false) else null
+                        val updated = currentWork.copy(
+                            bookmarkId = bid,
+                            isBookmarkPrivate = if (event.active) {
+                                engagement.bookmarkPrivacyOf(workId, novel = false)
+                            } else {
+                                null
+                            },
+                        )
+                        controller.detail = updated
+                        cache.put(workId, ArtworkCache.Entry(updated, controller.pages))
+                        val toastRes = when {
+                            !event.active -> R.string.detail_unfavorited
+                            updated.isBookmarkPrivate == true -> R.string.detail_favorited_private
+                            else -> R.string.detail_favorited
+                        }
+                        Toast.makeText(
+                            context,
+                            resources.getString(toastRes),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+
+                is EngagementEvent.Failed -> {
+                    val matchesWork = event.kind == EngagementKind.ILLUST && event.id == workId
+                    val matchesAuthor = event.kind == EngagementKind.FOLLOW && event.id == currentWork?.userId
+                    if (matchesWork || matchesAuthor) {
+                        Toast.makeText(
+                            context,
+                            event.reason?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.action_failed),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(controller.detail?.id, controller.detail?.bookmarkId, controller.detail?.isBookmarkPrivate) {
+        val work = controller.detail ?: return@LaunchedEffect
+        engagement.syncBookmark(
             id = work.id,
-            title = work.title,
-            thumbUrl = work.thumbUrl,
-            userName = work.userName,
-            userId = work.userId,
-            kind = "illust",
-            illustType = work.illustType,
-            savedAt = System.currentTimeMillis(),
+            novel = false,
+            bookmarkId = work.bookmarkId,
+            entry = FavoriteEntry(
+                id = work.id,
+                title = work.title,
+                thumbUrl = work.thumbUrl,
+                userName = work.userName,
+                userId = work.userId,
+                kind = "illust",
+                illustType = work.illustType,
+                savedAt = System.currentTimeMillis(),
+            ),
+            isPrivate = work.isBookmarkPrivate,
         )
-        engagement.toggleBookmark(entry)
+    }
+
+    LaunchedEffect(workId, offlineRevision) {
+        val offline = downloadManager?.loadOfflineIllust(workId)
+        controller.offlineRecord = offline
+        if (offline != null) {
+            val restoredPages = offline.resolvedPages()
+            if (controller.detail == null) {
+                controller.detail = offline.detail
+                controller.pages = restoredPages
+                cache.put(workId, ArtworkCache.Entry(offline.detail, restoredPages))
+                controller.error = null
+                controller.loading = false
+            } else if (controller.pages.isEmpty()) {
+                controller.pages = restoredPages
+            }
+        }
+        controller.offlineChecked = true
+    }
+
+    LaunchedEffect(workId, controller.reloadKey) {
+        if (cached != null && controller.reloadKey == 0) return@LaunchedEffect
+        val offline = downloadManager?.loadOfflineIllust(workId)
+        if (offline != null) {
+            controller.offlineRecord = offline
+            val restoredPages = offline.resolvedPages()
+            if (controller.detail == null) {
+                controller.detail = offline.detail
+                controller.pages = restoredPages
+                cache.put(workId, ArtworkCache.Entry(offline.detail, restoredPages))
+                controller.error = null
+                controller.loading = false
+            } else if (controller.pages.isEmpty()) {
+                controller.pages = restoredPages
+            }
+        }
+        controller.offlineChecked = true
+        if (controller.detail == null) {
+            controller.loading = true
+            controller.error = null
+        }
+        runCatching {
+            val loaded = api.illust(workId) ?: error(resources.getString(R.string.error_illust_not_found))
+            val loadedPages = api.illustPages(workId)
+            cache.put(workId, ArtworkCache.Entry(loaded, loadedPages))
+            loaded to loadedPages
+        }.onSuccess { (d, p) ->
+            controller.detail = d
+            controller.pages = p
+            controller.error = null
+        }.onFailure { err ->
+            val fallbackOffline = offline ?: downloadManager?.loadOfflineIllust(workId)
+            if (fallbackOffline != null) {
+                val restoredPages = fallbackOffline.resolvedPages()
+                controller.offlineRecord = fallbackOffline
+                if (controller.detail == null) controller.detail = fallbackOffline.detail
+                if (controller.pages.isEmpty()) controller.pages = restoredPages
+                cache.put(workId, ArtworkCache.Entry(controller.detail ?: fallbackOffline.detail, controller.pages))
+                controller.error = null
+            } else if (controller.detail == null) {
+                controller.error = formatUiError(err, resources)
+            }
+        }
+        controller.loading = false
+    }
+
+    LaunchedEffect(workId, resumeTick) {
+        if (resumeTick == 0 && cached == null) return@LaunchedEffect
+        val fresh = runCatching { api.illust(workId) }.getOrNull() ?: return@LaunchedEffect
+        controller.detail = fresh
+        cache.put(workId, ArtworkCache.Entry(fresh, controller.pages))
+        engagement.syncBookmark(
+            id = fresh.id,
+            novel = false,
+            bookmarkId = fresh.bookmarkId,
+            isPrivate = fresh.isBookmarkPrivate,
+        )
+    }
+
+    LaunchedEffect(controller.detail?.userId, resumeTick) {
+        val currentWork = controller.detail ?: return@LaunchedEffect
+        val uid = currentWork.userId
+        controller.avatar = cache.avatar(uid) ?: currentWork.userAvatarUrl.takeIf { it.isNotEmpty() }
+        if (currentWork.authorNeighborWorks.isNotEmpty() && controller.authorWorks.size <= 1) {
+            controller.authorWorks = mergeCurrentIntoNeighbors(currentWork.authorNeighborWorks, currentWork)
+        }
+        runCatching { api.user(uid) }.getOrNull()?.let { u ->
+            engagement.syncFollow(uid, u.isFollowed)
+            if (controller.avatar == null && u.avatarUrl.isNotEmpty()) {
+                cache.putAvatar(uid, u.avatarUrl)
+                controller.avatar = u.avatarUrl
+            }
+        }
+        if (controller.authorWorks.size < 5 && uid.isNotEmpty()) {
+            val fetched = runCatching { api.authorNeighborWorks(uid, workId, radius = 6) }.getOrNull()
+            if (!fetched.isNullOrEmpty() && fetched.size >= controller.authorWorks.size) {
+                controller.authorWorks = mergeCurrentIntoNeighbors(fetched, currentWork)
+            }
+        }
+    }
+
+    LaunchedEffect(workId, controller.reloadKey) {
+        controller.relatedLoading = true
+        controller.relatedMoreErrorMessage = null
+        try {
+            val page = api.relatedIllustsInit(workId, limit = 18)
+            val seen = HashSet<String>().apply { add(workId) }
+            controller.relatedWorks = page.items.filter { seen.add(it.id) }
+            controller.relatedNextIds = page.nextIds.filter { it !in seen }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (err: Throwable) {
+            if (controller.relatedWorks.isEmpty()) {
+                controller.relatedMoreErrorMessage = formatUiError(err, resources)
+            }
+        } finally {
+            controller.relatedLoading = false
+        }
+    }
+
+    LaunchedEffect(controller.detail?.id) {
+        val work = controller.detail ?: return@LaunchedEffect
+        settings.addHistory(
+            HistoryEntry(
+                pid = work.id,
+                kind = HistoryEntry.KIND_ILLUST,
+                title = work.title,
+                thumbUrl = work.thumbUrl,
+                at = System.currentTimeMillis(),
+                userName = work.userName,
+                illustType = work.illustType,
+                xRestrict = work.xRestrict,
+                aiType = work.aiType,
+                userId = work.userId,
+                tags = work.tags,
+                isBookmarked = controller.isFavorite,
+                bookmarkCount = work.bookmarkCount,
+            ),
+        )
+    }
+
+    LaunchedEffect(controller.detail?.id, controller.isFavorite) {
+        val id = controller.detail?.id ?: return@LaunchedEffect
+        settings.updateHistoryBookmark(
+            pid = id,
+            kind = HistoryEntry.KIND_ILLUST,
+            bookmarked = controller.isFavorite,
+        )
+    }
+
+    return controller
+}
+
+/**
+ * Shared scaffold for both illustration/ugoira and manga detail pages.
+ *
+ * Order follows the agreed reading flow: cover -> type/PID -> author -> compact stats ->
+ * caption -> optional type-specific extras -> series/linked works -> tags ->
+ * author's other works -> related waterfall.
+ */
+@Composable
+fun ArtworkDetailScaffold(
+    controller: ArtworkDetailController,
+    kind: ArtworkDetailKind,
+    api: PixivApi,
+    onBack: () -> Unit,
+    onOpenViewer: (Int) -> Unit,
+    onOpenAuthor: (String) -> Unit,
+    onOpenSeries: (String, String) -> Unit,
+    onOpenLinked: (String, String) -> Unit,
+    onSearchTag: (String) -> Unit,
+    onOpenAsNovel: (String) -> Unit,
+    primaryViewIcon: @Composable (IllustDetail, List<IllustPage>) -> ImageVector = { _, _ -> LucideThin.Maximize2 },
+    primaryViewDescription: @Composable (IllustDetail, List<IllustPage>) -> String = { _, _ ->
+        stringResource(R.string.detail_action_view_image)
+    },
+    afterMetadataContent: (@Composable (IllustDetail, List<IllustPage>, Int) -> Unit)? = null,
+) {
+    val colors = CouiPageDefaults.themeColors()
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    val dark = CouiTheme.isDark
+    val windowBackdrop = rememberCouiWindowBackdrop()
+    val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null
+    val current = controller.detail
+    val pages = controller.pages
+    val settingsState = controller.settingsState
+
+    fun handleCaptionLink(target: CaptionTarget) {
+        when (target) {
+            is CaptionTarget.Illust -> onOpenLinked(kind.routeKind, target.id)
+            is CaptionTarget.Novel -> onOpenLinked("novel", target.id)
+            is CaptionTarget.User -> onOpenAuthor(target.id)
+            is CaptionTarget.External -> {
+                controller.pendingExternalUrl = target.url
+                controller.externalLinkDialogVisible = true
+            }
+        }
     }
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val detailPhase = when {
-        current == null && loading -> 0
+        current == null && controller.loading -> 0
         current == null -> 1
         else -> 2
     }
@@ -568,12 +753,12 @@ fun DetailScreen(
                 0 -> DetailSkeleton(topPadding = statusTop + 52.dp + 8.dp)
 
                 1 -> RetryErrorState(
-                    error = error,
-                    onRetry = { reloadKey++ },
+                    error = controller.error,
+                    onRetry = { controller.requestReload() },
                     backdrop = errorBackdrop,
                     extraAction = {
                         Spacer(Modifier.height(12.dp))
-                        Box(Modifier.clickable { onOpenAsNovel(workId) }) {
+                        Box(Modifier.clickable { onOpenAsNovel(controller.workId) }) {
                             Text(
                                 text = stringResource(R.string.detail_try_novel),
                                 kind = CouiTextKind.ItemSummary,
@@ -586,8 +771,7 @@ fun DetailScreen(
                 else -> {
                     val workDetail = current ?: return@Crossfade
                     val backdrop = rememberCouiBackdrop()
-                    // Flat sibling source for the stats capsule; it must not sample
-                    // the scrolling content that hosts it.
+                    // Flat sibling source for static capsules inside the scrolling surface.
                     val staticBackdrop = rememberCouiBackdrop()
                     val effectDark = isDarkBackdrop(colors.background)
                     val gridState = rememberLazyStaggeredGridState()
@@ -595,34 +779,34 @@ fun DetailScreen(
                     val density = LocalDensity.current
                     val statusTopPx = with(density) { statusTop.toPx() }
                     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                    var currentCoverPage by rememberSaveable(workId) { mutableIntStateOf(0) }
+                    var currentCoverPage by rememberSaveable(controller.workId) { mutableIntStateOf(0) }
                     val isExpanded = rememberIsLandscapeSplit()
                     val singlePaneColumns = rememberAdaptiveGridColumns()
                     val rightPaneColumns = if (isExpanded) 2 else singlePaneColumns
                     val favoriteColor = if (effectDark) CouiColor.Night.RED else CouiColor.Day.RED
                     val contentFilter = settingsState.contentFilter
-                    val visibleAuthorWorks = remember(authorWorks, contentFilter) {
-                        authorWorks.filter {
-                            it.id == workDetail.id || !contentFilter.shouldHide(it.xRestrict, it.aiType)
+                    val visibleAuthorWorks = remember(controller.authorWorks, contentFilter) {
+                        controller.authorWorks.filter {
+                            it.id == workDetail.id || !contentFilter.shouldHide(it.xRestrict, it.aiType, it.tags)
                         }
                     }
-                    val visibleRelatedWorks = remember(relatedWorks, contentFilter) {
-                        relatedWorks.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType) }
+                    val visibleRelatedWorks = remember(controller.relatedWorks, contentFilter) {
+                        controller.relatedWorks.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType, it.tags) }
                     }
-                    var pastOtherWorks by remember(workId) { mutableStateOf(false) }
-                    var scrollTopActive by remember(workId) { mutableStateOf(false) }
-                    var autoScrollingToTop by remember(workId) { mutableStateOf(false) }
-                    var lastExpandedMode by remember(workId) { mutableStateOf(DetailPrimaryMode.VIEW_IMAGE) }
+                    var pastOtherWorks by remember(controller.workId) { mutableStateOf(false) }
+                    var scrollTopActive by remember(controller.workId) { mutableStateOf(false) }
+                    var autoScrollingToTop by remember(controller.workId) { mutableStateOf(false) }
+                    var lastExpandedMode by remember(controller.workId) { mutableStateOf(DetailPrimaryMode.VIEW_IMAGE) }
                     val defaultHeaderHeightPx = with(density) { (if (isExpanded) 480.dp else 1100.dp).toPx() }
                     val defaultOtherWorksHeightPx = with(density) { 180.dp.toPx() }
-                    val knownHeaderHeightPx = remember(workId, isExpanded) { floatArrayOf(defaultHeaderHeightPx) }
-                    val knownOtherWorksHeightPx = remember(workId, isExpanded) { floatArrayOf(defaultOtherWorksHeightPx) }
+                    val knownHeaderHeightPx = remember(controller.workId, isExpanded) { floatArrayOf(defaultHeaderHeightPx) }
+                    val knownOtherWorksHeightPx = remember(controller.workId, isExpanded) { floatArrayOf(defaultOtherWorksHeightPx) }
 
                     val scrollAnchorState by remember(
                         gridState,
                         visibleAuthorWorks.size,
                         visibleRelatedWorks.size,
-                        relatedLoading,
+                        controller.relatedLoading,
                         rightPaneColumns,
                         statusTopPx,
                     ) {
@@ -661,7 +845,7 @@ fun DetailScreen(
                             }
                             val firstRelLayoutIndex = 1 +
                                 (if (hasAuthorOtherWorks) 1 else 0) +
-                                (if (visibleRelatedWorks.isNotEmpty() || relatedLoading) 1 else 0)
+                                (if (visibleRelatedWorks.isNotEmpty() || controller.relatedLoading) 1 else 0)
                             val leftRelItem = visible
                                 .filter { it.key.toString().startsWith("rel-") && it.lane == 0 }
                                 .minByOrNull { it.offset.y }
@@ -716,12 +900,11 @@ fun DetailScreen(
                     val primaryVisible = targetPrimaryMode != DetailPrimaryMode.HIDDEN
                     val displayPrimaryMode = if (primaryVisible) targetPrimaryMode else lastExpandedMode
 
-                    val latestRelatedLoading by rememberUpdatedState(relatedLoading)
-                    val latestRelatedLoadingMore by rememberUpdatedState(relatedLoadingMore)
-                    val latestRelatedMoreError by rememberUpdatedState(relatedMoreErrorMessage != null)
-                    val latestRelatedNextIds by rememberUpdatedState(relatedNextIds)
-                    val latestRelatedWorks by rememberUpdatedState(relatedWorks)
-                    LaunchedEffect(gridState, workId) {
+                    val latestRelatedLoading by rememberUpdatedState(controller.relatedLoading)
+                    val latestRelatedLoadingMore by rememberUpdatedState(controller.relatedLoadingMore)
+                    val latestRelatedMoreError by rememberUpdatedState(controller.relatedMoreErrorMessage != null)
+                    val latestRelatedNextIds by rememberUpdatedState(controller.relatedNextIds)
+                    LaunchedEffect(gridState, controller.workId) {
                         snapshotFlow {
                             val ids = latestRelatedNextIds
                             if (latestRelatedLoading || latestRelatedLoadingMore || latestRelatedMoreError || ids.isEmpty()) {
@@ -736,22 +919,7 @@ fun DetailScreen(
                             .distinctUntilChanged()
                             .filter { it }
                             .collect {
-                                val batch = latestRelatedNextIds.take(18)
-                                if (batch.isEmpty()) return@collect
-                                relatedLoadingMore = true
-                                relatedMoreErrorMessage = null
-                                try {
-                                    val fresh = api.relatedIllustsByIds(batch)
-                                    val known = latestRelatedWorks.mapTo(HashSet()) { it.id }.apply { add(workId) }
-                                    relatedWorks = latestRelatedWorks + fresh.filter { known.add(it.id) }
-                                    relatedNextIds = latestRelatedNextIds.drop(batch.size)
-                                } catch (c: CancellationException) {
-                                    throw c
-                                } catch (err: Throwable) {
-                                    relatedMoreErrorMessage = formatUiError(err, resources)
-                                } finally {
-                                    relatedLoadingMore = false
-                                }
+                                controller.loadMoreRelated(latestRelatedNextIds.take(18))
                             }
                     }
 
@@ -761,7 +929,7 @@ fun DetailScreen(
                             .couiBackdrop(staticBackdrop)
                             .background(colors.background),
                     )
-                    val localPageUris = offlineRecord?.localPageUris.orEmpty()
+                    val localPageUris = controller.offlineRecord?.localPageUris.orEmpty()
                     val expectedTotalPages = maxOf(pages.size, workDetail.pageCount, 1)
                     val isWorkDownloaded = localPageUris.isNotEmpty() && localPageUris.size >= expectedTotalPages
 
@@ -784,14 +952,12 @@ fun DetailScreen(
                                 CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else 640.dp) {
                                     Column(Modifier.fillMaxWidth()) {
                                         if (includeCoverInGrid) {
-                                            // Leave the status bar and the 52dp top bar clear, so the
-                                            // cover starts below the two floating buttons.
                                             Spacer(Modifier.height(statusTop + 52.dp + 8.dp))
                                             CoverPager(
                                                 detail = workDetail,
                                                 pages = pages,
                                                 localPageUris = localPageUris,
-                                                offlineReady = offlineChecked,
+                                                offlineReady = controller.offlineChecked,
                                                 detailQuality = settingsState.detailQuality,
                                                 colors = colors,
                                                 backdrop = staticBackdrop,
@@ -802,17 +968,15 @@ fun DetailScreen(
                                             Spacer(Modifier.height(14.dp))
                                         }
                                         Column(Modifier.padding(horizontal = 4.dp)) {
-                                            // 1. work type + PID + publish date
                                             WorkMetaHeader(
-                                                typeLabel = typeLabel(current.illustType),
-                                                id = current.id,
-                                                createDate = current.createDate,
+                                                typeLabel = detailTypeLabel(workDetail.illustType),
+                                                id = workDetail.id,
+                                                createDate = workDetail.createDate,
                                             )
                                             Spacer(Modifier.height(8.dp))
 
-                                            // 2. title
                                             BasicText(
-                                                text = current.title.ifBlank { stringResource(R.string.untitled_work) },
+                                                text = workDetail.title.ifBlank { stringResource(R.string.untitled_work) },
                                                 style = TextStyle(
                                                     color = colors.title,
                                                     fontSize = 20.sp,
@@ -822,66 +986,68 @@ fun DetailScreen(
                                             )
                                             Spacer(Modifier.height(12.dp))
 
-                                            // 3. author
                                             AuthorRow(
-                                                detail = current,
-                                                avatar = avatar,
+                                                detail = workDetail,
+                                                avatar = controller.avatar,
                                                 colors = colors,
-                                                isFollowed = followedAuthors[current.userId] == true,
+                                                isFollowed = controller.followedAuthors[workDetail.userId] == true,
+                                                isFollowedPrivate = controller.followedPrivate[workDetail.userId] == true,
                                                 backdrop = staticBackdrop,
                                                 dark = effectDark,
-                                                onToggleFollow = { toggleFollow() },
-                                                onClick = { onOpenAuthor(current.userId) },
+                                                onToggleFollow = controller::toggleFollow,
+                                                onFollowLongClick = controller::openFollowVisibilityPicker,
+                                                onClick = { onOpenAuthor(workDetail.userId) },
                                             )
                                             Spacer(Modifier.height(12.dp))
 
-                                            // 4. stats capsule (read-only segmented look)
                                             StatCapsule(
                                                 stats = listOf(
-                                                    StatValue(number(current.viewCount), stringResource(R.string.detail_views)),
-                                                    StatValue(number(current.bookmarkCount), stringResource(R.string.detail_bookmarks)),
-                                                    StatValue(number(current.likeCount), stringResource(R.string.detail_likes)),
+                                                    StatValue(formatCount(workDetail.viewCount), stringResource(R.string.detail_views)),
+                                                    StatValue(formatCount(workDetail.bookmarkCount), stringResource(R.string.detail_bookmarks)),
+                                                    StatValue(formatCount(workDetail.likeCount), stringResource(R.string.detail_likes)),
                                                 ),
                                                 backdrop = staticBackdrop,
                                                 dark = effectDark,
                                             )
-                                            // 5. caption with clickable internal & external links
-                                            val description = remember(current.description) {
-                                                plainCaption(current.description)
+
+                                            afterMetadataContent?.invoke(workDetail, pages, currentCoverPage)
+
+                                            val description = remember(workDetail.description) {
+                                                plainCaption(workDetail.description)
                                             }
                                             if (description.isNotEmpty()) {
                                                 Spacer(Modifier.height(12.dp))
                                                 IntroCard(
                                                     text = description,
                                                     colors = colors,
-                                                    rawHtml = current.description,
+                                                    rawHtml = workDetail.description,
                                                     onInternalLink = ::handleCaptionLink,
                                                     onExternalLink = { url ->
-                                                        pendingExternalUrl = url
-                                                        externalLinkDialogVisible = true
+                                                        controller.pendingExternalUrl = url
+                                                        controller.externalLinkDialogVisible = true
                                                     },
                                                 )
                                             }
                                         }
 
-                                        current.series?.let { series ->
+                                        workDetail.series?.let { series ->
                                             Spacer(Modifier.height(16.dp))
                                             SeriesSection(
                                                 series = series,
-                                                currentId = current.id,
+                                                currentId = workDetail.id,
                                                 isNovel = false,
                                                 api = api,
-                                                onOpenWork = { id -> onOpenLinked("illust", id) },
-                                                onOpenSeries = { onOpenSeries(series.seriesId, current.id) },
+                                                onOpenWork = { id -> onOpenLinked(kind.routeKind, id) },
+                                                onOpenSeries = { onOpenSeries(series.seriesId, workDetail.id) },
                                                 insetInGrid = true,
                                             )
                                         }
 
                                         LinkedWorksSection(
-                                            descriptionHtml = current.description,
-                                            currentKind = "illust",
-                                            currentId = current.id,
-                                            series = current.series,
+                                            descriptionHtml = workDetail.description,
+                                            currentKind = kind.routeKind,
+                                            currentId = workDetail.id,
+                                            series = workDetail.series,
                                             api = api,
                                             onOpen = { work -> onOpenLinked(work.kind, work.id) },
                                             onOpenAuthor = onOpenAuthor,
@@ -889,12 +1055,12 @@ fun DetailScreen(
                                             cardHorizontalPadding = 0.dp,
                                         )
 
-                                        // 6. tags, wrapped
-                                        val tagChips = remember(current.xRestrict, current.aiType, current.tags) {
-                                            moe.huiguang.pixiv.design.components.buildWorkTagChips(
-                                                xRestrict = current.xRestrict,
-                                                aiType = current.aiType,
-                                                tags = current.tags,
+                                        val tagChips = remember(workDetail.xRestrict, workDetail.aiType, workDetail.tags, settingsState.blockedTags) {
+                                            buildWorkTagChips(
+                                                xRestrict = workDetail.xRestrict,
+                                                aiType = workDetail.aiType,
+                                                tags = workDetail.tags,
+                                                blockedTags = settingsState.blockedTags,
                                             )
                                         }
                                         if (tagChips.isNotEmpty()) {
@@ -913,12 +1079,11 @@ fun DetailScreen(
                                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
                                                 tagChips.forEach { chip ->
-                                                    val tintPair = chip.badgeKind?.let {
-                                                        moe.huiguang.pixiv.design.components.contentTagColors(it, dark)
-                                                    }
+                                                    val tintPair = chip.badgeKind?.let { contentTagColors(it, dark) }
                                                     TagButton(
                                                         text = chip.label,
                                                         onClick = { onSearchTag(chip.searchTag) },
+                                                        onLongClick = { controller.toggleBlockedTag(chip.searchTag) },
                                                         backdrop = staticBackdrop,
                                                         colored = tintPair?.first,
                                                         textColor = tintPair?.second,
@@ -930,7 +1095,6 @@ fun DetailScreen(
                                 }
                             }
 
-                            // 7. author's neighboring works (3-card horizontal carousel centered on current)
                             if (visibleAuthorWorks.size > 1) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "author-other-works") {
                                     CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else 640.dp) {
@@ -943,17 +1107,14 @@ fun DetailScreen(
                                             )
                                             AuthorOtherWorksRow(
                                                 items = visibleAuthorWorks,
-                                                currentId = current.id,
+                                                currentId = workDetail.id,
                                                 contentFilter = contentFilter,
                                                 imageQuality = settingsState.waterfallQuality,
                                                 dark = dark,
                                                 colors = colors,
                                                 onOpenWork = { item ->
-                                                    if (item.id != current.id) {
-                                                        onOpenLinked(
-                                                            if (item.category == SearchCategory.NOVEL) "novel" else "illust",
-                                                            item.id,
-                                                        )
+                                                    if (item.id != workDetail.id) {
+                                                        onOpenLinked(detailKindFor(item.category), item.id)
                                                     }
                                                 },
                                             )
@@ -962,8 +1123,7 @@ fun DetailScreen(
                                 }
                             }
 
-                            // 8. related works waterfall
-                            if (visibleRelatedWorks.isNotEmpty() || relatedLoading) {
+                            if (visibleRelatedWorks.isNotEmpty() || controller.relatedLoading) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "related-works-header") {
                                     Box(
                                         modifier = Modifier.fillMaxWidth(),
@@ -979,7 +1139,7 @@ fun DetailScreen(
                                 }
                             }
 
-                            if (relatedLoading && visibleRelatedWorks.isEmpty()) {
+                            if (controller.relatedLoading && visibleRelatedWorks.isEmpty()) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "related-loading") {
                                     Box(
                                         Modifier
@@ -1002,8 +1162,8 @@ fun DetailScreen(
                                 ) { item ->
                                     val (liked, likeCount) = resolveCardLikeState(
                                         item = item,
-                                        bookmarkedIllusts = bookmarkedIllusts,
-                                        bookmarkedNovels = bookmarkedNovels,
+                                        bookmarkedIllusts = controller.bookmarkedIllusts,
+                                        bookmarkedNovels = controller.bookmarkedNovels,
                                     )
                                     ArtworkCard(
                                         item = item,
@@ -1013,37 +1173,19 @@ fun DetailScreen(
                                         dark = dark,
                                         isLiked = liked,
                                         likeCount = likeCount,
-                                        onToggleLike = {
-                                            if (settingsState.session == null) {
-                                                Toast.makeText(
-                                                    context,
-                                                    resources.getString(R.string.bookmarks_need_login),
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                            } else {
-                                                engagement.toggleBookmark(
-                                                    entry = item.toFavoriteEntry(),
-                                                    fallbackBookmarked = item.isBookmarked,
-                                                )
-                                            }
-                                        },
-                                        onClick = {
-                                            onOpenLinked(
-                                                if (item.category == SearchCategory.NOVEL) "novel" else "illust",
-                                                item.id,
-                                            )
-                                        },
+                                        onToggleLike = { controller.toggleRelatedLike(item) },
+                                        onClick = { onOpenLinked(detailKindFor(item.category), item.id) },
                                     )
                                 }
                                 item(span = StaggeredGridItemSpan.FullLine, key = "related-footer") {
-                                    val errMessage = relatedMoreErrorMessage
-                                    if (errMessage != null && !relatedLoadingMore) {
+                                    val errMessage = controller.relatedMoreErrorMessage
+                                    if (errMessage != null && !controller.relatedLoadingMore) {
                                         RetryErrorState(
                                             error = errMessage,
                                             onRetry = {
-                                                relatedMoreErrorMessage = null
-                                                if (relatedWorks.isEmpty() && relatedNextIds.isEmpty()) {
-                                                    reloadKey++
+                                                controller.relatedMoreErrorMessage = null
+                                                if (controller.relatedWorks.isEmpty() && controller.relatedNextIds.isEmpty()) {
+                                                    controller.requestReload()
                                                 }
                                             },
                                             backdrop = staticBackdrop,
@@ -1058,8 +1200,9 @@ fun DetailScreen(
                                         ) {
                                             Text(
                                                 text = when {
-                                                    relatedLoadingMore -> stringResource(R.string.search_loading)
-                                                    relatedNextIds.isEmpty() && visibleRelatedWorks.isNotEmpty() -> stringResource(R.string.search_end)
+                                                    controller.relatedLoadingMore -> stringResource(R.string.search_loading)
+                                                    controller.relatedNextIds.isEmpty() && visibleRelatedWorks.isNotEmpty() ->
+                                                        stringResource(R.string.search_end)
                                                     else -> ""
                                                 },
                                                 kind = CouiTextKind.ItemSummary,
@@ -1096,7 +1239,7 @@ fun DetailScreen(
                                         detail = workDetail,
                                         pages = pages,
                                         localPageUris = localPageUris,
-                                        offlineReady = offlineChecked,
+                                        offlineReady = controller.offlineChecked,
                                         detailQuality = settingsState.detailQuality,
                                         colors = colors,
                                         backdrop = staticBackdrop,
@@ -1119,176 +1262,249 @@ fun DetailScreen(
                         }
                     }
 
-                val workUrl = PixivApi.PAGE_URL + current.id
-                val shareText = ShareFormatter.formatWork(
-                    template = settingsState.workShareFormat,
-                    title = current.title,
-                    userName = current.userName,
-                    userId = current.userId,
-                    illustId = current.id,
-                    url = workUrl,
-                    tags = current.tags,
-                    fallbackTemplate = stringResource(R.string.share_format_default_work),
-                )
-                DetailTopBar(
-                    backdrop = backdrop,
-                    effectDark = effectDark,
-                    title = current.title,
-                    isFavorite = isFavorite,
-                    isDownloaded = isWorkDownloaded,
-                    backgroundColor = colors.background,
-                    onBack = onBack,
-                    onToggleFavorite = { toggleFavorite() },
-                    onDownload = { downloadAll() },
-                    onOpenBrowser = {
-                        openExternalUrl(context, workUrl)
-                    },
-                    onCopyLink = {
-                        val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("pixiv", workUrl))
-                        Toast.makeText(context, resources.getString(R.string.detail_link_copied), Toast.LENGTH_SHORT).show()
-                    },
-                    onShare = {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, shareText)
-                        }
-                        context.startActivity(Intent.createChooser(send, null))
-                    },
-                )
-
-                val actionNavBar: @Composable BoxScope.() -> Unit = {
-                    DetailActionBar(
-                        backdrop = backdrop,
-                        dark = effectDark,
-                        primaryOnLeft = settingsState.leftHanded,
-                        items = listOf(
-                            DetailActionItem(
-                                label = stringResource(
-                                    if (isWorkDownloaded) R.string.detail_action_downloaded else R.string.detail_action_download,
-                                ),
-                                icon = if (isWorkDownloaded) LucideThin.Check else LucideThin.Download,
-                                iconTint = if (isWorkDownloaded) colors.accent else null,
-                                onClick = { downloadAll() },
-                            ),
-                            DetailActionItem(
-                                label = stringResource(
-                                    if (isFavorite) R.string.detail_favorited_short else R.string.detail_favorite,
-                                ),
-                                icon = if (isFavorite) CouiIcons.Filled.Favorite else CouiIcons.Outlined.Favorite,
-                                iconTint = if (isFavorite) favoriteColor else null,
-                                haptic = HapticFeedbackType.LongPress,
-                                onClick = { toggleFavorite() },
-                            ),
-                            DetailActionItem(
-                                label = stringResource(R.string.detail_action_browser),
-                                icon = LucideThin.ExternalLink,
-                                onClick = {
-                                    openExternalUrl(context, PixivApi.PAGE_URL + current.id)
-                                },
-                            ),
-                        ),
-                        primaryVisible = primaryVisible,
-                        primaryIcon = if (displayPrimaryMode == DetailPrimaryMode.SCROLL_TOP) {
-                            LucideThin.ArrowUpToLine
-                        } else {
-                            LucideThin.Maximize2
-                        },
-                        primaryDescription = stringResource(
-                            if (displayPrimaryMode == DetailPrimaryMode.SCROLL_TOP) {
-                                R.string.action_scroll_to_top
-                            } else {
-                                R.string.detail_action_view_image
-                            },
-                        ),
-                        onPrimaryClick = {
-                            if (targetPrimaryMode == DetailPrimaryMode.SCROLL_TOP) {
-                                autoScrollingToTop = true
-                                scrollTopActive = false
-                                scope.launch {
-                                    try {
-                                        val firstRelLayoutIndex = 1 +
-                                            (if (visibleAuthorWorks.size > 1) 1 else 0) +
-                                            (if (visibleRelatedWorks.isNotEmpty() || relatedLoading) 1 else 0)
-                                        smoothScrollDetailToTop(
-                                            gridState = gridState,
-                                            densityPx = density.density,
-                                            columns = rightPaneColumns,
-                                            firstRelLayoutIndex = firstRelLayoutIndex,
-                                            hasAuthorOtherWorks = visibleAuthorWorks.size > 1,
-                                            knownHeaderHeightPx = knownHeaderHeightPx[0],
-                                            knownOtherWorksHeightPx = knownOtherWorksHeightPx[0],
-                                        )
-                                    } finally {
-                                        autoScrollingToTop = false
-                                    }
-                                }
-                            } else if (targetPrimaryMode == DetailPrimaryMode.VIEW_IMAGE) {
-                                onOpenViewer(currentCoverPage)
-                            }
-                        },
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                    val workUrl = PixivApi.PAGE_URL + workDetail.id
+                    val shareText = ShareFormatter.formatWork(
+                        template = settingsState.workShareFormat,
+                        title = workDetail.title,
+                        userName = workDetail.userName,
+                        userId = workDetail.userId,
+                        illustId = workDetail.id,
+                        url = workUrl,
+                        tags = workDetail.tags,
+                        fallbackTemplate = stringResource(R.string.share_format_default_work),
                     )
-                }
-
-                if (isExpanded) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
-                    ) {
-                        if (settingsState.leftHanded) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                            ) {
-                                actionNavBar()
+                    DetailTopBar(
+                        backdrop = backdrop,
+                        effectDark = effectDark,
+                        title = workDetail.title,
+                        isFavorite = controller.isFavorite,
+                        isFavoritePrivate = controller.isFavoritePrivate,
+                        isDownloaded = isWorkDownloaded,
+                        backgroundColor = colors.background,
+                        onBack = onBack,
+                        onToggleFavorite = controller::toggleFavorite,
+                        onFavoriteWithVisibility = controller::favoriteWithVisibility,
+                        onDownload = controller::downloadAll,
+                        onOpenBrowser = { openExternalUrl(context, workUrl) },
+                        onCopyLink = {
+                            val cm = context.getSystemService(ClipboardManager::class.java)
+                            cm?.setPrimaryClip(ClipData.newPlainText("pixiv", workUrl))
+                            Toast.makeText(context, resources.getString(R.string.detail_link_copied), Toast.LENGTH_SHORT).show()
+                        },
+                        onShare = {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
                             }
-                            Spacer(Modifier.weight(1f))
-                        } else {
-                            Spacer(Modifier.weight(1f))
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                            ) {
-                                actionNavBar()
+                            context.startActivity(Intent.createChooser(send, null))
+                        },
+                    )
+
+                    val resolvedPrimaryIcon = primaryViewIcon(workDetail, pages)
+                    val resolvedPrimaryLabel = primaryViewDescription(workDetail, pages)
+                    val actionNavBar: @Composable BoxScope.() -> Unit = {
+                        DetailActionBar(
+                            backdrop = backdrop,
+                            dark = effectDark,
+                            primaryOnLeft = settingsState.leftHanded,
+                            items = listOf(
+                                DetailActionItem(
+                                    label = stringResource(
+                                        if (isWorkDownloaded) R.string.detail_action_downloaded else R.string.detail_action_download,
+                                    ),
+                                    icon = if (isWorkDownloaded) LucideThin.Check else LucideThin.Download,
+                                    iconTint = if (isWorkDownloaded) colors.accent else null,
+                                    onClick = controller::downloadAll,
+                                ),
+                                DetailActionItem(
+                                    label = stringResource(
+                                        when {
+                                            !controller.isFavorite -> R.string.detail_favorite
+                                            controller.isFavoritePrivate == true -> R.string.detail_favorited_private_short
+                                            else -> R.string.detail_favorited_short
+                                        },
+                                    ),
+                                    icon = if (controller.isFavorite) CouiIcons.Filled.Favorite else CouiIcons.Outlined.Favorite,
+                                    iconTint = when {
+                                        !controller.isFavorite -> null
+                                        controller.isFavoritePrivate == true ->
+                                            if (effectDark) Color(0xFF9E66FF) else Color(0xFF8E44EC)
+                                        else -> favoriteColor
+                                    },
+                                    haptic = HapticFeedbackType.LongPress,
+                                    onLongClick = controller::openBookmarkVisibilityPicker,
+                                    onClick = controller::toggleFavorite,
+                                ),
+                                DetailActionItem(
+                                    label = stringResource(R.string.detail_action_browser),
+                                    icon = LucideThin.ExternalLink,
+                                    onClick = { openExternalUrl(context, workUrl) },
+                                ),
+                            ),
+                            primaryVisible = primaryVisible,
+                            primaryIcon = if (displayPrimaryMode == DetailPrimaryMode.SCROLL_TOP) {
+                                LucideThin.ArrowUpToLine
+                            } else {
+                                resolvedPrimaryIcon
+                            },
+                            primaryDescription = if (displayPrimaryMode == DetailPrimaryMode.SCROLL_TOP) {
+                                stringResource(R.string.action_scroll_to_top)
+                            } else {
+                                resolvedPrimaryLabel
+                            },
+                            onPrimaryClick = {
+                                if (targetPrimaryMode == DetailPrimaryMode.SCROLL_TOP) {
+                                    autoScrollingToTop = true
+                                    scrollTopActive = false
+                                    scope.launch {
+                                        try {
+                                            val firstRelLayoutIndex = 1 +
+                                                (if (visibleAuthorWorks.size > 1) 1 else 0) +
+                                                (if (visibleRelatedWorks.isNotEmpty() || controller.relatedLoading) 1 else 0)
+                                            smoothScrollDetailToTop(
+                                                gridState = gridState,
+                                                densityPx = density.density,
+                                                columns = rightPaneColumns,
+                                                firstRelLayoutIndex = firstRelLayoutIndex,
+                                                hasAuthorOtherWorks = visibleAuthorWorks.size > 1,
+                                                knownHeaderHeightPx = knownHeaderHeightPx[0],
+                                                knownOtherWorksHeightPx = knownOtherWorksHeightPx[0],
+                                            )
+                                        } finally {
+                                            autoScrollingToTop = false
+                                        }
+                                    }
+                                } else if (targetPrimaryMode == DetailPrimaryMode.VIEW_IMAGE) {
+                                    onOpenViewer(currentCoverPage)
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    }
+
+                    if (isExpanded) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        ) {
+                            if (settingsState.leftHanded) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                ) {
+                                    actionNavBar()
+                                }
+                                Spacer(Modifier.weight(1f))
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                ) {
+                                    actionNavBar()
+                                }
                             }
                         }
+                    } else {
+                        actionNavBar()
                     }
-                } else {
-                    actionNavBar()
-                }
                 }
             }
         }
     }
 
-    pendingExternalUrl?.let { url ->
+    controller.pendingExternalUrl?.let { url ->
         ExternalLinkConfirmDialog(
-            visible = externalLinkDialogVisible,
+            visible = controller.externalLinkDialogVisible,
             url = url,
             dark = dark,
             colors = colors,
             material = dialogMaterial,
             backdrop = windowBackdrop,
-            onDismiss = { externalLinkDialogVisible = false },
+            onDismiss = { controller.externalLinkDialogVisible = false },
             onCopyUrl = {
                 copyPlainText(context, "caption_link", url, resources.getString(R.string.detail_link_copied))
-                externalLinkDialogVisible = false
+                controller.externalLinkDialogVisible = false
             },
             onOpenUrl = {
-                externalLinkDialogVisible = false
+                controller.externalLinkDialogVisible = false
                 openExternalUrl(context, url)
             },
         )
     }
+
+    VisibilityChoiceDialog(
+        visible = controller.bookmarkVisibilityDialogVisible,
+        title = stringResource(R.string.detail_bookmark_visibility_title),
+        message = stringResource(R.string.detail_bookmark_visibility_message),
+        publicLabel = stringResource(R.string.detail_bookmark_public),
+        privateLabel = stringResource(R.string.detail_bookmark_private),
+        removeLabel = stringResource(R.string.detail_bookmark_remove),
+        isActive = controller.isFavorite,
+        isPrivate = controller.isFavoritePrivate,
+        dark = dark,
+        colors = colors,
+        material = dialogMaterial,
+        backdrop = windowBackdrop,
+        onDismiss = { controller.bookmarkVisibilityDialogVisible = false },
+        onSelectPublic = {
+            controller.bookmarkVisibilityDialogVisible = false
+            controller.favoriteWithVisibility(makePrivate = false)
+        },
+        onSelectPrivate = {
+            controller.bookmarkVisibilityDialogVisible = false
+            controller.favoriteWithVisibility(makePrivate = true)
+        },
+        onRemove = {
+            controller.bookmarkVisibilityDialogVisible = false
+            if (controller.isFavorite) controller.toggleFavorite()
+        },
+    )
+
+    VisibilityChoiceDialog(
+        visible = controller.followVisibilityDialogVisible,
+        title = stringResource(R.string.author_follow_visibility_title),
+        message = stringResource(R.string.author_follow_visibility_message),
+        publicLabel = stringResource(R.string.author_follow_public),
+        privateLabel = stringResource(R.string.author_follow_private),
+        removeLabel = stringResource(R.string.author_unfollow),
+        isActive = current?.userId?.let { controller.followedAuthors[it] == true } == true,
+        isPrivate = current?.userId?.let { controller.followedPrivate[it] },
+        dark = dark,
+        colors = colors,
+        material = dialogMaterial,
+        backdrop = windowBackdrop,
+        onDismiss = { controller.followVisibilityDialogVisible = false },
+        onSelectPublic = {
+            controller.followVisibilityDialogVisible = false
+            controller.followWithVisibility(makePrivate = false)
+        },
+        onSelectPrivate = {
+            controller.followVisibilityDialogVisible = false
+            controller.followWithVisibility(makePrivate = true)
+        },
+        onRemove = {
+            controller.followVisibilityDialogVisible = false
+            if (current?.userId?.let { controller.followedAuthors[it] == true } == true) {
+                controller.toggleFollow()
+            }
+        },
+    )
+}
+
+/** Maps a search category to the appropriate detail route kind. */
+fun detailKindFor(category: SearchCategory): String = when (category) {
+    SearchCategory.NOVEL -> "novel"
+    SearchCategory.MANGA -> "manga"
+    else -> "illust"
 }
 
 @Composable
-private fun typeLabel(illustType: Int): String = when (illustType) {
+private fun detailTypeLabel(illustType: Int): String = when (illustType) {
     1 -> stringResource(R.string.filter_manga)
     2 -> stringResource(R.string.work_type_ugoira)
     else -> stringResource(R.string.filter_illust)
@@ -1359,21 +1575,23 @@ private suspend fun smoothScrollDetailToTop(
 
 @Composable
 private fun DetailTopBar(
-    backdrop: com.itos.coui.backdrop.CouiBackdrop,
+    backdrop: CouiBackdrop,
     effectDark: Boolean,
     title: String,
     isFavorite: Boolean,
+    isFavoritePrivate: Boolean?,
     isDownloaded: Boolean,
     backgroundColor: Color,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onFavoriteWithVisibility: (Boolean) -> Unit,
     onDownload: () -> Unit,
     onOpenBrowser: () -> Unit,
     onCopyLink: () -> Unit,
     onShare: () -> Unit,
 ) {
     val barColors = com.itos.coui.topappbar.CouiTopAppBarDefaults.colors(
-        dark = com.itos.coui.theme.CouiTheme.isDark,
+        dark = CouiTheme.isDark,
     )
     var menuExpanded by remember { mutableStateOf(false) }
     TopAppBarSurface(
@@ -1388,8 +1606,6 @@ private fun DetailTopBar(
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .height(52.dp)
-                // Inset enough that the blurred backdrop is not clipped by the
-                // screen edge (and aligns with the cover's 16dp margin).
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1431,17 +1647,22 @@ private fun DetailTopBar(
                     showSelectionCheckmark = true,
                     modifier = Modifier.widthIn(min = 168.dp),
                     offset = DpOffset(0.dp, 8.dp),
-                    items = listOf(
-                        CouiMenuItem(
-                            value = 0,
-                            text = stringResource(if (isFavorite) R.string.detail_favorited_short else R.string.detail_favorite),
-                        ),
+                    items = buildVisibilityMenuItems(
+                        isActive = isFavorite,
+                        isPrivate = isFavoritePrivate,
+                        addPublicLabel = stringResource(R.string.detail_favorite),
+                        addPrivateLabel = stringResource(R.string.detail_bookmark_private),
+                        switchPublicLabel = stringResource(R.string.detail_make_bookmark_public),
+                        switchPrivateLabel = stringResource(R.string.detail_make_bookmark_private),
+                        removeLabel = stringResource(R.string.detail_bookmark_remove),
+                    ) + listOf(
                         CouiMenuItem(
                             value = 1,
                             text = stringResource(
                                 if (isDownloaded) R.string.detail_action_downloaded else R.string.detail_action_download,
                             ),
                             selected = isDownloaded,
+                            dividerBefore = true,
                         ),
                         CouiMenuItem(value = 2, text = stringResource(R.string.detail_open_browser)),
                         CouiMenuItem(value = 3, text = stringResource(R.string.detail_copy_link)),
@@ -1450,7 +1671,9 @@ private fun DetailTopBar(
                     onItemClick = { item ->
                         menuExpanded = false
                         when (item.value) {
-                            0 -> onToggleFavorite()
+                            MENU_VISIBILITY_PUBLIC -> onFavoriteWithVisibility(false)
+                            MENU_VISIBILITY_PRIVATE -> onFavoriteWithVisibility(true)
+                            MENU_VISIBILITY_REMOVE -> onToggleFavorite()
                             1 -> onDownload()
                             2 -> onOpenBrowser()
                             3 -> onCopyLink()
@@ -1471,7 +1694,7 @@ private fun CoverPager(
     offlineReady: Boolean = true,
     detailQuality: ImageQuality,
     colors: CouiPageColors,
-    backdrop: com.itos.coui.backdrop.CouiBackdrop,
+    backdrop: CouiBackdrop,
     onPageChanged: (Int) -> Unit,
     onOpenViewer: (Int) -> Unit,
     horizontalPadding: Dp = 16.dp,
@@ -1581,9 +1804,11 @@ private fun AuthorRow(
     avatar: String?,
     colors: CouiPageColors,
     isFollowed: Boolean,
+    isFollowedPrivate: Boolean,
     backdrop: CouiBackdrop,
     dark: Boolean,
     onToggleFollow: () -> Unit,
+    onFollowLongClick: () -> Unit,
     onClick: () -> Unit,
 ) {
     Row(
@@ -1642,10 +1867,11 @@ private fun AuthorRow(
         }
         if (detail.userId.isNotEmpty()) {
             Spacer(Modifier.width(10.dp))
-            GlowChip(
-                text = stringResource(if (isFollowed) R.string.author_followed else R.string.author_following),
-                selected = isFollowed,
+            FollowChip(
+                isFollowed = isFollowed,
+                isPrivate = isFollowedPrivate,
                 onClick = onToggleFollow,
+                onLongClick = onFollowLongClick,
                 backdrop = backdrop,
                 dark = dark,
             )
@@ -1654,7 +1880,7 @@ private fun AuthorRow(
 }
 
 @Composable
-private fun number(value: Int): String =
+private fun formatCount(value: Int): String =
     NumberFormat.getIntegerInstance(LocalLocale.current.platformLocale).format(value)
 
 private val OtherWorkCardShape = CachedCouiShape(14.dp, 3f)

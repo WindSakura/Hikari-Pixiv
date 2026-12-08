@@ -8,8 +8,8 @@
 
 | 项 | 值 | 说明 |
 | --- | --- | --- |
-| UI 组件库 | `com.github.itoseo.coui-kit:coui:0.0.1-alpha24` | 纯 COUI 原生模式，不引入 `coui-material3` |
-| 图标库 | `com.github.itoseo.coui-kit:coui-icons:0.0.1-alpha24` + `com.composables:icons-lucide:1.1.0` | COUI 系统图标优先；通用操作图标统一使用 Lucide（1.4dp 线宽） |
+| UI 组件库 | `com.github.itoseo.coui-kit:coui:17.0.1-alpha1` | 纯 COUI 原生模式，不引入 `coui-material3` |
+| 图标库 | `com.github.itoseo.coui-kit:coui-icons:17.0.1-alpha1` + `com.composables:icons-lucide:1.1.0` | COUI 系统图标优先；通用操作图标统一使用 Lucide（1.4dp 线宽） |
 | AGP / Gradle | `9.4.1` / `9.8.0` | 与 COUI-Kit 基线保持一致 |
 | Kotlin / Compose 编译器 | `2.4.20` / `2.4.20` | AGP 内置 Kotlin |
 | Compose BOM | `androidx.compose:compose-bom-alpha:2026.08.01` | 对齐 Compose `1.13.0` |

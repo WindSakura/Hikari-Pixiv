@@ -27,6 +27,7 @@ import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.IllustDetail
 import moe.huiguang.pixiv.data.model.IllustPage
 import moe.huiguang.pixiv.data.model.NovelDetail
+import moe.huiguang.pixiv.data.net.sanitizeUserFacingError
 import moe.huiguang.pixiv.data.store.SettingsStore
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -400,7 +401,7 @@ class DownloadManager(
                         if (err is CancellationException) throw err
                         updateMutex.withLock {
                             if (firstError.isEmpty()) {
-                                firstError = err.message ?: "Download failed"
+                                firstError = sanitizeUserFacingError(err.message, "Download failed")
                             }
                         }
                     }

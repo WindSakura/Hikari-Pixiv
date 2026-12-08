@@ -107,6 +107,8 @@ import com.itos.coui.motion.rememberCouiTouchMotion
 import com.itos.coui.navigation.CouiNavigationItem
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.theme.CouiTheme
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.design.icons.LucideThin
 import kotlin.math.roundToInt
@@ -123,6 +125,7 @@ data class DetailActionItem(
     @param:DrawableRes val iconRes: Int = 0,
     val iconTint: Color? = null,
     val haptic: HapticFeedbackType = HapticFeedbackType.TextHandleMove,
+    val onLongClick: (() -> Unit)? = null,
     val onClick: () -> Unit,
 ) {
     init {
@@ -189,10 +192,17 @@ fun DetailActionBar(
                     var downItem: Int? = null
                     var downOrigin = Offset.Zero
                     var dragged = false
+                    var longPressed = false
+                    var longPressJob: Job? = null
                     var activePress: Pair<Int, PressInteraction.Press>? = null
 
                     fun hit(position: Offset): Int? =
                         itemBounds.entries.firstOrNull { it.value.contains(position) }?.key
+
+                    fun cancelLongPress() {
+                        longPressJob?.cancel()
+                        longPressJob = null
+                    }
 
                     fun clearPress(commit: Boolean) {
                         val pair = activePress ?: return
@@ -211,10 +221,12 @@ fun DetailActionBar(
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Main)
                                 if (event.isTouchCancelled()) {
+                                    cancelLongPress()
                                     clearPress(commit = false)
                                     active = null
                                     downItem = null
                                     dragged = false
+                                    longPressed = false
                                     continue
                                 }
                                 val tracked = event.changes.firstOrNull { it.id == active }
@@ -226,6 +238,8 @@ fun DetailActionBar(
                                     active = pointer.id
                                     downOrigin = pointer.position
                                     dragged = false
+                                    longPressed = false
+                                    cancelLongPress()
                                     downItem = hit(pointer.position)
                                     downItem?.let { idx ->
                                         val pressEvent = PressInteraction.Press(pointer.position)
@@ -233,26 +247,42 @@ fun DetailActionBar(
                                         interactionSources.getOrNull(idx)?.let { src ->
                                             scope.launch { src.emit(pressEvent) }
                                         }
+                                        val hasLongClick = currentItems.getOrNull(idx)?.onLongClick != null
+                                        if (hasLongClick) {
+                                            longPressJob = scope.launch {
+                                                delay(viewConfiguration.longPressTimeoutMillis)
+                                                if (active == pointer.id && !dragged && downItem == idx) {
+                                                    longPressed = true
+                                                    clearPress(commit = false)
+                                                    currentItems.getOrNull(idx)?.onLongClick?.let { onLong ->
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        onLong()
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 } else if (pointer.pressed) {
                                     if (!dragged &&
                                         (pointer.position - downOrigin).getDistance() > viewConfiguration.touchSlop
                                     ) {
                                         dragged = true
+                                        cancelLongPress()
                                         clearPress(commit = false)
                                     }
                                 }
 
-                                if (dragged && pointer.pressed) {
+                                if ((dragged || longPressed) && pointer.pressed) {
                                     // Keep drag inside the floating bar for liquid follow/rebound
                                     // without scrolling the underlying detail content.
                                     event.changes.forEach { if (it.pressed) it.consume() }
                                 }
 
                                 if (!pointer.pressed) {
+                                    cancelLongPress()
                                     val targetIdx = downItem
                                     val upItem = hit(pointer.position)
-                                    val shouldTrigger = !dragged && targetIdx != null && upItem == targetIdx
+                                    val shouldTrigger = !dragged && !longPressed && targetIdx != null && upItem == targetIdx
                                     clearPress(commit = shouldTrigger)
                                     if (shouldTrigger) {
                                         currentItems.getOrNull(targetIdx)?.let { triggered ->
@@ -263,10 +293,12 @@ fun DetailActionBar(
                                     active = null
                                     downItem = null
                                     dragged = false
+                                    longPressed = false
                                 }
                             }
                         }
                     } finally {
+                        cancelLongPress()
                         clearPress(commit = false)
                     }
                 }
@@ -720,13 +752,13 @@ private fun PairedActionBarShell(
     val fabSizeDp = 56.dp
     val fabGapDp = 12.dp
     val fabSlotWidth = fabSizeDp + fabGapDp
-    val fabSizePx = with(density) { fabSizeDp.toPx() }
-    val fabGapPx = with(density) { fabGapDp.toPx() }
+    val fabSizePx = with(density) { fabSizeDp.roundToPx().toFloat() }
+    val fabGapPx = with(density) { fabGapDp.roundToPx().toFloat() }
     val fabSlotWidthPx = fabSizePx + fabGapPx
     val shiftSign = if (primaryOnLeft) 1f else -1f
     val bottomMargin = if (WindowInsets.tappableElement.getBottom(density) > 0) 0.dp else 16.dp
 
-    fun computeMenuShiftPx(p: Float): Float = shiftSign * (fabSlotWidthPx * 0.5f) * p
+    fun computeMenuShiftPx(p: Float): Float = (shiftSign * (fabSlotWidthPx * 0.5f) * p).roundToInt().toFloat()
     fun computeFabLeftPx(shiftedMenu: Rect, p: Float): Float {
         if (shiftedMenu.width <= 0f) return 0f
         val hiddenLeft = if (primaryOnLeft) shiftedMenu.left else shiftedMenu.right - fabSizePx
@@ -813,7 +845,17 @@ private fun PairedActionBarShell(
                     interactive = true,
                     present = true,
                     extraTranslationX = { computeMenuShiftPx(expansion.value) },
-                    onBounds = { node -> pairCoordinates?.let { baseMenuBounds = it.localBoundingBoxOf(node, false) } },
+                    onBounds = { node ->
+                        pairCoordinates?.let { coords ->
+                            val raw = coords.localBoundingBoxOf(node, false)
+                            baseMenuBounds = Rect(
+                                left = raw.left,
+                                top = raw.top,
+                                right = raw.left + raw.width.roundToInt().toFloat(),
+                                bottom = raw.top + raw.height.roundToInt().toFloat(),
+                            )
+                        }
+                    },
                     content = menuContent,
                 )
 

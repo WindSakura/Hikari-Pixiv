@@ -456,6 +456,12 @@ fun BookmarksScreen(
                 )
             }.getOrDefault(false)
             if (ok) {
+                engagement?.syncBookmark(
+                    id = item.id,
+                    novel = item.kind == HistoryEntry.KIND_NOVEL,
+                    bookmarkId = item.bookmarkId.ifEmpty { item.id },
+                    isPrivate = makePrivate,
+                )
                 val msgRes = if (makePrivate) {
                     R.string.bookmarks_moved_private
                 } else {
@@ -888,6 +894,7 @@ private fun BookmarksContent(
                             ArtworkCard(
                                 item = searchItem,
                                 contentFilter = contentFilter,
+                                maskBlockedTags = true,
                                 imageQuality = waterfallQuality,
                                 isLiked = liked,
                                 likeCount = likeCount,
@@ -1001,6 +1008,8 @@ private fun BookmarksContent(
                                             listQuality = listQuality,
                                             xRestrict = item.xRestrict,
                                             aiType = item.aiType,
+                                            tags = item.tags,
+                                            maskBlockedTags = true,
                                             contentFilter = contentFilter,
                                             isLiked = liked,
                                             likeCount = likeCount,
@@ -1019,6 +1028,8 @@ private fun BookmarksContent(
                                         listQuality = listQuality,
                                         xRestrict = item.xRestrict,
                                         aiType = item.aiType,
+                                        tags = item.tags,
+                                        maskBlockedTags = true,
                                         contentFilter = contentFilter,
                                         isLiked = liked,
                                         likeCount = likeCount,

@@ -452,7 +452,18 @@ class StoreTest {
         store.setDetailQuality(ImageQuality.ORIGINAL)
         store.setBottomBarScrollToTop(false)
         store.setDeveloperModeEnabled(true)
-        store.addHistory(HistoryEntry(pid = "999", kind = HistoryEntry.KIND_ILLUST, title = "t", thumbUrl = "", at = 1L, xRestrict = 2, aiType = 2))
+        store.addHistory(
+            HistoryEntry(
+                pid = "999",
+                kind = HistoryEntry.KIND_ILLUST,
+                title = "t",
+                thumbUrl = "",
+                at = 1L,
+                xRestrict = 2,
+                aiType = 2,
+                tags = listOf("miku", "scenery"),
+            ),
+        )
 
         val reloaded = SettingsStore(kv).current
         assertEquals(ContentFilterPolicy.BLUR, reloaded.r18Filter)
@@ -466,6 +477,7 @@ class StoreTest {
         assertTrue(reloaded.developerModeEnabled)
         assertEquals(2, reloaded.history.single().xRestrict)
         assertEquals(2, reloaded.history.single().aiType)
+        assertEquals(listOf("miku", "scenery"), reloaded.history.single().tags)
     }
 
     @Test
@@ -508,6 +520,72 @@ class StoreTest {
 
         assertFalse(store.toggleFavoriteTag("風景"))
         assertEquals(listOf("少女"), SettingsStore(kv).current.favoriteTags)
+    }
+
+    @Test
+    fun `blocked tags toggle, persist, and filter works unless excluded`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        assertTrue(store.current.blockedTags.isEmpty())
+
+        assertTrue(store.toggleBlockedTag("AI-generated"))
+        assertTrue(store.toggleBlockedTag("R-18"))
+        assertEquals(listOf("R-18", "AI-generated"), SettingsStore(kv).current.blockedTags)
+
+        val filter = store.current.contentFilter
+        assertTrue(filter.shouldHide(0, 0, listOf("风景", "ai-generated")))
+        assertFalse(filter.shouldHide(0, 0, listOf("风景")))
+        assertFalse(filter.withoutBlockedTag("ai-generated").shouldHide(0, 0, listOf("ai-generated")))
+
+        // History & Bookmarks keep blocked-tag items (hide check without tags = false) and mask them.
+        assertFalse(filter.shouldHide(0, 0))
+        assertFalse(filter.shouldBlur(0, 0, listOf("ai-generated"), maskBlockedTags = false))
+        assertTrue(filter.shouldBlur(0, 0, listOf("ai-generated"), maskBlockedTags = true))
+        assertEquals(
+            listOf(ContentBadgeKind.BLOCKED),
+            filter.activeBadges(0, 0, listOf("ai-generated"), maskBlockedTags = true),
+        )
+        assertEquals(
+            listOf(ContentBadgeKind.BLOCKED, ContentBadgeKind.R18),
+            filter.activeBadges(1, 0, listOf("ai-generated"), maskBlockedTags = true),
+        )
+
+        assertFalse(store.toggleBlockedTag("R-18"))
+        assertEquals(listOf("AI-generated"), SettingsStore(kv).current.blockedTags)
+    }
+
+    @Test
+    fun `notification power preferences and cooldown timestamps persist`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        assertEquals(SettingsStore.DEFAULT_NOTIF_POLL_INTERVAL_MINUTES, store.current.notifPollIntervalMinutes)
+        assertFalse(store.current.notifWifiOnly)
+        assertFalse(store.current.notifQuietHours)
+
+        store.setNotifPollIntervalMinutes(240)
+        store.setNotifWifiOnly(true)
+        store.setNotifQuietHours(true)
+        store.setNotifPollIntervalMinutes(999) // invalid value coerces back to default 120
+        val reloaded = SettingsStore(kv).current
+        assertEquals(SettingsStore.DEFAULT_NOTIF_POLL_INTERVAL_MINUTES, reloaded.notifPollIntervalMinutes)
+        assertTrue(reloaded.notifWifiOnly)
+        assertTrue(reloaded.notifQuietHours)
+
+        store.setNotifPollIntervalMinutes(60)
+        assertEquals(60, SettingsStore(kv).current.notifPollIntervalMinutes)
+
+        store.markPixivisionPolled(1111L)
+        store.markLocalSeriesPolled(2222L)
+        store.markForegroundFollowFeedActive(3333L)
+        val reloadedTimestamps = SettingsStore(kv)
+        assertEquals(1111L, reloadedTimestamps.lastPixivisionPollAt())
+        assertEquals(2222L, reloadedTimestamps.lastLocalSeriesPollAt())
+        assertEquals(3333L, reloadedTimestamps.lastForegroundFollowFeedAt())
+
+        reloadedTimestamps.clearNotificationBaselines()
+        assertEquals(0L, reloadedTimestamps.lastPixivisionPollAt())
+        assertEquals(0L, reloadedTimestamps.lastLocalSeriesPollAt())
+        assertEquals(0L, reloadedTimestamps.lastForegroundFollowFeedAt())
     }
 
     @Test

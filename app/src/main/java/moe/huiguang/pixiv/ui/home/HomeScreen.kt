@@ -280,7 +280,7 @@ fun rememberHomeTabState(settings: SettingsStore? = null): HomeTabState {
 fun HomeTopBar(
     tabState: HomeTabState,
     backdrop: CouiBackdrop,
-    staticBackdrop: CouiBackdrop = backdrop,
+    @Suppress("UNUSED_PARAMETER") staticBackdrop: CouiBackdrop = backdrop,
     statusTop: Dp,
     leftHanded: Boolean = false,
     settings: SettingsStore? = null,
@@ -308,7 +308,6 @@ fun HomeTopBar(
         section = section,
         onSectionSelected = { tabState.section = it },
         backdrop = backdrop,
-        staticBackdrop = staticBackdrop,
         leftHanded = leftHanded,
     )
 }
@@ -340,7 +339,12 @@ fun HomeScreen(
     val contentFilter = settingsState.contentFilter
     val allowR18 = contentFilter.allowR18Search
 
-    val vm: HomeViewModel = viewModel(key = "home") { HomeViewModel(api, cache, sessionId) }
+    val vm: HomeViewModel = viewModel(key = "home") {
+        HomeViewModel(api, cache, sessionId, settingsState.recommendFilter)
+    }
+    LaunchedEffect(settingsState.recommendFilter) {
+        vm.updateRecommendFilter(settingsState.recommendFilter)
+    }
     val state by vm.state.collectAsState()
     val buckets by vm.buckets.collectAsState()
     val bucketErrors by vm.bucketErrors.collectAsState()
@@ -432,10 +436,13 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(activeCategory, section, activeBucket, sessionId, state) {
+    LaunchedEffect(activeCategory, section, activeBucket, sessionId, state, refreshing) {
         if (state is HomeUiState.Content) {
             if (section == HOME_SECTION_RECOMMEND && activeCategory != SearchCategory.NOVEL) {
                 vm.ensurePixivisionLoaded()
+            }
+            if (section == HOME_SECTION_DYNAMICS && sessionId != null && !refreshing) {
+                settings.markForegroundFollowFeedActive()
             }
             vm.ensureBucketLoaded(activeBucket, sessionId)
         }
@@ -585,7 +592,6 @@ fun HomeScreen(
                                 }
                             }
                     }
-
                     Box(Modifier.fillMaxSize()) {
                         Box(
                             Modifier
@@ -624,7 +630,12 @@ fun HomeScreen(
                                                     } else {
                                                         bookmarkedIllusts[item.id] == false
                                                     }
-                                                removedBookmark || contentFilter.shouldHide(item.xRestrict, item.aiType)
+                                                val hideByFilter = if (bucket is HomeBucketKey.Bookmarks) {
+                                                    contentFilter.shouldHide(item.xRestrict, item.aiType)
+                                                } else {
+                                                    contentFilter.shouldHide(item.xRestrict, item.aiType, item.tags)
+                                                }
+                                                removedBookmark || hideByFilter
                                             }
                                     }
                                 }
@@ -956,11 +967,13 @@ fun HomeScreen(
                                                     )
                                                 }
                                             }
+                                            val maskBlocked = bucket is HomeBucketKey.Bookmarks
                                             if (isListLayout) {
                                                 CenteredReadableBox {
                                                     ArtworkListCard(
                                                         item = item,
                                                         contentFilter = contentFilter,
+                                                        maskBlockedTags = maskBlocked,
                                                         listQuality = listQuality,
                                                         colors = colors,
                                                         dark = dark,
@@ -978,6 +991,7 @@ fun HomeScreen(
                                                 ArtworkCard(
                                                     item = item,
                                                     contentFilter = contentFilter,
+                                                    maskBlockedTags = maskBlocked,
                                                     imageQuality = waterfallQuality,
                                                     colors = colors,
                                                     dark = dark,
@@ -1142,7 +1156,6 @@ private fun HomeOverlayHeader(
     section: Int,
     onSectionSelected: (Int) -> Unit,
     backdrop: CouiBackdrop,
-    staticBackdrop: CouiBackdrop,
     leftHanded: Boolean,
 ) {
     val colors = CouiPageDefaults.themeColors()
@@ -1298,10 +1311,12 @@ private fun HomeOverlayHeader(
                     icon = activeCategoryIcon,
                     contentDescription = stringResource(R.string.search_menu_category_header),
                     onClick = { menuOpen = true },
-                    backdrop = staticBackdrop,
+                    backdrop = backdrop,
                     dark = dark,
-                    blurRadius = 20f,
-                    staticSurface = true,
+                    blurRadius = 0f,
+                    whiteMaterial = false,
+                    segmentMaterial = true,
+                    staticSurface = false,
                 )
                 Menu(
                     expanded = menuOpen,

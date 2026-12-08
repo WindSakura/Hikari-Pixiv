@@ -114,10 +114,18 @@ data class SearchItem(
     val readingTime: Int = 0,
     /** Pixiv AI flag: 0 = unspecified, 1 = human, 2 = AI-generated. */
     val aiType: Int = 0,
-    /** Total bookmarks/likes reported by Pixiv, or `-1` when the endpoint omits it. */
+    /** Public bookmark count (`-1` when the upstream endpoint omitted stats). */
     val bookmarkCount: Int = -1,
-    /** Whether the signed-in user has bookmarked this work according to the listing payload. */
+    /** Public view count (`-1` when the upstream endpoint omitted stats). */
+    val viewCount: Int = -1,
+    /** Pixiv App API sanity level (`0` = unknown, `2` = safe, `4` = borderline, `6` = R-18). */
+    val sanityLevel: Int = 0,
+    /** Whether the current signed-in user already bookmarked this work. */
     val isBookmarked: Boolean = false,
+    /** Whether the signed-in user muted this work/tag/author on Pixiv. */
+    val isMuted: Boolean = false,
+    /** ISO-8601 creation timestamp if provided by the endpoint. */
+    val createDate: String = "",
 ) {
     val isAdult: Boolean get() = xRestrict > 0
     val isAi: Boolean get() = aiType == 2

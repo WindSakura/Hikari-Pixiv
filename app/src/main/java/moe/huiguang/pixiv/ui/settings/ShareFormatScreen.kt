@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -14,17 +15,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -39,16 +41,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.backdrop.CouiBackdrop
@@ -60,15 +59,18 @@ import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.rememberCouiImeInsets
 import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.textfield.TextField
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBarSurface
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.store.SettingsStore
@@ -141,20 +143,52 @@ fun ShareFormatScreen(
             .collect { page -> if (tab != page) tab = page }
     }
 
-    var workTfv by remember {
-        val initial = state.workShareFormat.ifBlank { defaultWork }
-        mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+    val initialWork = remember { state.workShareFormat.ifBlank { defaultWork } }
+    val initialAuthor = remember { state.authorShareFormat.ifBlank { defaultAuthor } }
+    val workState = rememberTextFieldState(
+        initialText = initialWork,
+        initialSelection = TextRange(initialWork.length),
+    )
+    val authorState = rememberTextFieldState(
+        initialText = initialAuthor,
+        initialSelection = TextRange(initialAuthor.length),
+    )
+    var ignoreWorkSyncText by remember { mutableStateOf<String?>(null) }
+    var ignoreAuthorSyncText by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(workState) {
+        snapshotFlow { workState.text.toString() }
+            .drop(1)
+            .distinctUntilChanged()
+            .collect { text ->
+                if (ignoreWorkSyncText == text) {
+                    ignoreWorkSyncText = null
+                } else {
+                    ignoreWorkSyncText = null
+                    settings.setWorkShareFormat(text)
+                }
+            }
     }
-    var authorTfv by remember {
-        val initial = state.authorShareFormat.ifBlank { defaultAuthor }
-        mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+    LaunchedEffect(authorState) {
+        snapshotFlow { authorState.text.toString() }
+            .drop(1)
+            .distinctUntilChanged()
+            .collect { text ->
+                if (ignoreAuthorSyncText == text) {
+                    ignoreAuthorSyncText = null
+                } else {
+                    ignoreAuthorSyncText = null
+                    settings.setAuthorShareFormat(text)
+                }
+            }
     }
     val focusRequesters = remember { List(2) { FocusRequester() } }
+    val imeInsets = rememberCouiImeInsets()
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(colors.background),
+            .background(colors.background)
+            .windowInsetsPadding(imeInsets),
     ) {
         Box(
             Modifier
@@ -175,11 +209,11 @@ fun ShareFormatScreen(
                 val isWork = pageIndex == 0
                 val pageScroll = rememberScrollState()
                 val pageOverscroll = rememberCouiOverscrollEffect()
-                val pageTfv = if (isWork) workTfv else authorTfv
+                val pageState = if (isWork) workState else authorState
                 val variables = if (isWork) WORK_VARIABLES else AUTHOR_VARIABLES
                 val previewText = if (isWork) {
                     ShareFormatter.formatWork(
-                        template = workTfv.text,
+                        template = workState.text.toString(),
                         title = ShareFormatter.SAMPLE_TITLE,
                         userName = ShareFormatter.SAMPLE_USER_NAME,
                         userId = ShareFormatter.SAMPLE_USER_ID,
@@ -190,7 +224,7 @@ fun ShareFormatScreen(
                     )
                 } else {
                     ShareFormatter.formatAuthor(
-                        template = authorTfv.text,
+                        template = authorState.text.toString(),
                         userName = ShareFormatter.SAMPLE_USER_NAME,
                         userId = ShareFormatter.SAMPLE_USER_ID,
                         url = ShareFormatter.SAMPLE_AUTHOR_URL,
@@ -198,25 +232,14 @@ fun ShareFormatScreen(
                     )
                 }
 
-                fun updatePageTemplate(next: TextFieldValue) {
-                    if (isWork) {
-                        workTfv = next
-                        settings.setWorkShareFormat(next.text)
-                    } else {
-                        authorTfv = next
-                        settings.setAuthorShareFormat(next.text)
-                    }
-                }
-
                 fun insertPageVariable(token: String) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    val (updatedText, nextCursor) = ShareFormatter.insertToken(
-                        text = pageTfv.text,
-                        selectionStart = pageTfv.selection.start,
-                        selectionEnd = pageTfv.selection.end,
-                        token = token,
-                    )
-                    updatePageTemplate(TextFieldValue(updatedText, TextRange(nextCursor)))
+                    pageState.edit {
+                        val start = minOf(selection.start, selection.end).coerceIn(0, length)
+                        val end = maxOf(selection.start, selection.end).coerceIn(0, length)
+                        replace(start, end, token)
+                        selection = TextRange(start + token.length)
+                    }
                     runCatching { focusRequesters[pageIndex].requestFocus() }
                 }
 
@@ -224,7 +247,6 @@ fun ShareFormatScreen(
                     Modifier
                         .fillMaxSize()
                         .couiVerticalScroll(pageScroll, overscrollEffect = pageOverscroll)
-                        .imePadding()
                         .padding(
                             start = 16.dp,
                             end = 16.dp,
@@ -248,21 +270,21 @@ fun ShareFormatScreen(
                             .fillMaxWidth()
                             .heightIn(min = 128.dp)
                             .background(colors.card, ShareCardShape)
-                            .g2CornerMask(ShareCardShape, colors.background)
-                            .padding(16.dp),
+                            .g2CornerMask(ShareCardShape, colors.background),
                     ) {
-                        BasicTextField(
-                            value = pageTfv,
-                            onValueChange = ::updatePageTemplate,
-                            cursorBrush = SolidColor(colors.accent),
+                        TextField(
+                            state = pageState,
+                            minLines = 4,
+                            maxLines = 8,
+                            dark = dark,
+                            contentPadding = PaddingValues(16.dp),
                             textStyle = TextStyle(
-                                color = colors.title,
                                 fontSize = 15.sp,
                                 lineHeight = 22.sp,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 96.dp)
+                                .heightIn(min = 128.dp)
                                 .focusRequester(focusRequesters[pageIndex]),
                         )
                     }
@@ -342,11 +364,17 @@ fun ShareFormatScreen(
             text = stringResource(R.string.share_format_reset),
             onClick = {
                 if (tab == 0) {
+                    if (workState.text.toString() != defaultWork) {
+                        ignoreWorkSyncText = defaultWork
+                    }
                     settings.resetWorkShareFormat()
-                    workTfv = TextFieldValue(defaultWork, TextRange(defaultWork.length))
+                    workState.setTextAndPlaceCursorAtEnd(defaultWork)
                 } else {
+                    if (authorState.text.toString() != defaultAuthor) {
+                        ignoreAuthorSyncText = defaultAuthor
+                    }
                     settings.resetAuthorShareFormat()
-                    authorTfv = TextFieldValue(defaultAuthor, TextRange(defaultAuthor.length))
+                    authorState.setTextAndPlaceCursorAtEnd(defaultAuthor)
                 }
                 confirmReset = false
                 Toast.makeText(context, resources.getString(R.string.share_format_reset_done), Toast.LENGTH_SHORT).show()

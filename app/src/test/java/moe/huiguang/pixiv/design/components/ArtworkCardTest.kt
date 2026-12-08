@@ -2,6 +2,7 @@ package moe.huiguang.pixiv.design.components
 
 import moe.huiguang.pixiv.data.store.ImageQuality
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ArtworkCardTest {
@@ -94,5 +95,29 @@ class ArtworkCardTest {
         assertEquals(procUri, resolveWaterfallThumbUrl(procUri, procUri, ImageQuality.LOW))
         assertEquals(procUri, resolveListThumbUrl(procUri, ImageQuality.HIGH))
         assertEquals(procUri, resolveDetailImageUrl(procUri, procUri, procUri, ImageQuality.ORIGINAL))
+    }
+
+    @Test
+    fun `buildWorkTagChips marks blocked tags orange using contentTagColors`() {
+        val chips = buildWorkTagChips(
+            xRestrict = 1,
+            aiType = 0,
+            tags = listOf("オリジナル", "女の子", "R-18"),
+            blockedTags = setOf("女の子"),
+        )
+        assertEquals(listOf("R-18", "オリジナル", "女の子"), chips.map { it.label })
+        assertEquals(
+            listOf(
+                moe.huiguang.pixiv.data.store.ContentBadgeKind.R18,
+                null,
+                moe.huiguang.pixiv.data.store.ContentBadgeKind.BLOCKED,
+            ),
+            chips.map { it.badgeKind },
+        )
+
+        val (lightBg, lightFg) = contentTagColors(moe.huiguang.pixiv.data.store.ContentBadgeKind.BLOCKED, dark = false)
+        val (darkBg, darkFg) = contentTagColors(moe.huiguang.pixiv.data.store.ContentBadgeKind.BLOCKED, dark = true)
+        assertTrue(lightBg.red > lightBg.blue && lightFg.red > lightFg.blue)
+        assertTrue(darkBg.red > darkBg.blue && darkFg.red > darkFg.blue)
     }
 }

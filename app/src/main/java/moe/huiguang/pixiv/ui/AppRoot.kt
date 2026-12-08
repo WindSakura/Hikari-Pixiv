@@ -78,6 +78,8 @@ import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.nav.PageActivity
 import moe.huiguang.pixiv.nav.Route
+import moe.huiguang.pixiv.notifications.AppUpdateCheckWorker
+import moe.huiguang.pixiv.notifications.PixivNotificationPollWorker
 import moe.huiguang.pixiv.ui.common.WelcomeConsentDialog
 import moe.huiguang.pixiv.ui.home.HomeScreen
 import moe.huiguang.pixiv.ui.home.HomeTopBar
@@ -112,7 +114,12 @@ fun AppRoot(container: AppContainer) {
                 .background(colors.background),
         )
         WelcomeConsentDialog(
-            onAgree = { container.settings.setWelcomeAccepted(true) },
+            onAgree = {
+                container.settings.setWelcomeAccepted(true)
+                val updated = container.settings.current
+                AppUpdateCheckWorker.syncSchedule(context, updated.notifAppUpdate)
+                PixivNotificationPollWorker.syncSchedule(context, updated)
+            },
             onDisagree = { (context as? Activity)?.finishAffinity() },
         )
         return
@@ -366,6 +373,7 @@ fun AppRoot(container: AppContainer) {
                         onOpenSettings = { open(Route.Settings) },
                         onOpenHistory = { open(Route.History) },
                         onOpenBookmarks = { open(Route.Bookmarks) },
+                        onOpenTagBookmarks = { open(Route.TagBookmarks(initialTab = 0)) },
                         onOpenContentFilter = { open(Route.ContentFilter) },
                         onOpenProfileList = { uid, kind -> open(Route.ProfileList(uid, kind)) },
                     )

@@ -22,6 +22,7 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.net.isTimeoutThrowable
+import moe.huiguang.pixiv.data.net.sanitizeUserFacingError
 import moe.huiguang.pixiv.design.AdaptiveTokens
 
 internal const val TIMEOUT_ERROR_MARKER = "timeout"
@@ -43,7 +44,7 @@ fun isTimeoutError(message: String?): Boolean {
 
 /** Converts a caught [Throwable] into a clear UI error marker (preserving timeout detection). */
 fun formatThrowableMarker(error: Throwable): String =
-    if (isTimeoutThrowable(error)) TIMEOUT_ERROR_MARKER else error.message.orEmpty()
+    if (isTimeoutThrowable(error)) TIMEOUT_ERROR_MARKER else sanitizeUserFacingError(error.message)
 
 /** Formats a caught [Throwable] into a user-facing error message with localized timeout text. */
 fun formatUiError(
@@ -53,7 +54,7 @@ fun formatUiError(
 ): String = if (isTimeoutThrowable(error)) {
     resources.getString(R.string.error_timeout_title)
 } else {
-    error.message?.takeIf { it.isNotBlank() } ?: resources.getString(fallbackRes)
+    sanitizeUserFacingError(error.message, resources.getString(fallbackRes))
 }
 
 /**

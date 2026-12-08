@@ -118,6 +118,12 @@ object HomeFeedCodec {
                     if (item.description.isNotEmpty()) put("desc", item.description)
                     if (item.readingTime > 0) put("read", item.readingTime)
                     if (item.aiType != 0) put("ai", item.aiType)
+                    if (item.bookmarkCount >= 0) put("bm", item.bookmarkCount)
+                    if (item.viewCount >= 0) put("vw", item.viewCount)
+                    if (item.sanityLevel != 0) put("sl", item.sanityLevel)
+                    if (item.isBookmarked) put("bk", true)
+                    if (item.isMuted) put("mt", true)
+                    if (item.createDate.isNotEmpty()) put("cd", item.createDate)
                 },
             )
         }
@@ -158,6 +164,12 @@ object HomeFeedCodec {
                         description = o.optString("desc"),
                         readingTime = o.optInt("read"),
                         aiType = o.optInt("ai", 0),
+                        bookmarkCount = o.optInt("bm", -1),
+                        viewCount = o.optInt("vw", -1),
+                        sanityLevel = o.optInt("sl", 0),
+                        isBookmarked = o.optBoolean("bk", false),
+                        isMuted = o.optBoolean("mt", false),
+                        createDate = o.optString("cd"),
                     ),
                 )
             }

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,9 +29,11 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.backdrop.CouiBackdrop
@@ -115,7 +118,6 @@ fun ExpandableText(
     }
     val displayText = parsedCaption?.text?.ifBlank { text } ?: text
     var expanded by remember(displayText) { mutableStateOf(false) }
-    var canExpand by remember(displayText) { mutableStateOf(false) }
     val annotated = remember(displayText, parsedCaption, colors.accent, onInternalLink, onExternalLink) {
         if (parsedCaption == null || parsedCaption.links.isEmpty()) {
             AnnotatedString(displayText)
@@ -129,41 +131,76 @@ fun ExpandableText(
             )
         }
     }
-    Column(modifier.fillMaxWidth()) {
-        BasicText(
-            text = annotated,
-            style = TextStyle(
-                color = colors.title.copy(alpha = 0.85f),
-                fontSize = 14.sp,
-                lineHeight = 22.sp,
-                textAlign = TextAlign.Start,
-            ),
-            maxLines = if (expanded) Int.MAX_VALUE else collapsedLines,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-            onTextLayout = { result ->
-                if (!expanded) {
-                    canExpand = result.hasVisualOverflow
-                }
-            },
+    val textStyle = remember(colors.title) {
+        TextStyle(
+            color = colors.title.copy(alpha = 0.85f),
+            fontSize = 14.sp,
+            lineHeight = 22.sp,
+            textAlign = TextAlign.Start,
         )
-        if (canExpand) {
-            Spacer(Modifier.height(10.dp))
-            val chipBackdrop = backdrop ?: rememberCouiBackdrop()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                GlowChip(
-                    text = if (expanded) collapseLabel else expandLabel,
-                    selected = true,
-                    onClick = { expanded = !expanded },
-                    backdrop = chipBackdrop,
-                    dark = dark,
-                )
+    }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val maxWidthPx = constraints.maxWidth
+        val canExpand = rememberTextHasOverflow(
+            text = annotated,
+            style = textStyle,
+            maxLines = collapsedLines,
+            maxWidthPx = maxWidthPx,
+        )
+        Column(Modifier.fillMaxWidth()) {
+            BasicText(
+                text = annotated,
+                style = textStyle,
+                maxLines = if (expanded) Int.MAX_VALUE else collapsedLines,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (canExpand) {
+                Spacer(Modifier.height(10.dp))
+                val chipBackdrop = backdrop ?: rememberCouiBackdrop()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    GlowChip(
+                        text = if (expanded) collapseLabel else expandLabel,
+                        selected = true,
+                        onClick = { expanded = !expanded },
+                        backdrop = chipBackdrop,
+                        dark = dark,
+                    )
+                }
             }
+        }
+    }
+}
+
+/**
+ * Synchronously checks whether [text] overflows [collapsedLines]/[maxLines] inside [maxWidthPx]
+ * during composition/measure so expandable cards render at final height on the very first frame
+ * without a post-layout height jump.
+ */
+@Composable
+internal fun rememberTextHasOverflow(
+    text: AnnotatedString,
+    style: TextStyle,
+    maxLines: Int,
+    maxWidthPx: Int,
+): Boolean {
+    val measurer = rememberTextMeasurer()
+    return remember(text, style, maxLines, maxWidthPx, measurer) {
+        if (maxWidthPx <= 0 || text.isEmpty()) {
+            false
+        } else {
+            measurer.measure(
+                text = text,
+                style = style,
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
+                constraints = Constraints(maxWidth = maxWidthPx),
+            ).hasVisualOverflow
         }
     }
 }

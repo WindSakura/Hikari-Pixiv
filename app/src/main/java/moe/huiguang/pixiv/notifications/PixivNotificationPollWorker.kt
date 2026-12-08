@@ -15,9 +15,37 @@ import moe.huiguang.pixiv.App
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.WatchedSeriesUpdate
+import moe.huiguang.pixiv.data.store.SettingsState
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.nav.Route
+import java.util.Calendar
 import java.util.concurrent.TimeUnit
+
+internal object NotificationPollPolicy {
+    const val QUIET_START_HOUR = 23
+    const val QUIET_END_HOUR = 7
+    const val MAX_LOCAL_SERIES_EXTRAS = 3
+    val PIXIVISION_COOLDOWN_MS: Long = TimeUnit.HOURS.toMillis(6)
+    val LOCAL_SERIES_COOLDOWN_MS: Long = TimeUnit.HOURS.toMillis(4)
+
+    fun flexIntervalMinutes(intervalMinutes: Int): Long =
+        (intervalMinutes / 4).coerceAtLeast(15).toLong()
+
+    fun isInQuietHours(hourOfDay: Int): Boolean =
+        hourOfDay >= QUIET_START_HOUR || hourOfDay < QUIET_END_HOUR
+
+    fun shouldPollTier(lastAtMs: Long, nowMs: Long, cooldownMs: Long): Boolean =
+        lastAtMs <= 0L || nowMs < lastAtMs || (nowMs - lastAtMs) >= cooldownMs
+
+    fun shouldSkipFollowingForForeground(
+        lastForegroundAtMs: Long,
+        nowMs: Long,
+        pollIntervalMinutes: Int,
+    ): Boolean {
+        if (lastForegroundAtMs <= 0L || nowMs < lastForegroundAtMs) return false
+        return (nowMs - lastForegroundAtMs) < TimeUnit.MINUTES.toMillis(pollIntervalMinutes.toLong())
+    }
+}
 
 /**
  * Periodic background worker polling the Pixiv endpoints that actually have
@@ -37,6 +65,12 @@ class PixivNotificationPollWorker(
         if (!state.welcomeAccepted || !state.anyPixivNotificationEnabled) {
             return Result.success()
         }
+        if (state.notifQuietHours) {
+            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            if (NotificationPollPolicy.isInQuietHours(hour)) {
+                return Result.success()
+            }
+        }
         if (!container.notifications.canPostNotifications()) {
             return Result.success()
         }
@@ -46,9 +80,25 @@ class PixivNotificationPollWorker(
         val notifications = container.notifications
         val session = state.session
         val uid = session?.userId
+        val nowMs = System.currentTimeMillis()
+        val pollPixivision = state.notifPixivision && NotificationPollPolicy.shouldPollTier(
+            lastAtMs = settings.lastPixivisionPollAt(),
+            nowMs = nowMs,
+            cooldownMs = NotificationPollPolicy.PIXIVISION_COOLDOWN_MS,
+        )
+        val pollLocalSeries = NotificationPollPolicy.shouldPollTier(
+            lastAtMs = settings.lastLocalSeriesPollAt(),
+            nowMs = nowMs,
+            cooldownMs = NotificationPollPolicy.LOCAL_SERIES_COOLDOWN_MS,
+        )
+        val skipFollowingWorks = NotificationPollPolicy.shouldSkipFollowingForForeground(
+            lastForegroundAtMs = settings.lastForegroundFollowFeedAt(),
+            nowMs = nowMs,
+            pollIntervalMinutes = state.notifPollIntervalMinutes,
+        )
 
         coroutineScope {
-            val worksJob = if (uid != null && state.notifFollowingWorks) {
+            val worksJob = if (uid != null && state.notifFollowingWorks && !skipFollowingWorks) {
                 async { runCatching { api.followingLatestWorks() }.getOrDefault(emptyList()) }
             } else {
                 null
@@ -56,29 +106,34 @@ class PixivNotificationPollWorker(
             val seriesJob = if (uid != null && state.notifSeriesUpdates) {
                 async {
                     val remote = runCatching { api.watchedSeriesUpdates() }.getOrDefault(emptyList())
-                    val remoteSeriesIds = remote.map { it.seriesId }.toSet()
-                    val localSeriesExtras = container.favorites.followedSeries.value
-                        .filter { it.isNotEmpty() && it !in remoteSeriesIds }
-                        .take(5)
-                        .mapNotNull { seriesId ->
-                            val meta = runCatching { api.novelSeries(seriesId) }.getOrNull() ?: return@mapNotNull null
-                            val content = runCatching { api.novelSeriesContent(seriesId) }.getOrNull()
-                            val latestEp = content?.episodes?.lastOrNull()
-                            val latestWorkId = latestEp?.id ?: content?.allIds?.lastOrNull().orEmpty()
-                            if (latestWorkId.isEmpty() && meta.total <= 0) return@mapNotNull null
-                            WatchedSeriesUpdate(
-                                seriesId = seriesId,
-                                seriesTitle = meta.title,
-                                kind = "novel",
-                                authorId = meta.userId,
-                                authorName = meta.userName,
-                                latestWorkId = latestWorkId,
-                                latestWorkTitle = latestEp?.title.orEmpty(),
-                                coverUrl = latestEp?.thumbUrl?.ifBlank { meta.coverUrl } ?: meta.coverUrl,
-                                episodeCount = meta.total,
-                            )
-                        }
-                        .toList()
+                    val localSeriesExtras = if (pollLocalSeries) {
+                        val remoteSeriesIds = remote.map { it.seriesId }.toSet()
+                        settings.markLocalSeriesPolled(nowMs)
+                        container.favorites.followedSeries.value
+                            .filter { it.isNotEmpty() && it !in remoteSeriesIds }
+                            .take(NotificationPollPolicy.MAX_LOCAL_SERIES_EXTRAS)
+                            .mapNotNull { seriesId ->
+                                val meta = runCatching { api.novelSeries(seriesId) }.getOrNull() ?: return@mapNotNull null
+                                val content = runCatching { api.novelSeriesContent(seriesId) }.getOrNull()
+                                val latestEp = content?.episodes?.lastOrNull()
+                                val latestWorkId = latestEp?.id ?: content?.allIds?.lastOrNull().orEmpty()
+                                if (latestWorkId.isEmpty() && meta.total <= 0) return@mapNotNull null
+                                WatchedSeriesUpdate(
+                                    seriesId = seriesId,
+                                    seriesTitle = meta.title,
+                                    kind = "novel",
+                                    authorId = meta.userId,
+                                    authorName = meta.userName,
+                                    latestWorkId = latestWorkId,
+                                    latestWorkTitle = latestEp?.title.orEmpty(),
+                                    coverUrl = latestEp?.thumbUrl?.ifBlank { meta.coverUrl } ?: meta.coverUrl,
+                                    episodeCount = meta.total,
+                                )
+                            }
+                            .toList()
+                    } else {
+                        emptyList()
+                    }
                     remote + localSeriesExtras
                 }
             } else {
@@ -94,7 +149,8 @@ class PixivNotificationPollWorker(
             } else {
                 null
             }
-            val pixivisionJob = if (state.notifPixivision) {
+            val pixivisionJob = if (pollPixivision) {
+                settings.markPixivisionPolled(nowMs)
                 async { runCatching { api.pixivisionList() }.getOrDefault(emptyList()) }
             } else {
                 null
@@ -262,22 +318,51 @@ class PixivNotificationPollWorker(
         private const val SERIES_NOTIF_BASE_ID = 8000
         private const val MAX_NOTICES_PER_POLL = 4
 
-        fun syncSchedule(context: Context, enabled: Boolean) {
+        fun syncSchedule(context: Context, state: SettingsState) {
+            val enabled = state.welcomeAccepted && (
+                (state.session != null && state.requiresSignedInNotificationPoll) ||
+                    state.notifPixivision
+                )
+            syncSchedule(
+                context = context,
+                enabled = enabled,
+                pollIntervalMinutes = state.notifPollIntervalMinutes,
+                wifiOnly = state.notifWifiOnly,
+            )
+        }
+
+        private fun syncSchedule(
+            context: Context,
+            enabled: Boolean,
+            pollIntervalMinutes: Int,
+            wifiOnly: Boolean,
+        ) {
             val wm = WorkManager.getInstance(context.applicationContext)
             if (!enabled) {
                 wm.cancelUniqueWork(WORK_NAME)
                 return
             }
+            val safeInterval = if (pollIntervalMinutes in SettingsStore.NOTIF_POLL_INTERVAL_OPTIONS) {
+                pollIntervalMinutes
+            } else {
+                SettingsStore.DEFAULT_NOTIF_POLL_INTERVAL_MINUTES
+            }
+            val flexMinutes = NotificationPollPolicy.flexIntervalMinutes(safeInterval)
             val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .setRequiresBatteryNotLow(true)
                 .build()
-            val request = PeriodicWorkRequestBuilder<PixivNotificationPollWorker>(30, TimeUnit.MINUTES)
+            val request = PeriodicWorkRequestBuilder<PixivNotificationPollWorker>(
+                safeInterval.toLong(),
+                TimeUnit.MINUTES,
+                flexMinutes,
+                TimeUnit.MINUTES,
+            )
                 .setConstraints(constraints)
                 .build()
             wm.enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 request,
             )
         }

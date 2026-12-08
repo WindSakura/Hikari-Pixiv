@@ -67,12 +67,14 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.UserProfile
+import moe.huiguang.pixiv.design.components.FollowChip
 import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.StatValue
 import moe.huiguang.pixiv.ui.common.copyPlainText
+import moe.huiguang.pixiv.ui.common.rememberTextHasOverflow
 
 private val AuthorCoverShape = RoundedCornerShape(20.dp)
 private val UidChipShape = RoundedCornerShape(6.dp)
@@ -90,7 +92,9 @@ internal fun ProfileHeader(
     bookmarksCount: Int?,
     error: String?,
     isFollowed: Boolean,
+    isFollowedPrivate: Boolean = false,
     onToggleFollow: () -> Unit,
+    onFollowLongClick: (() -> Unit)? = null,
     onOpenFollowing: () -> Unit,
     onOpenMyPixiv: () -> Unit,
     onOpenBookmarks: () -> Unit,
@@ -110,8 +114,13 @@ internal fun ProfileHeader(
     val coverUrl = profile?.backgroundUrl.orEmpty()
     val webpageFallback = stringResource(R.string.author_webpage_label)
     val commentText = profile?.comment?.trim().orEmpty()
-    val profileLinks = remember(commentText, profile?.webpage, webpageFallback) {
-        extractProfileLinks(commentText, profile?.webpage, webpageFallback)
+    val profileLinks = remember(commentText, profile?.webpage, profile?.socialLinks, webpageFallback) {
+        extractProfileLinks(
+            comment = commentText,
+            webpage = profile?.webpage,
+            webpageFallbackLabel = webpageFallback,
+            extraUrls = profile?.socialLinks.orEmpty(),
+        )
     }
     val inlineLinks = remember(commentText, webpageFallback) {
         extractInlineLinkSpans(commentText, webpageFallback)
@@ -213,9 +222,11 @@ internal fun ProfileHeader(
                         },
                 )
                 Spacer(Modifier.width(12.dp))
-                AuthorFollowChip(
+                FollowChip(
                     isFollowed = isFollowed,
+                    isPrivate = isFollowedPrivate,
                     onClick = onToggleFollow,
+                    onLongClick = onFollowLongClick,
                     backdrop = backdrop,
                     dark = dark,
                 )
@@ -271,9 +282,11 @@ internal fun ProfileHeader(
                         },
                 )
                 Spacer(Modifier.width(10.dp))
-                AuthorFollowChip(
+                FollowChip(
                     isFollowed = isFollowed,
+                    isPrivate = isFollowedPrivate,
                     onClick = onToggleFollow,
+                    onLongClick = onFollowLongClick,
                     backdrop = backdrop,
                     dark = dark,
                 )
@@ -321,61 +334,6 @@ internal fun ProfileHeader(
                 ),
                 backdrop = backdrop,
                 dark = dark,
-            )
-        }
-    }
-}
-
-/**
- * Author follow button: blue CTA when unfollowed, luminous white capsule when followed
- * (using [GlowSurface] white pill in dark mode too so the state contrast stays unmistakable).
- */
-@Composable
-private fun AuthorFollowChip(
-    isFollowed: Boolean,
-    onClick: () -> Unit,
-    backdrop: CouiBackdrop,
-    dark: Boolean,
-) {
-    val label = stringResource(if (isFollowed) R.string.author_followed else R.string.author_following)
-    if (!isFollowed || !dark) {
-        GlowChip(
-            text = label,
-            selected = !isFollowed,
-            whiteMaterial = isFollowed,
-            onClick = onClick,
-            backdrop = backdrop,
-            dark = dark,
-        )
-    } else {
-        val haptics = LocalHapticFeedback.current
-        GlowSurface(
-            backdrop = backdrop,
-            dark = true,
-            modifier = Modifier.height(32.dp),
-            shape = CouiCapsuleShape,
-            cornerWeight = 1f,
-            preset = SpotlightPreset.ChipTab,
-            colored = Color(0xEAEFF3F6),
-            cancelSpotlightOnScroll = true,
-            onClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            },
-            foregroundComposition = true,
-            staticSurface = true,
-        ) {
-            BasicText(
-                text = label,
-                style = TextStyle(
-                    color = Color(0xFF14171A),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 14.dp),
             )
         }
     }
@@ -448,7 +406,6 @@ private fun AuthorBioCard(
     onLinkClick: (AuthorLink) -> Unit,
 ) {
     var expanded by remember(comment) { mutableStateOf(false) }
-    var canExpand by remember(comment) { mutableStateOf(false) }
 
     val annotatedComment = remember(comment, inlineLinks, colors.accent) {
         buildLinkedBioAnnotatedString(
@@ -458,8 +415,17 @@ private fun AuthorBioCard(
             onLinkClick = onLinkClick,
         )
     }
+    val bioTextStyle = remember(colors.title) {
+        TextStyle(
+            color = colors.title.copy(alpha = 0.86f),
+            fontSize = 14.sp,
+            lineHeight = 22.sp,
+            textAlign = TextAlign.Start,
+        )
+    }
+    val horizontalInsetPx = with(LocalDensity.current) { 32.dp.roundToPx() }
 
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .clip(BioCardShape)
@@ -468,6 +434,13 @@ private fun AuthorBioCard(
                 animationSpec = spring(dampingRatio = 0.85f, stiffness = 360f),
             ),
     ) {
+        val textMaxWidthPx = (constraints.maxWidth - horizontalInsetPx).coerceAtLeast(0)
+        val canExpand = rememberTextHasOverflow(
+            text = annotatedComment,
+            style = bioTextStyle,
+            maxLines = 3,
+            maxWidthPx = textMaxWidthPx,
+        )
         Column(
             Modifier
                 .fillMaxWidth()
@@ -475,20 +448,10 @@ private fun AuthorBioCard(
         ) {
             BasicText(
                 text = annotatedComment,
-                style = TextStyle(
-                    color = colors.title.copy(alpha = 0.86f),
-                    fontSize = 14.sp,
-                    lineHeight = 22.sp,
-                    textAlign = TextAlign.Start,
-                ),
+                style = bioTextStyle,
                 maxLines = if (expanded) Int.MAX_VALUE else 3,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
-                onTextLayout = { result ->
-                    if (!expanded) {
-                        canExpand = result.hasVisualOverflow
-                    }
-                },
             )
 
             if (canExpand) {

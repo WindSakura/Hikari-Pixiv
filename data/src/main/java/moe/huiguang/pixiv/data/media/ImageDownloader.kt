@@ -330,12 +330,14 @@ class ImageDownloader(
 
         /**
          * Ensures media downloads only ever target official Pixiv / Pixivision CDN hosts
-         * over HTTPS (or local loopback hosts used by instrumentation/unit tests).
+         * over HTTPS (loopback HTTP is disabled unless explicitly enabled for unit tests).
          */
-        fun isAllowedMediaUrl(url: String): Boolean {
+        fun isAllowedMediaUrl(url: String, allowLoopbackForTest: Boolean = false): Boolean {
             val parsed = url.toHttpUrlOrNull() ?: return false
             val host = parsed.host.lowercase().trimEnd('.')
-            if (host == "127.0.0.1" || host == "localhost" || host == "::1") return true
+            if (allowLoopbackForTest && (host == "127.0.0.1" || host == "localhost" || host == "::1")) {
+                return true
+            }
             if (!parsed.isHttps) return false
             return host == "pximg.net" || host.endsWith(".pximg.net") ||
                 host == "pixiv.net" || host.endsWith(".pixiv.net") ||

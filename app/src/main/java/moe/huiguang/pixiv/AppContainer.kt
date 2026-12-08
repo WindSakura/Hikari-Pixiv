@@ -300,7 +300,11 @@ class AppContainer(context: Context) {
 
     /** Drops in-memory/disk caches but keeps session, settings, history and favourites. */
     fun clearCaches() {
+        api.clearSeriesCache()
+        selfProfileCache.clear()
         bookmarksCache.clear()
+        artworkCache.clear()
+        novelCache.clear()
         searchCache.clear()
         homeFeedCache.clear()
         imageLoader.memoryCache?.clear()
@@ -321,12 +325,7 @@ class AppContainer(context: Context) {
         searchCache.clear()
         homeFeedCache.clear()
         settings.clearNotificationBaselines()
-        val state = settings.current
-        PixivNotificationPollWorker.syncSchedule(
-            context = app,
-            enabled = (state.session != null && state.requiresSignedInNotificationPoll) ||
-                state.notifPixivision,
-        )
+        PixivNotificationPollWorker.syncSchedule(app, settings.current)
     }
 
     /** Switches active account to [userId] and resets all account-scoped caches. */
@@ -365,7 +364,7 @@ class AppContainer(context: Context) {
     /** Clears all stored accounts, WebView cookies/storage, and session-scoped caches. */
     fun logout() {
         settings.logout()
-        PixivNotificationPollWorker.syncSchedule(app, enabled = settings.current.notifPixivision)
+        PixivNotificationPollWorker.syncSchedule(app, settings.current)
         favorites.clear()
         engagement.clear()
         api.clearCsrfCache()

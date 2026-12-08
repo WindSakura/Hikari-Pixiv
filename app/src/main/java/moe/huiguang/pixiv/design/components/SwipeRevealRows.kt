@@ -185,6 +185,8 @@ fun SwipeRevealRow(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     minHeight: Dp = 64.dp,
+    actionLabel: String? = null,
+    confirmActionLabel: String? = null,
     content: @Composable () -> Unit,
 ) {
     val dark = CouiTheme.isDark
@@ -194,8 +196,8 @@ fun SwipeRevealRow(
         controller = controller,
         backdrop = backdrop,
         actionColor = destructiveColor,
-        actionLabel = stringResource(R.string.history_delete),
-        confirmActionLabel = stringResource(R.string.history_confirm_delete),
+        actionLabel = actionLabel ?: stringResource(R.string.history_delete),
+        confirmActionLabel = confirmActionLabel ?: stringResource(R.string.history_confirm_delete),
         onClick = onClick,
         onCommit = onDelete,
         modifier = modifier,
