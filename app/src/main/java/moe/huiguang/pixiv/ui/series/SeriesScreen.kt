@@ -138,7 +138,13 @@ fun SeriesScreen(
                 } else {
                     api.seriesMore(last.id, false, 10)
                 }
-                if (more.isEmpty()) ended = true else episodes = episodes + more
+                if (more.isEmpty()) {
+                    ended = true
+                } else {
+                    episodes = (episodes + more)
+                        .distinctBy { it.id }
+                        .sortedWith(compareBy { if (it.order > 0) it.order else Int.MAX_VALUE })
+                }
             } catch (c: CancellationException) {
                 throw c
             } catch (err: Throwable) {

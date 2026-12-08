@@ -2,18 +2,9 @@ package moe.huiguang.pixiv.ui.author
 
 import android.content.Intent
 import android.widget.Toast
-import androidx.compose.animation.core.AnimationState
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.FlingBehavior
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.ScrollScope
-import androidx.compose.foundation.gestures.rememberScrollableState
-import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,26 +52,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -109,8 +94,6 @@ import com.itos.coui.text.rememberCouiTextStyle
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.topappbar.TopAppBarSurface
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -141,7 +124,9 @@ import moe.huiguang.pixiv.design.components.TabActionBar
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.design.components.isTimeoutError
 import moe.huiguang.pixiv.design.components.rememberCardPressIndication
+import moe.huiguang.pixiv.design.components.resolveCardLiked
 import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
+import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
 import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PRIVATE
 import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PUBLIC
@@ -154,10 +139,10 @@ import moe.huiguang.pixiv.ui.common.openExternalUrl
 import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
 
 /**
- * Author page: unified vertical scroll hosting [ProfileHeader] + [SegmentedControl] above a
- * nested [HorizontalPager] (3 persistent work waterfalls), so dragging/overscroll is uniform
- * across the entire page, the segmented bar scrolls completely off-screen past the top bar,
- * and switching categories never reloads or jumps scroll positions.
+ * Author page: in portrait mode, hosts [ProfileHeader] and the active category's works inside a
+ * single [LazyVerticalStaggeredGrid] per category (preserving per-category scroll position on
+ * [TabActionBar] switches) so header and grid share one scroll/overscroll coordinate space.
+ * In landscape two-pane mode, keeps the split [ProfileHeader] column alongside [HorizontalPager].
  */
 @Composable
 fun AuthorScreen(
@@ -169,6 +154,7 @@ fun AuthorScreen(
     onOpenProfileList: (String, String) -> Unit,
     onOpenBookmarks: (String) -> Unit,
     settings: SettingsStore,
+    onLogin: () -> Unit = {},
 ) {
     val colors = CouiPageDefaults.themeColors()
     val dark = CouiTheme.isDark
@@ -178,6 +164,8 @@ fun AuthorScreen(
     val settingsState by settings.state.collectAsState()
     val followedAuthors by engagement.followedAuthors.collectAsState()
     val followedPrivate by engagement.followedPrivate.collectAsState()
+    val bookmarkedIllusts by engagement.bookmarkedIllusts.collectAsState()
+    val bookmarkedNovels by engagement.bookmarkedNovels.collectAsState()
     val scope = rememberCoroutineScope()
 
     val vm: AuthorViewModel = viewModel(key = "author-$userId") {
@@ -240,17 +228,19 @@ fun AuthorScreen(
 
     var savedFilter by rememberSaveable(userId) { mutableIntStateOf(0) }
     val pagerState = rememberPagerState(initialPage = savedFilter, pageCount = { 3 })
-    val filter by remember { derivedStateOf { pagerState.currentPage } }
-    var selectedNavTab by rememberSaveable(userId) { mutableIntStateOf(savedFilter) }
-    LaunchedEffect(pagerState) {
+    val isExpandedTwoPane = rememberIsLandscapeSplit()
+    LaunchedEffect(pagerState, isExpandedTwoPane) {
+        if (!isExpandedTwoPane) return@LaunchedEffect
         snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }
             .distinctUntilChanged()
             .collect { (scrolling, settled) ->
-                savedFilter = settled
                 if (!scrolling) {
-                    selectedNavTab = settled
+                    savedFilter = settled
                 }
             }
+    }
+    val filter by remember(isExpandedTwoPane) {
+        derivedStateOf { if (isExpandedTwoPane) pagerState.currentPage else savedFilter }
     }
 
     val gridStates = List(3) { index ->
@@ -258,9 +248,6 @@ fun AuthorScreen(
             LazyStaggeredGridState()
         }
     }
-    // Top-only overscroll for pulling down when the profile header is fully expanded;
-    // bottom overscroll is handled independently by each page's LazyVerticalStaggeredGrid.
-    val topOverscroll = rememberCouiOverscrollEffect()
     val portraitColumns = rememberAdaptiveGridColumns().coerceAtLeast(1)
 
     val cardIndication = rememberCardPressIndication(ArtworkCardOuterShape, dark)
@@ -291,35 +278,20 @@ fun AuthorScreen(
     val collapseLeadPx = with(density) { 8.dp.toPx() }
     val topGapPx = with(density) { profileTopGap.toPx() }
     val windowSize = rememberWindowSizeDp()
-    val isExpandedTwoPane = rememberIsLandscapeSplit()
     val profilePaneScroll = rememberScrollState()
 
     var nameRowTopPx by remember(userId) { mutableFloatStateOf(0f) }
-    var headerHeightPx by remember(userId) { mutableIntStateOf(0) }
-    var headerOffsetPx by rememberSaveable(userId) { mutableFloatStateOf(0f) }
-    var lastMaxHeaderOffsetPx by remember(userId) { mutableFloatStateOf(0f) }
-    val maxHeaderOffsetPx by remember {
-        derivedStateOf { headerHeightPx.toFloat().coerceAtLeast(0f) }
-    }
-    LaunchedEffect(maxHeaderOffsetPx) {
-        val prevMax = lastMaxHeaderOffsetPx
-        lastMaxHeaderOffsetPx = maxHeaderOffsetPx
-        if (maxHeaderOffsetPx <= 0f) {
-            headerOffsetPx = 0f
-        } else if (prevMax > 0f && headerOffsetPx >= prevMax - 1f) {
-            // Keep the works grid pinned to top when profile/bio height changes while collapsed.
-            headerOffsetPx = maxHeaderOffsetPx
-        } else if (headerOffsetPx > maxHeaderOffsetPx) {
-            headerOffsetPx = maxHeaderOffsetPx
-        }
-    }
 
-    val showTopBarTitle by remember(collapseLeadPx, topGapPx, isExpandedTwoPane) {
+    val showTopBarTitle by remember(collapseLeadPx, topGapPx, isExpandedTwoPane, gridStates) {
         derivedStateOf {
-            nameRowTopPx > 0f && if (isExpandedTwoPane) {
-                profilePaneScroll.value >= (nameRowTopPx - collapseLeadPx).coerceAtLeast(0f)
+            if (isExpandedTwoPane) {
+                nameRowTopPx > 0f && profilePaneScroll.value >= (nameRowTopPx - collapseLeadPx).coerceAtLeast(0f)
             } else {
-                headerOffsetPx >= (nameRowTopPx + topGapPx - collapseLeadPx).coerceAtLeast(0f)
+                val activeGrid = gridStates[filter]
+                activeGrid.firstVisibleItemIndex > 0 || (
+                    nameRowTopPx > 0f &&
+                        activeGrid.firstVisibleItemScrollOffset.toFloat() >= (nameRowTopPx + topGapPx - collapseLeadPx).coerceAtLeast(0f)
+                    )
             }
         }
     }
@@ -329,225 +301,21 @@ fun AuthorScreen(
         label = "authorTopBarTitle",
     )
 
-    fun consumeHeaderDelta(deltaPx: Float): Float {
-        if (maxHeaderOffsetPx <= 0f || deltaPx == 0f) return 0f
-        val current = headerOffsetPx
-        val next = (current + deltaPx).coerceIn(0f, maxHeaderOffsetPx)
-        val consumed = next - current
-        if (consumed != 0f) headerOffsetPx = next
-        return consumed
-    }
-
-    fun activeGrid(): LazyStaggeredGridState = gridStates[pagerState.currentPage]
-
-    // Monotonic scroll invariant shared by both header drag and pager nested scroll:
-    // - Scrolling down (+): collapse header (0 -> max) first, then scroll activeGrid forward.
-    // - Scrolling up (-): scroll activeGrid back to 0 first, then expand header (max -> 0).
-    fun dispatchUnifiedDelta(delta: Float): Float {
-        val grid = activeGrid()
-        return if (delta > 0f) {
-            val headerConsumed = consumeHeaderDelta(delta)
-            val remaining = delta - headerConsumed
-            val gridConsumed = if (remaining > 0.01f) {
-                grid.dispatchRawDelta(remaining)
-            } else {
-                0f
-            }
-            headerConsumed + gridConsumed
-        } else {
-            val gridConsumed = if (grid.canScrollBackward) {
-                grid.dispatchRawDelta(delta)
-            } else {
-                0f
-            }
-            val remaining = delta - gridConsumed
-            val headerConsumed = if (remaining < -0.01f) {
-                consumeHeaderDelta(remaining)
-            } else {
-                0f
-            }
-            gridConsumed + headerConsumed
-        }
-    }
-
-    val headerScrollState = rememberScrollableState { delta ->
-        dispatchUnifiedDelta(delta)
-    }
-    val decaySpec = rememberSplineBasedDecay<Float>()
-    val headerFling = remember(userId, decaySpec) {
-        object : FlingBehavior {
-            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
-                var remaining = 0f
-                var lastValue = 0f
-                AnimationState(initialValue = 0f, initialVelocity = initialVelocity).animateDecay(decaySpec) {
-                    val step = value - lastValue
-                    lastValue = value
-                    val consumed = scrollBy(step)
-                    if (abs(step - consumed) > 0.5f) {
-                        remaining = velocity
-                        cancelAnimation()
-                    }
-                }
-                return remaining
-            }
-        }
-    }
-
-    suspend fun decayHeader(initialScreenVelocityY: Float): Float {
-        if (abs(initialScreenVelocityY) < 1f) return 0f
-        var lastValue = 0f
-        var leftoverVelocity = 0f
-        AnimationState(initialValue = 0f, initialVelocity = -initialScreenVelocityY).animateDecay(decaySpec) {
-            val step = value - lastValue
-            lastValue = value
-            val consumed = consumeHeaderDelta(step)
-            if (abs(step - consumed) > 0.5f) {
-                leftoverVelocity = -velocity
-                cancelAnimation()
-            }
-        }
-        return leftoverVelocity
-    }
-
-    suspend fun decayGrid(grid: LazyStaggeredGridState, initialScreenVelocityY: Float): Float {
-        if (abs(initialScreenVelocityY) < 1f) return 0f
-        var leftoverVelocity = 0f
-        grid.scroll {
-            var lastValue = 0f
-            AnimationState(initialValue = 0f, initialVelocity = -initialScreenVelocityY).animateDecay(decaySpec) {
-                val step = value - lastValue
-                lastValue = value
-                val consumed = scrollBy(step)
-                if (abs(step - consumed) > 0.5f) {
-                    leftoverVelocity = -velocity
-                    cancelAnimation()
-                }
-            }
-        }
-        return leftoverVelocity
-    }
-
-    suspend fun triggerTopOverFling(velocityY: Float) {
-        if (velocityY <= 1f) return
-        topOverscroll.applyToFling(Velocity(0f, velocityY)) { vel ->
-            val step = (vel.y * 0.016f).coerceIn(0f, 64f)
-            if (step != 0f) {
-                topOverscroll.applyToScroll(Offset(0f, step), NestedScrollSource.SideEffect) { Offset.Zero }
-            }
-            Velocity.Zero
-        }
-    }
-
-    val pagerCoordinator = remember(userId, topOverscroll, decaySpec) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val grid = activeGrid()
-                if (topOverscroll.isInProgress && source == NestedScrollSource.UserInput) {
-                    return topOverscroll.applyToScroll(available, source) { rem ->
-                        val consumedY = -dispatchUnifiedDelta(-rem.y)
-                        Offset(0f, consumedY)
-                    }
-                }
-                if (available.y < 0f && headerOffsetPx < maxHeaderOffsetPx) {
-                    val consumed = consumeHeaderDelta(-available.y)
-                    if (consumed != 0f) return Offset(0f, -consumed)
-                } else if (available.y > 0f && !grid.canScrollBackward) {
-                    if (headerOffsetPx > 0f) {
-                        val consumed = consumeHeaderDelta(-available.y)
-                        if (consumed != 0f) return Offset(0f, -consumed)
-                    } else if (source == NestedScrollSource.UserInput) {
-                        return topOverscroll.applyToScroll(available, source) { Offset.Zero }
-                    }
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource,
-            ): Offset {
-                if (available.y <= 0f) return Offset.Zero
-                val headerConsumed = if (headerOffsetPx > 0f) {
-                    -consumeHeaderDelta(-available.y)
-                } else {
-                    0f
-                }
-                val leftoverY = available.y - headerConsumed
-                val overConsumed = if (leftoverY > 0f && headerOffsetPx <= 0f) {
-                    topOverscroll.applyToScroll(Offset(0f, leftoverY), source) { Offset.Zero }
-                } else {
-                    Offset.Zero
-                }
-                return Offset(0f, headerConsumed) + overConsumed
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (topOverscroll.isInProgress) {
-                    topOverscroll.applyToFling(available) { rem ->
-                        var remY = rem.y
-                        if (remY < 0f && headerOffsetPx < maxHeaderOffsetPx) {
-                            remY = decayHeader(remY)
-                        }
-                        if (remY < -1f) {
-                            remY = decayGrid(activeGrid(), remY)
-                        } else if (remY > 1f && activeGrid().canScrollBackward) {
-                            remY = decayGrid(activeGrid(), remY)
-                            if (remY > 1f && headerOffsetPx > 0f) {
-                                remY = decayHeader(remY)
-                            }
-                        } else if (remY > 1f && headerOffsetPx > 0f) {
-                            remY = decayHeader(remY)
-                        }
-                        Velocity(0f, rem.y - remY)
-                    }
-                    return available
-                }
-                if (available.y < 0f && headerOffsetPx < maxHeaderOffsetPx) {
-                    val leftover = decayHeader(available.y)
-                    return Velocity(0f, available.y - leftover)
-                }
-                if (available.y > 0f && headerOffsetPx > 0f && !activeGrid().canScrollBackward) {
-                    val leftover = decayHeader(available.y)
-                    if (leftover > 1f) {
-                        triggerTopOverFling(leftover)
-                        return available
-                    }
-                    return Velocity(0f, available.y - leftover)
-                }
-                return Velocity.Zero
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (available.y <= 1f) return Velocity.Zero
-                if (headerOffsetPx > 0f) {
-                    val leftover = decayHeader(available.y)
-                    if (leftover > 1f) {
-                        triggerTopOverFling(leftover)
-                    }
-                    return available
-                }
-                triggerTopOverFling(available.y)
-                return available
-            }
-        }
-    }
-
     var pendingExternalLink by remember { mutableStateOf<AuthorLink?>(null) }
     var linkDialogVisible by remember { mutableStateOf(false) }
     var scrollTopActive by remember(userId) { mutableStateOf(false) }
     var autoScrollingToTop by remember(userId) { mutableStateOf(false) }
 
-    val activeTopRow by remember(gridStates, pagerState, portraitColumns) {
+    val activeTopRow by remember(gridStates, portraitColumns) {
         derivedStateOf {
-            val first = gridStates[pagerState.currentPage].firstVisibleItemIndex
+            val first = gridStates[filter].firstVisibleItemIndex
             if (first <= 0) -1 else (first - 1) / portraitColumns
         }
     }
-    val headerCollapsed by remember {
-        derivedStateOf { maxHeaderOffsetPx > 0f && headerOffsetPx >= maxHeaderOffsetPx - 1f }
+    val headerCollapsed by remember(gridStates) {
+        derivedStateOf { gridStates[filter].firstVisibleItemIndex > 0 }
     }
-    LaunchedEffect(pagerState.currentPage, activeTopRow, headerCollapsed, autoScrollingToTop) {
+    LaunchedEffect(filter, activeTopRow, headerCollapsed, autoScrollingToTop) {
         if (autoScrollingToTop) {
             scrollTopActive = false
             if (activeTopRow <= 0 && !headerCollapsed) {
@@ -562,7 +330,14 @@ fun AuthorScreen(
         }
     }
 
-    fun scrollAuthorToTop(targetPage: Int = pagerState.currentPage) {
+    fun selectCategory(target: Int) {
+        savedFilter = target
+        if (isExpandedTwoPane) {
+            scope.launch { pagerState.animateScrollToPage(target) }
+        }
+    }
+
+    fun scrollAuthorToTop(targetPage: Int = filter) {
         autoScrollingToTop = true
         scrollTopActive = false
         scope.launch {
@@ -580,14 +355,6 @@ fun AuthorScreen(
                     columns = cols,
                     firstGridItemIndex = 1,
                     headerItemKey = "top-anchor-$targetPage",
-                    extraOffsetPx = { headerOffsetPx },
-                    consumeExtraOffsetPx = { delta ->
-                        headerOffsetPx = if (delta.isInfinite()) {
-                            0f
-                        } else {
-                            (headerOffsetPx - delta).coerceAtLeast(0f)
-                        }
-                    },
                 )
             } finally {
                 autoScrollingToTop = false
@@ -678,6 +445,19 @@ fun AuthorScreen(
                             titleStyle = cardTitleStyle,
                             summaryStyle = cardSummaryStyle,
                             accentSummaryStyle = cardAccentSummaryStyle,
+                            staticBackdrop = staticBackdrop,
+                            bookmarkedIllusts = bookmarkedIllusts,
+                            bookmarkedNovels = bookmarkedNovels,
+                            onToggleLike = { item ->
+                                if (settingsState.session == null) {
+                                    onLogin()
+                                } else {
+                                    engagement.toggleBookmark(
+                                        entry = item.toFavoriteEntry(),
+                                        fallbackBookmarked = item.isBookmarked,
+                                    )
+                                }
+                            },
                             columns = rightPaneColumns,
                             topPadding = topBarBottomDp + 6.dp,
                             onLoadMore = { vm.loadMore(pageFilter) },
@@ -687,123 +467,88 @@ fun AuthorScreen(
                     }
                 }
             } else {
-                Layout(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clipToBounds()
-                        .overscroll(topOverscroll),
-                    content = {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .scrollable(
-                                    state = headerScrollState,
-                                    orientation = Orientation.Vertical,
-                                    reverseDirection = true,
-                                    overscrollEffect = null,
-                                    flingBehavior = headerFling,
+                key(savedFilter) {
+                    val activeFilter = savedFilter
+                    val categoryState = uiState.categories[activeFilter]
+                    AuthorWorksPage(
+                        userId = userId,
+                        pageFilter = activeFilter,
+                        categoryState = categoryState,
+                        gridState = gridStates[activeFilter],
+                        navBottom = navBottom + 64.dp,
+                        contentFilter = settingsState.contentFilter,
+                        waterfallQuality = settingsState.waterfallQuality,
+                        colors = colors,
+                        dark = dark,
+                        cardIndication = cardIndication,
+                        titleStyle = cardTitleStyle,
+                        summaryStyle = cardSummaryStyle,
+                        accentSummaryStyle = cardAccentSummaryStyle,
+                        staticBackdrop = staticBackdrop,
+                        bookmarkedIllusts = bookmarkedIllusts,
+                        bookmarkedNovels = bookmarkedNovels,
+                        onToggleLike = { item ->
+                            if (settingsState.session == null) {
+                                onLogin()
+                            } else {
+                                engagement.toggleBookmark(
+                                    entry = item.toFavoriteEntry(),
+                                    fallbackBookmarked = item.isBookmarked,
                                 )
-                                .padding(
-                                    top = topBarBottomDp + profileTopGap,
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                ),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                Modifier
-                                    .widthIn(max = 640.dp)
-                                    .fillMaxWidth(),
+                            }
+                        },
+                        topPadding = topBarBottomDp + profileTopGap,
+                        headerContent = {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                ProfileHeader(
-                                    userId = userId,
-                                    profile = profile,
-                                    bookmarksCount = bookmarksCount,
-                                    error = errorText,
-                                    isFollowed = isFollowed,
-                                    isFollowedPrivate = followPrivacy == true,
-                                    onToggleFollow = { requireSignedIn { engagement.toggleFollow(userId) } },
-                                    onFollowLongClick = if (!isSelf) {
-                                        { requireSignedIn { followVisibilityDialogVisible = true } }
-                                    } else {
-                                        null
-                                    },
-                                    onOpenFollowing = { onOpenProfileList(userId, "following") },
-                                    onOpenMyPixiv = { onOpenProfileList(userId, "mypixiv") },
-                                    onOpenBookmarks = { onOpenBookmarks(userId) },
-                                    backdrop = staticBackdrop,
-                                    dark = effectDark,
-                                    titleProgress = topBarTitleProgress,
-                                    onNameRowPositioned = { nameRowTopPx = it },
-                                    onRequestExternalLink = { link ->
-                                        pendingExternalLink = link
-                                        linkDialogVisible = true
-                                    },
+                                Box(
+                                    Modifier
+                                        .widthIn(max = 640.dp)
+                                        .fillMaxWidth(),
+                                ) {
+                                    ProfileHeader(
+                                        userId = userId,
+                                        profile = profile,
+                                        bookmarksCount = bookmarksCount,
+                                        error = errorText,
+                                        isFollowed = isFollowed,
+                                        isFollowedPrivate = followPrivacy == true,
+                                        onToggleFollow = { requireSignedIn { engagement.toggleFollow(userId) } },
+                                        onFollowLongClick = if (!isSelf) {
+                                            { requireSignedIn { followVisibilityDialogVisible = true } }
+                                        } else {
+                                            null
+                                        },
+                                        onOpenFollowing = { onOpenProfileList(userId, "following") },
+                                        onOpenMyPixiv = { onOpenProfileList(userId, "mypixiv") },
+                                        onOpenBookmarks = { onOpenBookmarks(userId) },
+                                        backdrop = staticBackdrop,
+                                        dark = effectDark,
+                                        titleProgress = topBarTitleProgress,
+                                        onNameRowPositioned = { nameRowTopPx = it },
+                                        onRequestExternalLink = { link ->
+                                            pendingExternalLink = link
+                                            linkDialogVisible = true
+                                        },
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.author_works_title),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.summary,
+                                    modifier = Modifier
+                                        .widthIn(max = 640.dp)
+                                        .fillMaxWidth()
+                                        .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 0.dp),
                                 )
                             }
-                            Text(
-                                text = stringResource(R.string.author_works_title),
-                                kind = CouiTextKind.ItemSummary,
-                                color = colors.summary,
-                                modifier = Modifier
-                                    .widthIn(max = 640.dp)
-                                    .fillMaxWidth()
-                                    .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 10.dp),
-                            )
-                        }
-
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .nestedScroll(pagerCoordinator),
-                        ) {
-                            HorizontalPager(
-                                state = pagerState,
-                                beyondViewportPageCount = 2,
-                                modifier = Modifier.fillMaxSize(),
-                            ) { pageFilter ->
-                                val categoryState = uiState.categories[pageFilter]
-                                AuthorWorksPage(
-                                    userId = userId,
-                                    pageFilter = pageFilter,
-                                    categoryState = categoryState,
-                                    gridState = gridStates[pageFilter],
-                                    navBottom = navBottom + 64.dp,
-                                    contentFilter = settingsState.contentFilter,
-                                    waterfallQuality = settingsState.waterfallQuality,
-                                    colors = colors,
-                                    dark = dark,
-                                    cardIndication = cardIndication,
-                                    titleStyle = cardTitleStyle,
-                                    summaryStyle = cardSummaryStyle,
-                                    accentSummaryStyle = cardAccentSummaryStyle,
-                                    onLoadMore = { vm.loadMore(pageFilter) },
-                                    onRetry = { vm.retryCategory(pageFilter) },
-                                    onOpenWork = onOpenWork,
-                                )
-                            }
-                        }
-                    },
-                ) { measurables, constraints ->
-                    val headerPlaceable = measurables[0].measure(
-                        constraints.copy(
-                            minWidth = constraints.maxWidth,
-                            minHeight = 0,
-                            maxHeight = Constraints.Infinity,
-                        ),
+                        },
+                        onLoadMore = { vm.loadMore(activeFilter) },
+                        onRetry = { vm.retryCategory(activeFilter) },
+                        onOpenWork = onOpenWork,
                     )
-                    if (headerHeightPx != headerPlaceable.height) {
-                        headerHeightPx = headerPlaceable.height
-                    }
-                    val pagerPlaceable = measurables[1].measure(
-                        Constraints.fixed(constraints.maxWidth, constraints.maxHeight),
-                    )
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        val offsetY = headerOffsetPx.roundToInt().coerceIn(0, headerPlaceable.height)
-                        val pagerTop = (headerPlaceable.height - offsetY).coerceAtLeast(0)
-                        pagerPlaceable.placeRelative(0, pagerTop)
-                        headerPlaceable.placeRelative(0, -offsetY)
-                    }
                 }
             }
         }
@@ -844,15 +589,12 @@ fun AuthorScreen(
             TabActionBar(
                 backdrop = backdrop,
                 items = navItems,
-                selectedIndex = selectedNavTab,
-                onSelection = { target ->
-                    selectedNavTab = target
-                    scope.launch { pagerState.animateScrollToPage(target) }
-                },
+                selectedIndex = filter,
+                onSelection = { target -> selectCategory(target) },
                 onDoubleTap = { target -> scrollAuthorToTop(target) },
                 primaryVisible = settingsState.bottomBarScrollToTop && scrollTopActive && !autoScrollingToTop,
                 primaryDescription = stringResource(R.string.action_scroll_to_top),
-                onPrimaryClick = { scrollAuthorToTop(pagerState.currentPage) },
+                onPrimaryClick = { scrollAuthorToTop(filter) },
                 primaryOnLeft = settingsState.leftHanded,
                 dark = effectDark,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -872,11 +614,8 @@ fun AuthorScreen(
             dark = effectDark,
             title = profile?.name ?: stringResource(R.string.author_title, userId),
             backgroundColor = colors.background,
-            filter = selectedNavTab,
-            onSelectFilter = { target ->
-                selectedNavTab = target
-                scope.launch { pagerState.animateScrollToPage(target) }
-            },
+            filter = filter,
+            onSelectFilter = { target -> selectCategory(target) },
             showFloatingSwitcher = isExpandedTwoPane,
             leftHanded = settingsState.leftHanded,
             titleProgress = topBarTitleProgress,
@@ -968,15 +707,21 @@ private fun AuthorWorksPage(
     titleStyle: TextStyle,
     summaryStyle: TextStyle,
     accentSummaryStyle: TextStyle,
+    staticBackdrop: CouiBackdrop,
+    bookmarkedIllusts: Map<String, Boolean>,
+    bookmarkedNovels: Map<String, Boolean>,
+    onToggleLike: (SearchItem) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onOpenWork: (String, String) -> Unit,
     columns: Int = rememberAdaptiveGridColumns(),
     topPadding: Dp = 0.dp,
     horizontalContentPadding: Dp = 16.dp,
+    headerContent: (@Composable () -> Unit)? = null,
 ) {
     val appContext = LocalContext.current
     val pageOverscroll = rememberCouiOverscrollEffect()
+    val cardTextMeasurer = rememberTextMeasurer(cacheSize = 64)
     val visibleWorks = remember(categoryState.items, contentFilter) {
         categoryState.items.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType, it.tags) }
     }
@@ -1058,7 +803,11 @@ private fun AuthorWorksPage(
         // Keep a permanent non-zero index-0 anchor so LazyVerticalStaggeredGrid never anchors
         // onto the footer during initial load and always reports canScrollBackward == false at top.
         item(span = StaggeredGridItemSpan.FullLine, key = "top-anchor-$pageFilter") {
-            Spacer(Modifier.fillMaxWidth().height(1.dp))
+            if (headerContent != null) {
+                headerContent()
+            } else {
+                Spacer(Modifier.fillMaxWidth().height(1.dp))
+            }
         }
 
         if (visibleWorks.isEmpty() && !isLoading && categoryState.error != null) {
@@ -1067,7 +816,10 @@ private fun AuthorWorksPage(
                     error = categoryState.error,
                     onRetry = onRetry,
                     fillScreen = false,
-                    modifier = Modifier.padding(top = 64.dp, bottom = 32.dp),
+                    modifier = Modifier.padding(
+                        top = if (headerContent != null) 32.dp else 64.dp,
+                        bottom = 32.dp,
+                    ),
                 )
             }
         } else if (visibleWorks.isEmpty() && !isLoading) {
@@ -1075,7 +827,10 @@ private fun AuthorWorksPage(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .padding(top = 112.dp, bottom = 48.dp),
+                        .padding(
+                            top = if (headerContent != null) 48.dp else 112.dp,
+                            bottom = 48.dp,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -1091,6 +846,7 @@ private fun AuthorWorksPage(
                 key = { "${it.category}-${it.id}" },
                 contentType = { if (it.category == SearchCategory.NOVEL) "novel" else "artwork" },
             ) { item ->
+                val liked = resolveCardLiked(item, bookmarkedIllusts, bookmarkedNovels)
                 ArtworkCard(
                     item = item,
                     showAuthor = false,
@@ -1102,6 +858,10 @@ private fun AuthorWorksPage(
                     titleStyle = titleStyle,
                     summaryStyle = summaryStyle,
                     accentSummaryStyle = accentSummaryStyle,
+                    backdrop = staticBackdrop,
+                    isLiked = liked,
+                    textMeasurer = cardTextMeasurer,
+                    onToggleLike = { onToggleLike(item) },
                     onClick = {
                         val kind = if (item.category == SearchCategory.NOVEL) {
                             "novel"

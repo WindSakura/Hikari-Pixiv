@@ -46,12 +46,43 @@ class BookmarksCache(private val capacity: Int = 8) {
     @Synchronized
     fun removeWork(sessionUserId: String, kind: String, workId: String) {
         val targetKind = if (kind == HistoryEntry.KIND_NOVEL) HistoryEntry.KIND_NOVEL else HistoryEntry.KIND_ILLUST
+        val updates = ArrayList<Pair<Key, Entry>>()
         for ((key, entry) in entries.entries) {
             if (key.sessionUserId != sessionUserId || key.targetUserId != sessionUserId) continue
             val filtered = entry.items.filterNot { it.kind == targetKind && it.id == workId }
             if (filtered.size != entry.items.size) {
-                entries[key] = entry.copy(items = filtered)
+                updates += key to entry.copy(items = filtered)
             }
+        }
+        for ((key, updated) in updates) {
+            entries[key] = updated
+        }
+    }
+
+    /** Removes works explicitly unbookmarked in session overrides when leaving the bookmarks screen. */
+    @Synchronized
+    fun pruneUnbookmarked(
+        sessionUserId: String,
+        bookmarkedIllusts: Map<String, Boolean>,
+        bookmarkedNovels: Map<String, Boolean>,
+    ) {
+        if (sessionUserId.isBlank() || (bookmarkedIllusts.isEmpty() && bookmarkedNovels.isEmpty())) return
+        val updates = ArrayList<Pair<Key, Entry>>()
+        for ((key, entry) in entries.entries) {
+            if (key.sessionUserId != sessionUserId || key.targetUserId != sessionUserId) continue
+            val filtered = entry.items.filterNot { item ->
+                if (item.kind == HistoryEntry.KIND_NOVEL) {
+                    bookmarkedNovels[item.id] == false
+                } else {
+                    bookmarkedIllusts[item.id] == false
+                }
+            }
+            if (filtered.size != entry.items.size) {
+                updates += key to entry.copy(items = filtered)
+            }
+        }
+        for ((key, updated) in updates) {
+            entries[key] = updated
         }
     }
 

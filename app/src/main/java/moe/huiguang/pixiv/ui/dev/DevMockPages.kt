@@ -117,6 +117,7 @@ import moe.huiguang.pixiv.design.components.contentTagColors
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
+import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.author.ProfileHeader
 import moe.huiguang.pixiv.ui.common.IntroCard
 import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
@@ -344,6 +345,7 @@ private fun MockHomeScreen(
     val resources = LocalResources.current
     val colors = CouiPageDefaults.themeColors()
     val effectDark = isDarkBackdrop(colors.background)
+    val staticBackdrop = rememberCouiBackdrop()
     val backdrop = rememberCouiBackdrop()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -351,11 +353,13 @@ private fun MockHomeScreen(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val columns = rememberAdaptiveGridColumns()
+    var likedIds by remember { mutableStateOf(emptySet<String>()) }
 
     val sectionLabels = listOf(
         stringResource(R.string.home_section_recommend),
-        stringResource(R.string.home_section_ranking),
-        stringResource(R.string.home_section_following),
+        stringResource(R.string.home_section_ranking_short),
+        stringResource(R.string.home_section_dynamics),
+        stringResource(R.string.home_section_bookmarks),
     )
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { sectionLabels.size })
     val pixivision = remember(resources) { buildMockPixivision(resources) }
@@ -369,6 +373,12 @@ private fun MockHomeScreen(
     }
 
     Box(Modifier.fillMaxSize().background(colors.background)) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .couiBackdrop(staticBackdrop)
+                .background(colors.background),
+        )
         Box(
             Modifier
                 .fillMaxSize()
@@ -391,7 +401,7 @@ private fun MockHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalItemSpacing = 12.dp,
                 ) {
-                    if (pageIndex == 1) {
+                    if (pageIndex == 0) {
                         item(span = StaggeredGridItemSpan.FullLine, key = "pixi-row") {
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -428,6 +438,11 @@ private fun MockHomeScreen(
                             item = item,
                             contentFilter = contentFilter,
                             imageQuality = quality,
+                            backdrop = staticBackdrop,
+                            isLiked = item.id in likedIds,
+                            onToggleLike = {
+                                likedIds = if (item.id in likedIds) likedIds - item.id else likedIds + item.id
+                            },
                             onClick = onOpenDetail,
                         )
                     }
@@ -444,7 +459,8 @@ private fun MockHomeScreen(
         val navItems = listOf(
             CouiNavigationItem(sectionLabels[0], CouiIcons.Outlined.Photo, CouiIcons.Filled.Photo),
             CouiNavigationItem(sectionLabels[1], CouiIcons.Outlined.LayoutSpliced, CouiIcons.Filled.Grid),
-            CouiNavigationItem(sectionLabels[2], CouiIcons.Outlined.Favorite, CouiIcons.Filled.Favorite),
+            CouiNavigationItem(sectionLabels[2], CouiIcons.Outlined.Album, CouiIcons.Filled.Album),
+            CouiNavigationItem(sectionLabels[3], CouiIcons.Outlined.Favorite, CouiIcons.Filled.Favorite),
         )
         TabActionBar(
             backdrop = backdrop,
@@ -470,6 +486,7 @@ private fun MockHomeScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MockSearchScreen(
     history: List<HistoryEntry>,
@@ -559,19 +576,100 @@ private fun MockSearchScreen(
                         )
                     }
                 }
-                items(history, key = { "${it.kind}-${it.pid}" }) { entry ->
+                item(key = "mock-history-chips") {
                     CenteredReadableBox {
-                        WorkRow(
-                            thumbUrl = entry.thumbUrl,
-                            title = entry.title,
-                            author = entry.userName,
-                            meta = workMeta(entry.kind, entry.illustType, entry.pid),
-                            listQuality = listQuality,
-                            xRestrict = entry.xRestrict,
-                            aiType = entry.aiType,
-                            contentFilter = contentFilter,
-                            onClick = onOpenDetail,
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                stringResource(R.string.dev_mock_tag_original),
+                                stringResource(R.string.dev_mock_tag_girl),
+                                stringResource(R.string.dev_mock_tag_night),
+                                stringResource(R.string.dev_mock_tag_landscape),
+                            ).forEach { term ->
+                                TagButton(
+                                    text = term,
+                                    onClick = onOpenSearchResults,
+                                    backdrop = staticBackdrop,
+                                )
+                            }
+                        }
+                    }
+                }
+                item(key = "mock-trending-hdr") {
+                    CenteredReadableBox {
+                        Text(
+                            text = stringResource(R.string.search_trending_tags_label),
+                            kind = CouiTextKind.ItemSummary,
+                            color = colors.summary,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                         )
+                    }
+                }
+                item(key = "mock-trending-grid") {
+                    val mockTags = listOf(
+                        stringResource(R.string.dev_mock_tag_original),
+                        stringResource(R.string.dev_mock_tag_sky),
+                        stringResource(R.string.dev_mock_tag_fantasy),
+                        stringResource(R.string.dev_mock_tag_light),
+                        stringResource(R.string.dev_mock_tag_daily),
+                        stringResource(R.string.dev_mock_tag_girl),
+                    )
+                    CenteredReadableBox {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            mockTags.chunked(3).forEachIndexed { rowIdx, row ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    row.forEachIndexed { colIdx, tag ->
+                                        val entry = history.getOrNull((rowIdx * 3 + colIdx) % history.size.coerceAtLeast(1))
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .aspectRatio(1f)
+                                                .clip(CachedCouiShape(14.dp, 3f))
+                                                .background(colors.card)
+                                                .clickable(onClick = onOpenTag),
+                                        ) {
+                                            if (entry != null) {
+                                                RetryableImage(
+                                                    url = entry.thumbUrl,
+                                                    contentDescription = tag,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                            Box(
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .background(Color(0x66000000)),
+                                            )
+                                            BasicText(
+                                                text = "#$tag",
+                                                style = TextStyle(
+                                                    color = Color.White,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .padding(8.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -812,6 +910,7 @@ private fun MockAuthorScreen(
 
     val profile = remember(resources, appName) { buildMockAuthorProfile(resources, appName) }
     var isFollowed by remember { mutableStateOf(true) }
+    var likedIds by remember { mutableStateOf(emptySet<String>()) }
     val tabLabels = listOf(
         stringResource(R.string.filter_illust),
         stringResource(R.string.filter_manga),
@@ -880,6 +979,11 @@ private fun MockAuthorScreen(
                             showAuthor = false,
                             contentFilter = contentFilter,
                             imageQuality = waterfallQuality,
+                            backdrop = staticBackdrop,
+                            isLiked = work.id in likedIds,
+                            onToggleLike = {
+                                likedIds = if (work.id in likedIds) likedIds - work.id else likedIds + work.id
+                            },
                             onClick = onOpenWork,
                         )
                     }
@@ -988,6 +1092,7 @@ private fun MockDetailScreen(
         }
     }
     var favorited by remember { mutableStateOf(false) }
+    var likedRelatedIds by remember { mutableStateOf(emptySet<String>()) }
 
     Box(Modifier.fillMaxSize().background(colors.background)) {
         Box(
@@ -1161,6 +1266,11 @@ private fun MockDetailScreen(
                         item = w,
                         contentFilter = contentFilter,
                         imageQuality = waterfallQuality,
+                        backdrop = staticBackdrop,
+                        isLiked = w.id in likedRelatedIds,
+                        onToggleLike = {
+                            likedRelatedIds = if (w.id in likedRelatedIds) likedRelatedIds - w.id else likedRelatedIds + w.id
+                        },
                         onClick = onOfflineNotice,
                     )
                 }
@@ -1235,6 +1345,7 @@ private fun MockTabbedCollectionScreen(
 ) {
     val colors = CouiPageDefaults.themeColors()
     val effectDark = isDarkBackdrop(colors.background)
+    val staticBackdrop = rememberCouiBackdrop()
     val backdrop = rememberCouiBackdrop()
     val overscroll = rememberCouiOverscrollEffect()
     val scope = rememberCoroutineScope()
@@ -1243,6 +1354,7 @@ private fun MockTabbedCollectionScreen(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var isWaterfall by remember { mutableStateOf(true) }
+    var likedIds by remember { mutableStateOf(emptySet<String>()) }
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabLabels.size })
     val gridStates = List(tabLabels.size) { rememberLazyStaggeredGridState() }
@@ -1259,6 +1371,12 @@ private fun MockTabbedCollectionScreen(
     }
 
     Box(Modifier.fillMaxSize().background(colors.background)) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .couiBackdrop(staticBackdrop)
+                .background(colors.background),
+        )
         Box(
             Modifier
                 .fillMaxSize()
@@ -1335,6 +1453,11 @@ private fun MockTabbedCollectionScreen(
                                     item = work,
                                     contentFilter = contentFilter,
                                     imageQuality = waterfallQuality,
+                                    backdrop = staticBackdrop,
+                                    isLiked = work.id in likedIds,
+                                    onToggleLike = {
+                                        likedIds = if (work.id in likedIds) likedIds - work.id else likedIds + work.id
+                                    },
                                     onClick = onOpenWork,
                                 )
                             }

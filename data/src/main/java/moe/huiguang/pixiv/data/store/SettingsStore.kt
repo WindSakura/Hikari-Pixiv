@@ -8,10 +8,14 @@ import moe.huiguang.pixiv.data.media.DownloadHistoryRecord
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.RecommendFilterConfig
 import moe.huiguang.pixiv.data.model.RecommendQualityLevel
+import moe.huiguang.pixiv.data.model.SearchHistoryEntry
+import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.model.SearchRatingFilter
 import moe.huiguang.pixiv.data.model.SearchSortOrder
+import moe.huiguang.pixiv.data.net.OAuthTokenResponse
 import moe.huiguang.pixiv.data.net.Session
 import moe.huiguang.pixiv.data.net.SessionHolder
+import moe.huiguang.pixiv.data.net.StoredAccount
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -201,6 +205,7 @@ data class ReaderStyle(
 data class SettingsState(
     val session: Session? = null,
     val sessionUserName: String = "",
+    val accounts: List<StoredAccount> = emptyList(),
     val r18Filter: ContentFilterPolicy = ContentFilterPolicy.SHOW,
     val r18gFilter: ContentFilterPolicy = ContentFilterPolicy.SHOW,
     val aiFilter: ContentFilterPolicy = ContentFilterPolicy.SHOW,
@@ -216,6 +221,7 @@ data class SettingsState(
     val leftHanded: Boolean = false,
     val welcomeAccepted: Boolean = false,
     val history: List<HistoryEntry> = emptyList(),
+    val searchHistory: List<SearchHistoryEntry> = emptyList(),
     val favoriteTags: List<String> = emptyList(),
     val blockedTags: List<String> = emptyList(),
     val downloadTreeUri: String = "",
@@ -252,6 +258,8 @@ data class SettingsState(
     val homeRecommendedFilter: Int = 7,
     val homeRankingTab: Int = 0,
     val homeFollowingFilter: Int = 7,
+    val homeBookmarksFilter: Int = 7,
+    val homeBookmarkPrivate: Boolean = false,
     val searchSortOrder: SearchSortOrder = SearchSortOrder.NEWEST,
     val searchRatingFilter: SearchRatingFilter = SearchRatingFilter.ALL,
     val searchHistoryFilter: Int = 0,
@@ -259,6 +267,8 @@ data class SettingsState(
     val downloadHistoryFilter: Int = 0,
     val reader: ReaderStyle = ReaderStyle(),
 ) {
+    val activeAccount: StoredAccount?
+        get() = session?.userId?.let { uid -> accounts.firstOrNull { it.userId == uid } }
     val revealR18: Boolean get() = r18Filter == ContentFilterPolicy.SHOW
     val contentFilter: ContentFilter
         get() = ContentFilter(
@@ -288,24 +298,40 @@ class SettingsStore(private val store: KeyValueStore) {
 
     val current: SettingsState get() = _state.value
 
+    @Volatile
+    var onSessionInvalidated: (() -> Unit)? = null
+
     init {
         publishSession(_state.value.session)
-        SessionHolder.onTokensRefreshed = { accessToken, refreshToken, expiresAtMillis, userId ->
-            saveOAuthSession(accessToken, refreshToken, expiresAtMillis, userId)
+        SessionHolder.onTokensRefreshed = null
+        SessionHolder.onOAuthTokenResponse = { tokens ->
+            saveOAuthAccount(tokens)
         }
         SessionHolder.onOAuthInvalidated = {
-            logout()
+            invalidateActiveSession()
         }
     }
 
     // --------------------------------------------------------------- session
 
     fun saveSession(cookie: String, userId: String) {
-        store.putString(KEY_COOKIE, cookie)
-        store.putString(KEY_USER_ID, userId)
-        val next = Session(cookie = cookie, userId = userId)
+        val existing = _state.value.accounts.firstOrNull { it.userId == userId }
+        val updatedAccount = (existing ?: StoredAccount(userId = userId)).copy(
+            cookie = cookie,
+            accessToken = "",
+            refreshToken = "",
+            expiresAtMillis = 0L,
+        )
+        val nextAccounts = upsertAccount(_state.value.accounts, updatedAccount)
+        persistAccounts(nextAccounts)
+        persistActiveSessionKeys(updatedAccount)
+        val next = updatedAccount.toSession()
         publishSession(next)
-        _state.value = _state.value.copy(session = next)
+        _state.value = _state.value.copy(
+            session = next,
+            sessionUserName = updatedAccount.name,
+            accounts = nextAccounts,
+        )
     }
 
     fun saveOAuthSession(
@@ -314,20 +340,54 @@ class SettingsStore(private val store: KeyValueStore) {
         expiresAtMillis: Long,
         userId: String,
     ) {
-        store.remove(KEY_COOKIE)
-        store.remove(KEY_PENDING_PKCE_VERIFIER)
-        store.putString(KEY_OAUTH_ACCESS_TOKEN, accessToken)
-        store.putString(KEY_OAUTH_REFRESH_TOKEN, refreshToken)
-        store.putString(KEY_OAUTH_EXPIRES_AT, expiresAtMillis.toString())
-        store.putString(KEY_USER_ID, userId)
-        val next = Session(
-            userId = userId,
-            accessToken = accessToken,
-            refreshToken = refreshToken,
-            expiresAtMillis = expiresAtMillis,
+        saveOAuthAccount(
+            OAuthTokenResponse(
+                accessToken = accessToken,
+                refreshToken = refreshToken,
+                expiresInSeconds = ((expiresAtMillis - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L),
+                expiresAtMillis = expiresAtMillis,
+                userId = userId,
+            ),
         )
+    }
+
+    /**
+     * Upserts an OAuth2 account into [SettingsState.accounts] and activates it,
+     * preserving any previously known profile metadata omitted by a partial refresh.
+     */
+    fun saveOAuthAccount(tokens: OAuthTokenResponse) {
+        val existing = _state.value.accounts.firstOrNull { it.userId == tokens.userId }
+        val resolvedName = tokens.userName.trim().ifEmpty { existing?.name.orEmpty() }
+        val resolvedAccount = tokens.userAccount.trim().ifEmpty { existing?.account.orEmpty() }
+        val resolvedMail = tokens.mailAddress.trim().ifEmpty { existing?.mailAddress.orEmpty() }
+        val resolvedAvatar = tokens.avatarUrl.trim().ifEmpty { existing?.avatarUrl.orEmpty() }
+        val metadataSynced = tokens.hasUserMetadata || existing?.metadataSynced == true
+        val updatedAccount = StoredAccount(
+            userId = tokens.userId,
+            cookie = "",
+            accessToken = tokens.accessToken,
+            refreshToken = tokens.refreshToken,
+            expiresAtMillis = tokens.expiresAtMillis,
+            name = resolvedName,
+            account = resolvedAccount,
+            mailAddress = resolvedMail,
+            avatarUrl = resolvedAvatar,
+            isPremium = if (tokens.hasUserMetadata) tokens.isPremium else (existing?.isPremium ?: false),
+            xRestrict = if (tokens.hasUserMetadata) tokens.xRestrict else (existing?.xRestrict ?: 0),
+            isMailAuthorized = if (tokens.hasUserMetadata) tokens.isMailAuthorized else (existing?.isMailAuthorized ?: false),
+            metadataSynced = metadataSynced,
+        )
+        store.remove(KEY_PENDING_PKCE_VERIFIER)
+        val nextAccounts = upsertAccount(_state.value.accounts, updatedAccount)
+        persistAccounts(nextAccounts)
+        persistActiveSessionKeys(updatedAccount)
+        val next = updatedAccount.toSession()
         publishSession(next)
-        _state.value = _state.value.copy(session = next)
+        _state.value = _state.value.copy(
+            session = next,
+            sessionUserName = updatedAccount.name,
+            accounts = nextAccounts,
+        )
     }
 
     fun savePendingPkceVerifier(verifier: String) {
@@ -343,12 +403,183 @@ class SettingsStore(private val store: KeyValueStore) {
 
     fun setSessionUserName(name: String) {
         val trimmed = name.trim()
-        if (trimmed.isEmpty() || trimmed == _state.value.sessionUserName) return
-        store.putString(KEY_USER_NAME, trimmed)
-        _state.value = _state.value.copy(sessionUserName = trimmed)
+        if (trimmed.isEmpty()) return
+        val activeUid = _state.value.session?.userId
+        if (activeUid != null) {
+            updateAccountProfile(userId = activeUid, name = trimmed)
+        } else if (trimmed != _state.value.sessionUserName) {
+            store.putString(KEY_USER_NAME, trimmed)
+            _state.value = _state.value.copy(sessionUserName = trimmed)
+        }
     }
 
+    /** Updates cached display metadata (nickname, avatar, handle) for a stored account. */
+    fun updateAccountProfile(
+        userId: String,
+        name: String = "",
+        avatarUrl: String = "",
+        account: String = "",
+    ) {
+        val cleanName = name.trim()
+        val cleanAvatar = avatarUrl.trim()
+        val cleanAccount = account.trim()
+        if (cleanName.isEmpty() && cleanAvatar.isEmpty() && cleanAccount.isEmpty()) return
+
+        val currentAccounts = _state.value.accounts
+        val index = currentAccounts.indexOfFirst { it.userId == userId }
+        if (index < 0) {
+            if (userId == _state.value.session?.userId && cleanName.isNotEmpty() && cleanName != _state.value.sessionUserName) {
+                store.putString(KEY_USER_NAME, cleanName)
+                _state.value = _state.value.copy(sessionUserName = cleanName)
+            }
+            return
+        }
+        val existing = currentAccounts[index]
+        val updated = existing.copy(
+            name = cleanName.ifEmpty { existing.name },
+            avatarUrl = cleanAvatar.ifEmpty { existing.avatarUrl },
+            account = cleanAccount.ifEmpty { existing.account },
+        )
+        if (updated == existing && (userId != _state.value.session?.userId || updated.name == _state.value.sessionUserName)) {
+            return
+        }
+        val nextAccounts = currentAccounts.toMutableList().apply { set(index, updated) }
+        persistAccounts(nextAccounts)
+        val isActive = userId == _state.value.session?.userId
+        if (isActive && updated.name.isNotEmpty()) {
+            store.putString(KEY_USER_NAME, updated.name)
+        }
+        _state.value = _state.value.copy(
+            accounts = nextAccounts,
+            sessionUserName = if (isActive) updated.name else _state.value.sessionUserName,
+        )
+    }
+
+    /**
+     * Switches the active session to a previously saved account in [SettingsState.accounts].
+     * Returns `true` when the active account actually changed.
+     */
+    fun switchAccount(userId: String): Boolean {
+        val target = _state.value.accounts.firstOrNull { it.userId == userId } ?: return false
+        if (_state.value.session?.userId == userId) return false
+        persistActiveSessionKeys(target)
+        clearNotificationBaselines()
+        val nextSession = target.toSession()
+        publishSession(nextSession)
+        _state.value = _state.value.copy(
+            session = nextSession,
+            sessionUserName = target.name,
+        )
+        return true
+    }
+
+    /**
+     * Removes [userId] from [SettingsState.accounts].
+     *
+     * When removing the currently active account, activates the first remaining
+     * saved account if any exist, otherwise clears the session back to guest mode.
+     * Returns `true` if the account existed and was removed.
+     */
+    fun removeAccount(userId: String): Boolean {
+        val currentAccounts = _state.value.accounts
+        if (currentAccounts.none { it.userId == userId }) return false
+        val nextAccounts = currentAccounts.filterNot { it.userId == userId }
+        persistAccounts(nextAccounts)
+        val removingActive = _state.value.session?.userId == userId
+        if (!removingActive) {
+            _state.value = _state.value.copy(accounts = nextAccounts)
+            return true
+        }
+        val fallback = nextAccounts.firstOrNull()
+        clearNotificationBaselines()
+        if (fallback != null) {
+            persistActiveSessionKeys(fallback)
+            val nextSession = fallback.toSession()
+            publishSession(nextSession)
+            _state.value = _state.value.copy(
+                session = nextSession,
+                sessionUserName = fallback.name,
+                accounts = nextAccounts,
+            )
+        } else {
+            clearActiveSessionKeys()
+            publishSession(null)
+            _state.value = _state.value.copy(
+                session = null,
+                sessionUserName = "",
+                accounts = emptyList(),
+            )
+        }
+        return true
+    }
+
+    /**
+     * Called when the active OAuth2 refresh token is rejected with `invalid_grant`.
+     * Drops only the expired active account and falls back to guest mode without
+     * silently switching to another saved account, then triggers [onSessionInvalidated].
+     */
+    fun invalidateActiveSession() {
+        val activeUid = _state.value.session?.userId
+        val nextAccounts = if (activeUid != null) {
+            _state.value.accounts.filterNot { it.userId == activeUid }
+        } else {
+            _state.value.accounts
+        }
+        persistAccounts(nextAccounts)
+        clearActiveSessionKeys()
+        clearNotificationBaselines()
+        publishSession(null)
+        _state.value = _state.value.copy(
+            session = null,
+            sessionUserName = "",
+            accounts = nextAccounts,
+        )
+        onSessionInvalidated?.invoke()
+    }
+
+    /** Clears all stored accounts and active session credentials. */
     fun logout() {
+        store.remove(KEY_ACCOUNTS)
+        clearActiveSessionKeys()
+        clearNotificationBaselines()
+        publishSession(null)
+        _state.value = _state.value.copy(session = null, sessionUserName = "", accounts = emptyList())
+    }
+
+    private fun upsertAccount(list: List<StoredAccount>, account: StoredAccount): List<StoredAccount> {
+        val existingIdx = list.indexOfFirst { it.userId == account.userId }
+        return if (existingIdx >= 0) {
+            list.toMutableList().apply { set(existingIdx, account) }
+        } else {
+            list + account
+        }
+    }
+
+    private fun persistActiveSessionKeys(account: StoredAccount) {
+        store.putString(KEY_USER_ID, account.userId)
+        if (account.name.isNotEmpty()) {
+            store.putString(KEY_USER_NAME, account.name)
+        } else {
+            store.remove(KEY_USER_NAME)
+        }
+        if (account.isOAuth) {
+            store.remove(KEY_COOKIE)
+            store.putString(KEY_OAUTH_ACCESS_TOKEN, account.accessToken)
+            store.putString(KEY_OAUTH_REFRESH_TOKEN, account.refreshToken)
+            store.putString(KEY_OAUTH_EXPIRES_AT, account.expiresAtMillis.toString())
+        } else {
+            store.remove(KEY_OAUTH_ACCESS_TOKEN)
+            store.remove(KEY_OAUTH_REFRESH_TOKEN)
+            store.remove(KEY_OAUTH_EXPIRES_AT)
+            if (account.cookie.isNotEmpty()) {
+                store.putString(KEY_COOKIE, account.cookie)
+            } else {
+                store.remove(KEY_COOKIE)
+            }
+        }
+    }
+
+    private fun clearActiveSessionKeys() {
         store.remove(KEY_COOKIE)
         store.remove(KEY_OAUTH_ACCESS_TOKEN)
         store.remove(KEY_OAUTH_REFRESH_TOKEN)
@@ -356,9 +587,14 @@ class SettingsStore(private val store: KeyValueStore) {
         store.remove(KEY_PENDING_PKCE_VERIFIER)
         store.remove(KEY_USER_ID)
         store.remove(KEY_USER_NAME)
-        clearNotificationBaselines()
-        publishSession(null)
-        _state.value = _state.value.copy(session = null, sessionUserName = "")
+    }
+
+    private fun persistAccounts(accounts: List<StoredAccount>) {
+        if (accounts.isEmpty()) {
+            store.remove(KEY_ACCOUNTS)
+        } else {
+            store.putString(KEY_ACCOUNTS, encodeAccounts(accounts))
+        }
     }
 
     private fun publishSession(session: Session?) {
@@ -552,6 +788,18 @@ class SettingsStore(private val store: KeyValueStore) {
         if (safe == 0) return
         store.putString(KEY_HOME_FOLLOWING_FILTER, safe.toString())
         _state.value = _state.value.copy(homeFollowingFilter = safe)
+    }
+
+    fun setHomeBookmarksFilter(mask: Int) {
+        val safe = mask and 7
+        if (safe == 0) return
+        store.putString(KEY_HOME_BOOKMARKS_FILTER, safe.toString())
+        _state.value = _state.value.copy(homeBookmarksFilter = safe)
+    }
+
+    fun setHomeBookmarkPrivate(privateOnly: Boolean) {
+        store.putBoolean(KEY_HOME_BOOKMARK_PRIVATE, privateOnly)
+        _state.value = _state.value.copy(homeBookmarkPrivate = privateOnly)
     }
 
     fun setSearchSortOrder(order: SearchSortOrder) {
@@ -845,6 +1093,42 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(history = emptyList())
     }
 
+    // -------------------------------------------------------- search history
+
+    /** Records a searched keyword or tag separately from work browsing history (newest first). */
+    fun addSearchHistory(
+        query: String,
+        mode: SearchMode = SearchMode.KEYWORD,
+        at: Long = System.currentTimeMillis(),
+    ) {
+        val normalized = query.trim()
+        if (normalized.isEmpty()) return
+        val modeKey = if (mode == SearchMode.TAG) "tag" else "keyword"
+        val entry = SearchHistoryEntry(query = normalized, mode = modeKey, at = at)
+        val next = (listOf(entry) + _state.value.searchHistory.filterNot {
+            it.query.equals(normalized, ignoreCase = true)
+        }).take(MAX_SEARCH_HISTORY)
+        store.putString(KEY_SEARCH_HISTORY, encodeSearchHistory(next))
+        _state.value = _state.value.copy(searchHistory = next)
+    }
+
+    fun removeSearchHistory(query: String) {
+        val normalized = query.trim()
+        if (normalized.isEmpty()) return
+        val next = _state.value.searchHistory.filterNot {
+            it.query.equals(normalized, ignoreCase = true)
+        }
+        if (next.size == _state.value.searchHistory.size) return
+        if (next.isEmpty()) store.remove(KEY_SEARCH_HISTORY)
+        else store.putString(KEY_SEARCH_HISTORY, encodeSearchHistory(next))
+        _state.value = _state.value.copy(searchHistory = next)
+    }
+
+    fun clearSearchHistory() {
+        store.remove(KEY_SEARCH_HISTORY)
+        _state.value = _state.value.copy(searchHistory = emptyList())
+    }
+
     fun recordDownloadHistory(entry: DownloadHistoryRecord) {
         val next = (listOf(entry) + _state.value.downloadHistory.filterNot { it.id == entry.id })
             .take(MAX_DOWNLOAD_HISTORY)
@@ -903,7 +1187,8 @@ class SettingsStore(private val store: KeyValueStore) {
         val refreshToken = store.getString(KEY_OAUTH_REFRESH_TOKEN).orEmpty()
         val expiresAtMillis = store.getString(KEY_OAUTH_EXPIRES_AT)?.toLongOrNull() ?: 0L
         val userId = store.getString(KEY_USER_ID)
-        val session = when {
+        val savedUserName = store.getString(KEY_USER_NAME).orEmpty()
+        val legacySession = when {
             !userId.isNullOrBlank() && (accessToken.isNotBlank() || refreshToken.isNotBlank()) -> Session(
                 cookie = cookie,
                 userId = userId,
@@ -914,6 +1199,45 @@ class SettingsStore(private val store: KeyValueStore) {
             !userId.isNullOrBlank() && cookie.isNotBlank() -> Session(cookie = cookie, userId = userId)
             else -> null
         }
+        val persistedAccounts = loadAccounts()
+        val accounts = when {
+            persistedAccounts.isNotEmpty() -> {
+                if (legacySession != null && persistedAccounts.none { it.userId == legacySession.userId }) {
+                    persistedAccounts + StoredAccount(
+                        userId = legacySession.userId,
+                        cookie = legacySession.cookie,
+                        accessToken = legacySession.accessToken,
+                        refreshToken = legacySession.refreshToken,
+                        expiresAtMillis = legacySession.expiresAtMillis,
+                        name = savedUserName,
+                    )
+                } else {
+                    persistedAccounts
+                }
+            }
+            legacySession != null -> listOf(
+                StoredAccount(
+                    userId = legacySession.userId,
+                    cookie = legacySession.cookie,
+                    accessToken = legacySession.accessToken,
+                    refreshToken = legacySession.refreshToken,
+                    expiresAtMillis = legacySession.expiresAtMillis,
+                    name = savedUserName,
+                ),
+            )
+            else -> emptyList()
+        }
+        val activeAccount = if (legacySession != null) {
+            accounts.firstOrNull { it.userId == legacySession.userId }
+        } else {
+            null
+        }
+        val session = activeAccount?.toSession() ?: legacySession
+        val resolvedUserName = when {
+            session == null -> ""
+            !activeAccount?.name.isNullOrBlank() -> activeAccount.name
+            else -> savedUserName
+        }
         val legacyRevealR18 = store.getBoolean(KEY_REVEAL_R18, true)
         val legacyDefaultPolicy = if (legacyRevealR18) ContentFilterPolicy.SHOW else ContentFilterPolicy.BLUR
         val r18Filter = ContentFilterPolicy.fromKey(store.getString(KEY_R18_POLICY)) ?: legacyDefaultPolicy
@@ -923,7 +1247,8 @@ class SettingsStore(private val store: KeyValueStore) {
         val hideBookmarkedInRecommend = store.getBoolean(KEY_HIDE_BOOKMARKED_IN_RECOMMEND, false)
         return SettingsState(
             session = session,
-            sessionUserName = if (session != null) store.getString(KEY_USER_NAME).orEmpty() else "",
+            sessionUserName = resolvedUserName,
+            accounts = accounts,
             r18Filter = r18Filter,
             r18gFilter = r18gFilter,
             aiFilter = aiFilter,
@@ -943,6 +1268,7 @@ class SettingsStore(private val store: KeyValueStore) {
             leftHanded = store.getBoolean(KEY_LEFT_HANDED, false),
             welcomeAccepted = store.getBoolean(KEY_WELCOME_ACCEPTED, false),
             history = loadHistory(),
+            searchHistory = loadSearchHistory(),
             favoriteTags = loadStringList(KEY_FAVORITE_TAGS),
             blockedTags = loadStringList(KEY_BLOCKED_TAGS),
             downloadTreeUri = store.getString(KEY_DOWNLOAD_TREE_URI).orEmpty(),
@@ -982,6 +1308,8 @@ class SettingsStore(private val store: KeyValueStore) {
             homeRecommendedFilter = coerceCategoryMask(readInt(KEY_HOME_RECOMMENDED_FILTER, 7)),
             homeRankingTab = readInt(KEY_HOME_RANKING_TAB, 0).coerceIn(0, 5),
             homeFollowingFilter = coerceCategoryMask(readInt(KEY_HOME_FOLLOWING_FILTER, 7)),
+            homeBookmarksFilter = coerceCategoryMask(readInt(KEY_HOME_BOOKMARKS_FILTER, 7)),
+            homeBookmarkPrivate = store.getBoolean(KEY_HOME_BOOKMARK_PRIVATE, false),
             searchSortOrder = store.getString(KEY_SEARCH_SORT_ORDER)
                 ?.let { raw -> SearchSortOrder.entries.firstOrNull { it.name == raw } }
                 ?: SearchSortOrder.NEWEST,
@@ -1011,6 +1339,107 @@ class SettingsStore(private val store: KeyValueStore) {
                 showRuby = store.getBoolean(KEY_READER_SHOW_RUBY, true),
             ),
         )
+    }
+
+    private fun loadAccounts(): List<StoredAccount> {
+        val raw = store.getString(KEY_ACCOUNTS) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val o = array.optJSONObject(i) ?: continue
+                    val uid = o.optString("uid").trim()
+                    if (uid.isEmpty()) continue
+                    val cookie = o.optString("cookie")
+                    val access = o.optString("access")
+                    val refresh = o.optString("refresh")
+                    if (cookie.isBlank() && access.isBlank() && refresh.isBlank()) continue
+                    if (any { it.userId == uid }) continue
+                    add(
+                        StoredAccount(
+                            userId = uid,
+                            cookie = cookie,
+                            accessToken = access,
+                            refreshToken = refresh,
+                            expiresAtMillis = o.optLong("expiresAt", 0L),
+                            name = o.optString("name"),
+                            account = o.optString("account"),
+                            mailAddress = o.optString("mail"),
+                            avatarUrl = o.optString("avatar"),
+                            isPremium = o.optBoolean("premium", false),
+                            xRestrict = o.optInt("xr", 0),
+                            isMailAuthorized = o.optBoolean("mailAuth", false),
+                            metadataSynced = o.optBoolean("metaSynced", false),
+                        ),
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun encodeAccounts(accounts: List<StoredAccount>): String {
+        val array = JSONArray()
+        accounts.forEach { a ->
+            array.put(
+                JSONObject().apply {
+                    put("uid", a.userId)
+                    if (a.cookie.isNotEmpty()) put("cookie", a.cookie)
+                    if (a.accessToken.isNotEmpty()) put("access", a.accessToken)
+                    if (a.refreshToken.isNotEmpty()) put("refresh", a.refreshToken)
+                    if (a.expiresAtMillis != 0L) put("expiresAt", a.expiresAtMillis)
+                    if (a.name.isNotEmpty()) put("name", a.name)
+                    if (a.account.isNotEmpty()) put("account", a.account)
+                    if (a.mailAddress.isNotEmpty()) put("mail", a.mailAddress)
+                    if (a.avatarUrl.isNotEmpty()) put("avatar", a.avatarUrl)
+                    if (a.isPremium) put("premium", true)
+                    if (a.xRestrict != 0) put("xr", a.xRestrict)
+                    if (a.isMailAuthorized) put("mailAuth", true)
+                    if (a.metadataSynced) put("metaSynced", true)
+                },
+            )
+        }
+        return array.toString()
+    }
+
+    private fun loadSearchHistory(): List<SearchHistoryEntry> {
+        val raw = store.getString(KEY_SEARCH_HISTORY) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            buildList {
+                val seen = HashSet<String>()
+                for (i in 0 until array.length()) {
+                    val o = array.optJSONObject(i) ?: continue
+                    val query = o.optString("q").trim()
+                    if (query.isEmpty() || !seen.add(query.lowercase())) continue
+                    val mode = if (o.optString("m") == "tag") "tag" else "keyword"
+                    add(
+                        SearchHistoryEntry(
+                            query = query,
+                            mode = mode,
+                            at = o.optLong("at"),
+                        ),
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun encodeSearchHistory(entries: List<SearchHistoryEntry>): String {
+        val array = JSONArray()
+        entries.forEach { e ->
+            array.put(
+                JSONObject().apply {
+                    put("q", e.query)
+                    if (e.mode == "tag") put("m", "tag")
+                    if (e.at != 0L) put("at", e.at)
+                },
+            )
+        }
+        return array.toString()
     }
 
     private fun loadHistory(): List<HistoryEntry> {
@@ -1160,6 +1589,7 @@ class SettingsStore(private val store: KeyValueStore) {
 
     companion object {
         private const val KEY_COOKIE = "session_cookie"
+        private const val KEY_ACCOUNTS = "stored_accounts"
         private const val KEY_OAUTH_ACCESS_TOKEN = "oauth_access_token"
         private const val KEY_OAUTH_REFRESH_TOKEN = "oauth_refresh_token"
         private const val KEY_OAUTH_EXPIRES_AT = "oauth_expires_at"
@@ -1182,6 +1612,7 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_LEFT_HANDED = "left_handed"
         private const val KEY_WELCOME_ACCEPTED = "welcome_accepted"
         private const val KEY_HISTORY = "history"
+        private const val KEY_SEARCH_HISTORY = "search_history"
         private const val KEY_FAVORITE_TAGS = "favorite_tags"
         private const val KEY_BLOCKED_TAGS = "blocked_tags"
         private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
@@ -1234,6 +1665,8 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_HOME_RECOMMENDED_FILTER = "home_recommended_filter"
         private const val KEY_HOME_RANKING_TAB = "home_ranking_tab"
         private const val KEY_HOME_FOLLOWING_FILTER = "home_following_filter"
+        private const val KEY_HOME_BOOKMARKS_FILTER = "home_bookmarks_filter"
+        private const val KEY_HOME_BOOKMARK_PRIVATE = "home_bookmark_private"
         private const val KEY_SEARCH_SORT_ORDER = "search_sort_order"
         private const val KEY_SEARCH_RATING_FILTER = "search_rating_filter"
         private const val KEY_SEARCH_HISTORY_FILTER = "search_history_filter"
@@ -1245,6 +1678,7 @@ class SettingsStore(private val store: KeyValueStore) {
         const val KEY_NOTIF_SEEN_SERIES_EPISODES = "notif_seen_series_episodes"
         const val KEY_NOTIF_SEEN_PIXIVISION = "notif_seen_pixivision"
         private const val MAX_HISTORY = 60
+        private const val MAX_SEARCH_HISTORY = 40
         private const val MAX_DOWNLOAD_HISTORY = 200
         const val MIN_DOWNLOAD_CONCURRENCY = 1
         const val MAX_DOWNLOAD_CONCURRENCY = 5

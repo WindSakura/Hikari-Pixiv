@@ -95,7 +95,20 @@ class PixivOAuthClientTest {
                   "expires_in": 3600,
                   "token_type": "bearer",
                   "refresh_token": "ref_token_1",
-                  "user": { "id": "424242", "name": "HikariTester", "account": "hikari_test" }
+                  "user": {
+                    "id": "424242",
+                    "name": "HikariTester",
+                    "account": "hikari_test",
+                    "mail_address": "tester@example.com",
+                    "is_premium": true,
+                    "x_restrict": 2,
+                    "is_mail_authorized": true,
+                    "profile_image_urls": {
+                      "px_16x16": "https://i.pximg.net/user/16.jpg",
+                      "px_50x50": "https://i.pximg.net/user/50.jpg",
+                      "px_170x170": "https://i.pximg.net/user/170.jpg"
+                    }
+                  }
                 }
             """.trimIndent().toByteArray(StandardCharsets.UTF_8)
             ex.sendResponseHeaders(200, json.size.toLong())
@@ -121,6 +134,13 @@ class PixivOAuthClientTest {
         assertEquals(1_700_000_000_000L + 3_600_000L, result.expiresAtMillis)
         assertEquals("424242", result.userId)
         assertEquals("HikariTester", result.userName)
+        assertEquals("hikari_test", result.userAccount)
+        assertEquals("tester@example.com", result.mailAddress)
+        assertEquals("https://i.pximg.net/user/170.jpg", result.avatarUrl)
+        assertTrue(result.isPremium)
+        assertEquals(2, result.xRestrict)
+        assertTrue(result.isMailAuthorized)
+        assertTrue(result.hasUserMetadata)
     }
 
     @Test

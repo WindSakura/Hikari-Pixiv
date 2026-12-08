@@ -59,4 +59,25 @@ class BookmarksCacheTest {
         assertEquals(2, addedCount)
         assertEquals(listOf("5", "4", "3", "2", "1"), merged.map { it.id })
     }
+
+    @Test
+    fun `pruneUnbookmarked removes only entries marked false for session user`() {
+        val cache = BookmarksCache(capacity = 4)
+        val pub = listOf(bookmark("i1"), bookmark("i2"), bookmark("n1", HistoryEntry.KIND_NOVEL))
+        val priv = listOf(bookmark("p1"), bookmark("n2", HistoryEntry.KIND_NOVEL))
+        val otherUser = listOf(bookmark("i2"))
+        cache.put("u1", "u1", false, BookmarksCache.Entry(items = pub, offset = 48, ended = false))
+        cache.put("u1", "u1", true, BookmarksCache.Entry(items = priv, offset = 48, ended = true))
+        cache.put("u1", "other", false, BookmarksCache.Entry(items = otherUser, offset = 48, ended = false))
+
+        cache.pruneUnbookmarked(
+            sessionUserId = "u1",
+            bookmarkedIllusts = mapOf("i1" to true, "i2" to false, "p1" to false),
+            bookmarkedNovels = mapOf("n1" to false, "n2" to true),
+        )
+
+        assertEquals(listOf("i1"), cache.get("u1", "u1", false)!!.items.map { it.id })
+        assertEquals(listOf("n2"), cache.get("u1", "u1", true)!!.items.map { it.id })
+        assertEquals(listOf("i2"), cache.get("u1", "other", false)!!.items.map { it.id })
+    }
 }

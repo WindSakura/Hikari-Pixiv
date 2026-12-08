@@ -210,6 +210,16 @@ private fun dedupKey(url: String): String {
     return "$scheme://$host$path$query"
 }
 
+internal fun authorLinkFromUrl(
+    url: String,
+    fallbackLabel: String = "",
+): AuthorLink? {
+    val normalized = normalizeSafeHttpUrl(url.trim()) ?: return null
+    val parsed = buildAuthorLink(normalized, range = null, webpageFallbackLabel = fallbackLabel)
+    val customLabel = fallbackLabel.trim()
+    return if (customLabel.isNotEmpty()) parsed.copy(label = customLabel) else parsed
+}
+
 private fun buildAuthorLink(
     url: String,
     range: IntRange?,

@@ -37,6 +37,24 @@ enum class SearchMode(val sMode: String) {
     TAG("s_tag"),
 }
 
+/** One searched keyword or tag stored independently from work browsing history. */
+data class SearchHistoryEntry(
+    val query: String,
+    /** `"keyword"` or `"tag"`. */
+    val mode: String = "keyword",
+    val at: Long = 0L,
+)
+
+/** One Pixiv recommended/trending tag paired with its representative artwork cover. */
+data class TrendingTagItem(
+    val tag: String,
+    val translatedName: String = "",
+    val thumbUrl: String = "",
+    val illustId: String = "",
+    val xRestrict: Int = 0,
+    val aiType: Int = 0,
+)
+
 enum class SearchCategory { ILLUST, MANGA, NOVEL }
 
 /** Metadata for a novel series, from `/ajax/novel/series/{id}`. */

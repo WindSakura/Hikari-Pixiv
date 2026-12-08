@@ -3,7 +3,10 @@ package moe.huiguang.pixiv.data
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import moe.huiguang.pixiv.data.model.RankingMode
@@ -921,6 +924,7 @@ class PixivApiHttpTest {
             api.client.newCall(directReq).execute().close()
             assertNull(capturedCookieOnAppApi)
         } finally {
+            SessionHolder.onOAuthTokenResponse = null
             SessionHolder.onTokensRefreshed = null
             SessionHolder.accessToken = null
             SessionHolder.refreshToken = null
@@ -929,6 +933,318 @@ class PixivApiHttpTest {
             appServer.stop(0)
             appPool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `appApi resolves illust and novel series chronological order and prev next navigation`() = runBlocking {
+        val appPool = Executors.newCachedThreadPool()
+        val appServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = appPool
+            createContext("/") { ex ->
+                val path = ex.requestURI.path
+                val query = ex.requestURI.query.orEmpty()
+                val port = address.port
+                val (code, body) = when (path) {
+                    "/v1/illust/detail" -> 200 to """
+                        {"illust":{
+                          "id":502,"title":"Ep 2","type":"manga",
+                          "image_urls":{"square_medium":"https://i.pximg.net/502.jpg","medium":"https://i.pximg.net/502_m.jpg","large":"https://i.pximg.net/502_l.jpg"},
+                          "user":{"id":10,"name":"AuthorA","profile_image_urls":{"medium":"https://i.pximg.net/u10.jpg"}},
+                          "tags":[],"create_date":"2026-01-02T00:00:00+09:00","page_count":2,"width":800,"height":1200,
+                          "total_bookmarks":10,"total_view":100,"caption":"",
+                          "meta_single_page":{"original_image_url":"https://i.pximg.net/502_o.jpg"},
+                          "series":{"id":900,"title":"MangaSeries"}
+                        }}
+                    """.trimIndent()
+
+                    "/v1/illust/series" -> if (query.contains("offset=2")) {
+                        200 to """
+                        {"illusts":[
+                          {"id":501,"title":"Ep 1","type":"manga","create_date":"2026-01-01T00:00:00+09:00","image_urls":{"medium":"https://i.pximg.net/501_m.jpg"},"user":{"id":10,"name":"AuthorA"},"page_count":3}
+                        ],"next_url":null}
+                        """.trimIndent()
+                    } else {
+                        200 to """
+                        {"illusts":[
+                          {"id":503,"title":"Ep 3","type":"manga","create_date":"2026-01-03T00:00:00+09:00","image_urls":{"medium":"https://i.pximg.net/503_m.jpg"},"user":{"id":10,"name":"AuthorA"},"page_count":4},
+                          {"id":502,"title":"Ep 2","type":"manga","create_date":"2026-01-02T00:00:00+09:00","image_urls":{"medium":"https://i.pximg.net/502_m.jpg"},"user":{"id":10,"name":"AuthorA"},"page_count":2}
+                        ],"next_url":"http://127.0.0.1:$port/v1/illust/series?illust_series_id=900&offset=2"}
+                        """.trimIndent()
+                    }
+
+                    "/v2/novel/detail" -> if (query.contains("novel_id=704")) {
+                        200 to """
+                        {"novel":{
+                          "id":704,"title":"Ch 4","caption":"","create_date":"2026-01-04T00:00:00+09:00",
+                          "image_urls":{"medium":"https://i.pximg.net/704.jpg"},
+                          "user":{"id":20,"name":"AuthorN"},"tags":[],"text_length":500,"total_bookmarks":5,"total_view":50,
+                          "series":{"id":800,"title":"NovelSeries"}
+                        }}
+                        """.trimIndent()
+                    } else {
+                        200 to """
+                        {"novel":{
+                          "id":702,"title":"Ch 2","caption":"","create_date":"2026-01-02T00:00:00+09:00",
+                          "image_urls":{"medium":"https://i.pximg.net/702.jpg"},
+                          "user":{"id":20,"name":"AuthorN"},"tags":[],"text_length":500,"total_bookmarks":5,"total_view":50,
+                          "series":{"id":800,"title":"NovelSeries"}
+                        }}
+                        """.trimIndent()
+                    }
+
+                    "/webview/v2/novel" -> if (query.contains("id=704")) {
+                        200 to """
+                        <script>novel: {"id":"704","seriesId":"800","seriesTitle":"NovelSeries","text":"hello","seriesNavigation":{"order":4,"prevNovel":{"id":"705","title":"Ch 5","order":5,"viewable":true},"nextNovel":{"id":"703","title":"Ch 3","order":3,"viewable":true}}}</script>
+                        """.trimIndent()
+                    } else {
+                        404 to ""
+                    }
+
+                    "/v1/novel/text" -> 200 to """{"novel_text":"body text"}"""
+
+                    "/v1/novel/series" -> if (query.contains("last_order=2")) {
+                        200 to """
+                        {"novels":[
+                          {"id":703,"title":"Ch 3","image_urls":{"medium":"https://i.pximg.net/703.jpg"},"user":{"id":20,"name":"AuthorN"}}
+                        ],"next_url":null}
+                        """.trimIndent()
+                    } else {
+                        200 to """
+                        {"novels":[
+                          {"id":701,"title":"Ch 1","image_urls":{"medium":"https://i.pximg.net/701.jpg"},"user":{"id":20,"name":"AuthorN"}},
+                          {"id":702,"title":"Ch 2","image_urls":{"medium":"https://i.pximg.net/702.jpg"},"user":{"id":20,"name":"AuthorN"}}
+                        ],"next_url":"http://127.0.0.1:$port/v1/novel/series?series_id=800&last_order=2"}
+                        """.trimIndent()
+                    }
+
+                    else -> 404 to "{}"
+                }
+                val bytes = body.toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add(
+                    "Content-Type",
+                    if (path == "/webview/v2/novel") "text/html; charset=utf-8" else "application/json; charset=utf-8",
+                )
+                ex.sendResponseHeaders(code, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        try {
+            val port = appServer.address.port
+            SessionHolder.accessToken = "valid_token"
+            SessionHolder.refreshToken = "refresh_token"
+            SessionHolder.expiresAtMillis = Long.MAX_VALUE
+            SessionHolder.userId = "555"
+
+            val api = PixivApi(
+                baseUrl = "http://127.0.0.1:$port",
+                appApiBaseUrl = "http://127.0.0.1:$port",
+                cookieProvider = { "" },
+                oauthClient = PixivOAuthClient(tokenUrl = "http://127.0.0.1:$port/auth/token"),
+            )
+
+            // Illust/manga series: descending App API response must flip to ascending 1..3 with prev/next populated.
+            val illustDetail = api.illust("502")
+            assertNotNull(illustDetail?.series)
+            val illustSeries = illustDetail!!.series!!
+            assertEquals("900", illustSeries.seriesId)
+            assertEquals(2, illustSeries.order)
+            assertEquals("501", illustSeries.prev?.id)
+            assertEquals(1, illustSeries.prev?.order)
+            assertEquals("503", illustSeries.next?.id)
+            assertEquals(3, illustSeries.next?.order)
+
+            val illustList = api.seriesEpisodes("900", "502", isNovel = false)
+            assertEquals(listOf("501", "502", "503"), illustList.map { it.id })
+            assertEquals(listOf(1, 2, 3), illustList.map { it.order })
+
+            // Novel series fallback when webview omits seriesNavigation: paginates /v1/novel/series and populates prev/next.
+            val novelFallback = api.novel("702")
+            val fallbackSeries = novelFallback?.series
+            assertNotNull(fallbackSeries)
+            assertEquals(2, fallbackSeries!!.order)
+            assertEquals("701", fallbackSeries.prev?.id)
+            assertEquals("703", fallbackSeries.next?.id)
+            assertEquals(listOf("701", "702", "703"), api.novelSeriesAllEpisodes("800").map { it.id })
+
+            // Novel webview swapped prev/next normalization: ensures prev has order < current < next.
+            val novelSwapped = api.novel("704")
+            val swappedSeries = novelSwapped?.series
+            assertNotNull(swappedSeries)
+            assertEquals(4, swappedSeries!!.order)
+            assertEquals("703", swappedSeries.prev?.id)
+            assertEquals("705", swappedSeries.next?.id)
+        } finally {
+            SessionHolder.accessToken = null
+            SessionHolder.refreshToken = null
+            SessionHolder.expiresAtMillis = 0L
+            SessionHolder.userId = null
+            appServer.stop(0)
+            appPool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `appApi deduplicates concurrent detail gets, caches 15s, and handles 429 retry and cooldown`() = runBlocking {
+        val illustCalls = AtomicInteger(0)
+        val searchCalls = AtomicInteger(0)
+        val oauthRefreshCalls = AtomicInteger(0)
+        val appPool = Executors.newCachedThreadPool()
+        val appServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = appPool
+            createContext("/") { ex ->
+                val path = ex.requestURI.path
+                val (code, body) = when (path) {
+                    "/auth/token" -> {
+                        oauthRefreshCalls.incrementAndGet()
+                        200 to """{"access_token":"t","expires_in":3600,"refresh_token":"r"}"""
+                    }
+                    "/v1/illust/detail" -> {
+                        illustCalls.incrementAndGet()
+                        Thread.sleep(80L)
+                        200 to APP_ILLUST_DETAIL_JSON
+                    }
+                    "/v1/search/illust" -> {
+                        val n = searchCalls.incrementAndGet()
+                        if (n == 1) {
+                            // First attempt gets 429 -> loopback retries once after 30ms -> succeeds on n == 2.
+                            429 to """{"error":{"message":"Rate Limit Exceeded"}}"""
+                        } else if (n == 2) {
+                            200 to """{"illusts":[],"next_url":null}"""
+                        } else {
+                            // Persistent 429 -> triggers cooldown window.
+                            429 to """{"error":{"message":"Rate Limit Exceeded"}}"""
+                        }
+                    }
+                    else -> 404 to "{}"
+                }
+                val bytes = body.toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(code, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        try {
+            val port = appServer.address.port
+            SessionHolder.accessToken = "valid_token"
+            SessionHolder.refreshToken = "refresh_token"
+            SessionHolder.expiresAtMillis = Long.MAX_VALUE
+            SessionHolder.userId = "555"
+
+            val api = PixivApi(
+                baseUrl = "http://127.0.0.1:$port",
+                appApiBaseUrl = "http://127.0.0.1:$port",
+                cookieProvider = { "" },
+                oauthClient = PixivOAuthClient(tokenUrl = "http://127.0.0.1:$port/auth/token"),
+            )
+
+            // Concurrent identical GETs deduplicate into a single HTTP request, then 15s cache serves repeat call.
+            val concurrent = coroutineScope {
+                List(4) { async { api.illust("8888") } }.awaitAll()
+            }
+            assertTrue(concurrent.all { it?.id == "8888" })
+            assertEquals(1, illustCalls.get())
+            assertEquals("8888", api.illust("8888")?.id)
+            assertEquals(1, illustCalls.get())
+
+            // Transient 429 automatically retries once and succeeds without triggering bogus OAuth refresh.
+            val recovered = api.search(
+                word = "test",
+                mode = SearchMode.KEYWORD,
+                page = 1,
+                limit = 10,
+            )
+            assertTrue(recovered.isEmpty())
+            assertEquals(2, searchCalls.get())
+            assertEquals(0, oauthRefreshCalls.get())
+
+            // Persistent 429 triggers cooldown so immediate subsequent calls short-circuit before hitting server.
+            var firstFail = false
+            try {
+                api.search(word = "test2", mode = SearchMode.KEYWORD, page = 1, limit = 10)
+            } catch (_: Throwable) {
+                firstFail = true
+            }
+            assertTrue(firstFail)
+            val callsAfterCooldownTriggered = searchCalls.get()
+
+            var shortCircuited = false
+            try {
+                api.search(word = "test3", mode = SearchMode.KEYWORD, page = 1, limit = 10)
+            } catch (_: Throwable) {
+                shortCircuited = true
+            }
+            assertTrue(shortCircuited)
+            assertEquals(callsAfterCooldownTriggered, searchCalls.get())
+            assertEquals(0, oauthRefreshCalls.get())
+        } finally {
+            SessionHolder.accessToken = null
+            SessionHolder.refreshToken = null
+            SessionHolder.expiresAtMillis = 0L
+            SessionHolder.userId = null
+            appServer.stop(0)
+            appPool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `extractTrendingTagItems pairs popular tags with distinct covers and respects adult filter`() {
+        val items = listOf(
+            SearchItem(
+                id = "1",
+                category = SearchCategory.ILLUST,
+                title = "Sky",
+                thumbUrl = "https://i.pximg.net/1.jpg",
+                fullUrl = "https://i.pximg.net/1.jpg",
+                userId = "10",
+                userName = "A",
+                xRestrict = 0,
+                width = 800,
+                height = 800,
+                pageCount = 1,
+                textCount = 0,
+                tags = listOf("オリジナル", "青空", "1000users入り"),
+                seriesTitle = null,
+            ),
+            SearchItem(
+                id = "2",
+                category = SearchCategory.ILLUST,
+                title = "Clouds",
+                thumbUrl = "https://i.pximg.net/2.jpg",
+                fullUrl = "https://i.pximg.net/2.jpg",
+                userId = "11",
+                userName = "B",
+                xRestrict = 0,
+                width = 800,
+                height = 800,
+                pageCount = 1,
+                textCount = 0,
+                tags = listOf("オリジナル", "風景"),
+                seriesTitle = null,
+            ),
+            SearchItem(
+                id = "3",
+                category = SearchCategory.ILLUST,
+                title = "Adult",
+                thumbUrl = "https://i.pximg.net/3.jpg",
+                fullUrl = "https://i.pximg.net/3.jpg",
+                userId = "12",
+                userName = "C",
+                xRestrict = 1,
+                width = 800,
+                height = 800,
+                pageCount = 1,
+                textCount = 0,
+                tags = listOf("R-18", "secret_tag"),
+                seriesTitle = null,
+            ),
+        )
+        val safe = moe.huiguang.pixiv.data.net.extractTrendingTagItems(items, limit = 10, includeAdult = false)
+        assertEquals(listOf("オリジナル", "青空", "風景"), safe.map { it.tag })
+        assertEquals("https://i.pximg.net/1.jpg", safe[0].thumbUrl)
+        assertEquals("https://i.pximg.net/2.jpg", safe[2].thumbUrl)
+        assertFalse(safe.any { it.tag == "1000users入り" || it.tag == "R-18" || it.tag == "secret_tag" })
     }
 
     private companion object {

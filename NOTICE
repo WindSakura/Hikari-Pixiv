@@ -13,8 +13,9 @@
 3. 「Pixiv」、「Pixivision」及相关标识与商标归 Pixiv Inc. 所有；「ColorOS」相关名称与商标
    归 OPPO 广东移动通信有限公司所有。
 4. 应用内展示的插画、漫画、小说正文、封面及配图版权均归对应原作者或权利人所有；
-   应用启动图标（含 ic_launcher_foreground_art.png）及项目专属美术素材版权归项目作者（silorny）所有，
-   仅用于本客户端识别展示，保留全部权利，不适用代码区的 MPL-2.0 再分发授权。
+   应用启动图标（含 ic_launcher_foreground_art.png）及项目专属美术素材版权归项目作者
+   （Copyright (c) 2026 silorny）所有，仅用于本客户端识别展示，保留全部权利，不适用代码区的 MPL-2.0 再分发授权。
+   绘光自有源代码版权：Copyright (c) 2026 silorny and Hikari Contributors。
 
 二、上游设计库与随附资源许可声明
 --------------------------------
@@ -109,12 +110,12 @@
 
 15. Lucide Icons
     - 许可协议：ISC / MIT (Feather)
-    - 版权归属：Lucide Icons and Contributors（含衍生自 Feather 的 MIT 图标，Copyright (c) 2013-present Cole Bemis）
+    - 版权归属：Copyright (c) 2026 Lucide Icons and Contributors（含衍生自 Feather 的 MIT 图标，Copyright (c) 2013-present Cole Bemis）
     - 主页：https://lucide.dev/icons/
-    - 说明：详情/查看器/阅读器/收藏页的通用操作图标（下载、外链、导出、书签、重置、检查、眼睛、最大化等）
+    - 说明：详情/查看器/阅读器/收藏页的通用操作图标（下载、外链、导出、书签、重置、检查、眼睛、最大化等）；其中 LucideThin.kt 对 23 个图标统一调整为 1.4dp 描边宽度（保留原有路径几何与许可说明）
 
-16. Compose Icons (Lucide for Compose)
+16. Compose Icons / Composables (icons-lucide)
     - 许可协议：MIT
-    - 版权归属：Composable Horizons
+    - 版权归属：Copyright (c) 2025 Composable Horizons
     - 主页：https://github.com/composablehorizons/composeicons
     - 说明：Lucide 图标的 Jetpack Compose `ImageVector` 封装（com.composables:icons-lucide）

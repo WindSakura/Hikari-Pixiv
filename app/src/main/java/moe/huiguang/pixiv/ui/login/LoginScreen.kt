@@ -75,6 +75,7 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
+import moe.huiguang.pixiv.ui.common.SecureWindowEffect
 
 /**
  * Three-in-one OAuth2 sign-in screen:
@@ -106,9 +107,11 @@ fun LoginScreen(
     var problem by remember { mutableStateOf<String?>(null) }
     var showCallbackDialog by rememberSaveable { mutableStateOf(false) }
     var showRefreshDialog by rememberSaveable { mutableStateOf(false) }
-    var activeVerifier by rememberSaveable {
+    // Keep PKCE verifier in volatile memory only so plaintext verifier is never serialized to savedInstanceState.
+    var activeVerifier by remember {
         mutableStateOf(settingsStore.peekPendingPkceVerifier())
     }
+    SecureWindowEffect(active = showCallbackDialog || showRefreshDialog)
 
     val callbackDraft = rememberTextFieldState()
     val refreshDraft = rememberTextFieldState()
@@ -141,12 +144,7 @@ fun LoginScreen(
     fun completeLogin(tokens: OAuthTokenResponse) {
         loginSucceeded = true
         activeVerifier = null
-        settingsStore.saveOAuthSession(
-            accessToken = tokens.accessToken,
-            refreshToken = tokens.refreshToken,
-            expiresAtMillis = tokens.expiresAtMillis,
-            userId = tokens.userId,
-        )
+        settingsStore.saveOAuthAccount(tokens)
         clearLegacyWebViewCookies()
         onLoggedIn()
     }

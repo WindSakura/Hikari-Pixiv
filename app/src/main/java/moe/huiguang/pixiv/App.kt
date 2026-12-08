@@ -18,7 +18,7 @@ class App : Application() {
         container.notifications.ensureChannels()
         val settingsState = container.settings.current
         if (settingsState.welcomeAccepted) {
-            AppUpdateCheckWorker.syncSchedule(this, settingsState.notifAppUpdate)
+            AppUpdateCheckWorker.syncSchedule(this, settingsState)
             PixivNotificationPollWorker.syncSchedule(this, settingsState)
         }
         ExternalLinkIntegration.sync(

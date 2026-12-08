@@ -37,14 +37,18 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -117,6 +121,7 @@ import moe.huiguang.pixiv.data.model.PixivisionSummary
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.repo.EngagementRepository
 import moe.huiguang.pixiv.data.store.HomeFeedCache
 import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
@@ -134,14 +139,25 @@ import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.WaterfallSkeleton
 import moe.huiguang.pixiv.design.components.rememberAdaptiveSegmentedControlWidth
 import moe.huiguang.pixiv.design.components.rememberCardPressIndication
+import moe.huiguang.pixiv.design.components.resolveCardLiked
 import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
+import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
 import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
+
+internal const val HOME_SECTION_RECOMMEND = 0
+internal const val HOME_SECTION_RANKING = 1
+internal const val HOME_SECTION_DYNAMICS = 2
+internal const val HOME_SECTION_BOOKMARKS = 3
+internal const val HOME_SECTION_COUNT = 4
 
 internal const val HOME_FILTER_ILLUST = 1
 internal const val HOME_FILTER_MANGA = 2
 internal const val HOME_FILTER_NOVEL = 4
 internal const val DEFAULT_HOME_WORK_FILTER = HOME_FILTER_ILLUST or HOME_FILTER_MANGA
+
+private const val BOOKMARK_MENU_PUBLIC = -1
+private const val BOOKMARK_MENU_PRIVATE = -2
 
 @Stable
 class HomeTabState internal constructor(
@@ -150,10 +166,12 @@ class HomeTabState internal constructor(
     private val recommendedFilterState: MutableIntState,
     private val rankingTabState: MutableIntState,
     private val followingFilterState: MutableIntState,
+    private val bookmarksFilterState: MutableIntState,
+    private val bookmarkPrivateState: MutableState<Boolean>,
 ) {
     var section: Int
         get() = sectionState.intValue
-        set(value) { sectionState.intValue = value }
+        set(value) { sectionState.intValue = value.coerceIn(0, HOME_SECTION_COUNT - 1) }
     var recommendedFilter: Int
         get() = recommendedFilterState.intValue
         set(value) { recommendedFilterState.intValue = value }
@@ -163,12 +181,18 @@ class HomeTabState internal constructor(
     var followingFilter: Int
         get() = followingFilterState.intValue
         set(value) { followingFilterState.intValue = value }
+    var bookmarksFilter: Int
+        get() = bookmarksFilterState.intValue
+        set(value) { bookmarksFilterState.intValue = value }
+    var bookmarkPrivate: Boolean
+        get() = bookmarkPrivateState.value
+        set(value) { bookmarkPrivateState.value = value }
 }
 
 @Composable
 fun rememberHomeTabState(settings: SettingsStore? = null): HomeTabState {
     val initial = settings?.current
-    val gridStates = List(3) { rememberLazyStaggeredGridState() }
+    val gridStates = List(HOME_SECTION_COUNT) { rememberLazyStaggeredGridState() }
     val sectionState = rememberSaveable { mutableIntStateOf(0) }
     val recommendedFilterState = rememberSaveable {
         mutableIntStateOf(initial?.homeRecommendedFilter ?: DEFAULT_HOME_WORK_FILTER)
@@ -179,6 +203,12 @@ fun rememberHomeTabState(settings: SettingsStore? = null): HomeTabState {
     val followingFilterState = rememberSaveable {
         mutableIntStateOf(initial?.homeFollowingFilter ?: DEFAULT_HOME_WORK_FILTER)
     }
+    val bookmarksFilterState = rememberSaveable {
+        mutableIntStateOf(initial?.homeBookmarksFilter ?: DEFAULT_HOME_WORK_FILTER)
+    }
+    val bookmarkPrivateState = rememberSaveable {
+        mutableStateOf(initial?.homeBookmarkPrivate ?: false)
+    }
     return remember(gridStates) {
         HomeTabState(
             gridStates = gridStates,
@@ -186,6 +216,8 @@ fun rememberHomeTabState(settings: SettingsStore? = null): HomeTabState {
             recommendedFilterState = recommendedFilterState,
             rankingTabState = rankingTabState,
             followingFilterState = followingFilterState,
+            bookmarksFilterState = bookmarksFilterState,
+            bookmarkPrivateState = bookmarkPrivateState,
         )
     }
 }
@@ -199,18 +231,20 @@ fun HomeTopBar(
     leftHanded: Boolean = false,
     settings: SettingsStore? = null,
 ) {
-    val section = tabState.section
+    val section = tabState.section.coerceIn(0, HOME_SECTION_COUNT - 1)
     val rankingTab = tabState.rankingTab
     val recommendedFilter = tabState.recommendedFilter
     val followingFilter = tabState.followingFilter
+    val bookmarksFilter = tabState.bookmarksFilter
+    val bookmarkPrivate = tabState.bookmarkPrivate
     val activeGrid = tabState.gridStates[section]
     val collapsed by remember(activeGrid) {
         derivedStateOf {
             activeGrid.firstVisibleItemIndex > 0 || activeGrid.firstVisibleItemScrollOffset > 24
         }
     }
-    val categoryItems = if (section == 1) {
-        listOf(
+    val categoryItems = when (section) {
+        HOME_SECTION_RANKING -> listOf(
             CouiMenuItem(0, stringResource(R.string.ranking_daily), selected = rankingTab == 0),
             CouiMenuItem(1, stringResource(R.string.ranking_weekly), selected = rankingTab == 1),
             CouiMenuItem(2, stringResource(R.string.ranking_monthly), selected = rankingTab == 2),
@@ -218,30 +252,63 @@ fun HomeTopBar(
             CouiMenuItem(4, stringResource(R.string.filter_illust), selected = rankingTab == 4, dividerBefore = true),
             CouiMenuItem(5, stringResource(R.string.filter_manga), selected = rankingTab == 5),
         )
-    } else {
-        val activeWorkFilter = (if (section == 2) followingFilter else recommendedFilter)
-            .takeIf { (it and (HOME_FILTER_ILLUST or HOME_FILTER_MANGA or HOME_FILTER_NOVEL)) != 0 }
-            ?: DEFAULT_HOME_WORK_FILTER
-        val illustSelected = (activeWorkFilter and HOME_FILTER_ILLUST) != 0
-        val mangaSelected = (activeWorkFilter and HOME_FILTER_MANGA) != 0
-        val novelSelected = (activeWorkFilter and HOME_FILTER_NOVEL) != 0
-        listOf(
-            CouiMenuItem(
-                value = HOME_FILTER_ILLUST,
-                text = stringResource(R.string.filter_illust),
-                selected = illustSelected,
-            ),
-            CouiMenuItem(
-                value = HOME_FILTER_MANGA,
-                text = stringResource(R.string.filter_manga),
-                selected = mangaSelected,
-            ),
-            CouiMenuItem(
-                value = HOME_FILTER_NOVEL,
-                text = stringResource(R.string.filter_novel),
-                selected = novelSelected,
-            ),
-        )
+
+        HOME_SECTION_BOOKMARKS -> {
+            val activeWorkFilter = bookmarksFilter
+                .takeIf { (it and (HOME_FILTER_ILLUST or HOME_FILTER_MANGA or HOME_FILTER_NOVEL)) != 0 }
+                ?: DEFAULT_HOME_WORK_FILTER
+            listOf(
+                CouiMenuItem(
+                    value = BOOKMARK_MENU_PUBLIC,
+                    text = stringResource(R.string.bookmarks_visibility_public),
+                    selected = !bookmarkPrivate,
+                ),
+                CouiMenuItem(
+                    value = BOOKMARK_MENU_PRIVATE,
+                    text = stringResource(R.string.bookmarks_visibility_private),
+                    selected = bookmarkPrivate,
+                ),
+                CouiMenuItem(
+                    value = HOME_FILTER_ILLUST,
+                    text = stringResource(R.string.filter_illust),
+                    selected = (activeWorkFilter and HOME_FILTER_ILLUST) != 0,
+                    dividerBefore = true,
+                ),
+                CouiMenuItem(
+                    value = HOME_FILTER_MANGA,
+                    text = stringResource(R.string.filter_manga),
+                    selected = (activeWorkFilter and HOME_FILTER_MANGA) != 0,
+                ),
+                CouiMenuItem(
+                    value = HOME_FILTER_NOVEL,
+                    text = stringResource(R.string.filter_novel),
+                    selected = (activeWorkFilter and HOME_FILTER_NOVEL) != 0,
+                ),
+            )
+        }
+
+        else -> {
+            val activeWorkFilter = (if (section == HOME_SECTION_DYNAMICS) followingFilter else recommendedFilter)
+                .takeIf { (it and (HOME_FILTER_ILLUST or HOME_FILTER_MANGA or HOME_FILTER_NOVEL)) != 0 }
+                ?: DEFAULT_HOME_WORK_FILTER
+            listOf(
+                CouiMenuItem(
+                    value = HOME_FILTER_ILLUST,
+                    text = stringResource(R.string.filter_illust),
+                    selected = (activeWorkFilter and HOME_FILTER_ILLUST) != 0,
+                ),
+                CouiMenuItem(
+                    value = HOME_FILTER_MANGA,
+                    text = stringResource(R.string.filter_manga),
+                    selected = (activeWorkFilter and HOME_FILTER_MANGA) != 0,
+                ),
+                CouiMenuItem(
+                    value = HOME_FILTER_NOVEL,
+                    text = stringResource(R.string.filter_novel),
+                    selected = (activeWorkFilter and HOME_FILTER_NOVEL) != 0,
+                ),
+            )
+        }
     }
     HomeOverlayHeader(
         appTitle = stringResource(R.string.app_name),
@@ -250,17 +317,39 @@ fun HomeTopBar(
         section = section,
         onSectionSelected = { tabState.section = it },
         categoryItems = categoryItems,
+        menuHeaderText = if (section == HOME_SECTION_BOOKMARKS) null else stringResource(R.string.search_menu_category_header),
+        shouldDismissMenu = { key ->
+            section == HOME_SECTION_RANKING ||
+                (section == HOME_SECTION_BOOKMARKS && (key == BOOKMARK_MENU_PUBLIC || key == BOOKMARK_MENU_PRIVATE))
+        },
         onCategorySelected = { selectedKey ->
             when (section) {
-                1 -> {
+                HOME_SECTION_RANKING -> {
                     tabState.rankingTab = selectedKey
                     settings?.setHomeRankingTab(selectedKey)
                 }
-                2 -> {
+                HOME_SECTION_DYNAMICS -> {
                     val next = tabState.followingFilter xor selectedKey
                     if (next != 0) {
                         tabState.followingFilter = next
                         settings?.setHomeFollowingFilter(next)
+                    }
+                }
+                HOME_SECTION_BOOKMARKS -> when (selectedKey) {
+                    BOOKMARK_MENU_PUBLIC -> {
+                        tabState.bookmarkPrivate = false
+                        settings?.setHomeBookmarkPrivate(false)
+                    }
+                    BOOKMARK_MENU_PRIVATE -> {
+                        tabState.bookmarkPrivate = true
+                        settings?.setHomeBookmarkPrivate(true)
+                    }
+                    else -> {
+                        val next = tabState.bookmarksFilter xor selectedKey
+                        if (next != 0) {
+                            tabState.bookmarksFilter = next
+                            settings?.setHomeBookmarksFilter(next)
+                        }
                     }
                 }
                 else -> {
@@ -278,10 +367,10 @@ fun HomeTopBar(
 }
 
 /**
- * Home: COUI collapsing [LargeTopAppBar] ("绘光") with the section
- * [SegmentedControl] (推荐 / 排行榜 / 关注新作) tucked cleanly underneath,
- * over a two-column illustration & manga waterfall. The 排行榜 tab leads with
- * a horizontal Pixivision 特辑 row above the ranking waterfall.
+ * Home: COUI collapsing [LargeTopAppBar] ("绘光") with the four-section
+ * [SegmentedControl] (推荐 / 排行 / 动态 / 收藏) tucked cleanly underneath,
+ * sliding the title off-screen to the left on collapse so the SegmentedControl
+ * sits on the left beside the More button.
  */
 @Composable
 fun HomeScreen(
@@ -290,6 +379,7 @@ fun HomeScreen(
     settings: SettingsStore,
     cache: HomeFeedCache,
     tabState: HomeTabState = rememberHomeTabState(),
+    engagement: EngagementRepository? = null,
     staticBackdrop: CouiBackdrop,
     refreshBackdrop: CouiBackdrop = staticBackdrop,
     scrollToTopTick: Int = 0,
@@ -311,6 +401,8 @@ fun HomeScreen(
     val state by vm.state.collectAsState()
     val rankingBuckets by vm.rankingBuckets.collectAsState()
     val rankingErrors by vm.rankingErrors.collectAsState()
+    val bookmarkBuckets by vm.bookmarkBuckets.collectAsState()
+    val bookmarkErrors by vm.bookmarkErrors.collectAsState()
     val loadingMore by vm.loadingMore.collectAsState()
     val loadMoreErrors by vm.loadMoreErrors.collectAsState()
     val loadMoreErrorMessages by vm.loadMoreErrorMessages.collectAsState()
@@ -322,11 +414,27 @@ fun HomeScreen(
     val recommendedBatches by vm.recommendedBatches.collectAsState()
     val followingBatches by vm.followingBatches.collectAsState()
 
+    val bookmarkedIllusts by engagement?.bookmarkedIllusts?.collectAsState()
+        ?: remember { mutableStateOf(emptyMap()) }
+    val bookmarkedNovels by engagement?.bookmarkedNovels?.collectAsState()
+        ?: remember { mutableStateOf(emptyMap()) }
+    val addRevision by engagement?.bookmarkAddRevision?.collectAsState()
+        ?: remember { mutableLongStateOf(0L) }
+    var lastBookmarkAddRevision by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(addRevision, sessionId) {
+        if (sessionId != null && addRevision > lastBookmarkAddRevision) {
+            lastBookmarkAddRevision = addRevision
+            vm.mergeNewHeadBookmarks(sessionId)
+        }
+    }
+
     val gridStates = tabState.gridStates
-    val section = tabState.section
+    val section = tabState.section.coerceIn(0, HOME_SECTION_COUNT - 1)
     val recommendedFilter = tabState.recommendedFilter
     val rankingTab = tabState.rankingTab
     val followingFilter = tabState.followingFilter
+    val bookmarksFilter = tabState.bookmarksFilter
+    val bookmarkPrivate = tabState.bookmarkPrivate
     val activeGrid = gridStates[section]
 
     val recommendScrolledAway by remember(gridStates) {
@@ -359,14 +467,32 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(section, rankingTab, state, sessionId, refreshing) {
-        if (section == 1 && state is HomeUiState.Content) {
+    LaunchedEffect(section, rankingTab, bookmarkPrivate, state, sessionId, refreshing) {
+        if (section == HOME_SECTION_RECOMMEND && state is HomeUiState.Content) {
             vm.ensurePixivisionLoaded()
+        } else if (section == HOME_SECTION_RANKING && state is HomeUiState.Content) {
             if (rankingTab != 0) {
                 vm.ensureRankingTab(rankingTab)
             }
-        } else if (section == 2 && sessionId != null && state is HomeUiState.Content && !refreshing) {
+        } else if (section == HOME_SECTION_DYNAMICS && sessionId != null && state is HomeUiState.Content && !refreshing) {
             settings.markForegroundFollowFeedActive()
+        } else if (section == HOME_SECTION_BOOKMARKS && sessionId != null && state is HomeUiState.Content) {
+            vm.ensureBookmarksTab(bookmarkPrivate, sessionId)
+        }
+    }
+
+    var lastVisitedSection by remember { mutableIntStateOf(section) }
+    val latestIllusts by rememberUpdatedState(bookmarkedIllusts)
+    val latestNovels by rememberUpdatedState(bookmarkedNovels)
+    LaunchedEffect(section) {
+        if (lastVisitedSection == HOME_SECTION_BOOKMARKS && section != HOME_SECTION_BOOKMARKS) {
+            vm.pruneUnbookmarkedFromBookmarks(latestIllusts, latestNovels)
+        }
+        lastVisitedSection = section
+    }
+    DisposableEffect(vm) {
+        onDispose {
+            vm.pruneUnbookmarkedFromBookmarks(latestIllusts, latestNovels)
         }
     }
 
@@ -383,6 +509,7 @@ fun HomeScreen(
 
     val dark = CouiTheme.isDark
     val cardIndication = rememberCardPressIndication(ArtworkCardOuterShape, dark)
+    val cardTextMeasurer = rememberTextMeasurer(cacheSize = 64)
     val baseTitleStyle = rememberCouiTextStyle(CouiTextKind.ItemTitle)
     val baseSummaryStyle = rememberCouiTextStyle(CouiTextKind.ItemSummary)
     val cardTitleStyle = remember(baseTitleStyle, colors.title) {
@@ -405,6 +532,8 @@ fun HomeScreen(
     var isPulling by remember { mutableStateOf(false) }
     val currentRefreshing by rememberUpdatedState(refreshing)
     val currentSessionId by rememberUpdatedState(sessionId)
+    val currentSection by rememberUpdatedState(section)
+    val currentBookmarkPrivate by rememberUpdatedState(bookmarkPrivate)
 
     LaunchedEffect(section) {
         isPulling = false
@@ -441,7 +570,7 @@ fun HomeScreen(
 
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (rawPullPx >= triggerPullPx && !currentRefreshing) {
-                    vm.refresh(currentSessionId)
+                    vm.refresh(currentSessionId, currentSection, currentBookmarkPrivate)
                 }
                 isPulling = false
                 rawPullPx = 0f
@@ -450,7 +579,7 @@ fun HomeScreen(
         }
     }
 
-    val animatedPullPx by animateFloatAsState(
+    val animatedPullPxState = animateFloatAsState(
         targetValue = when {
             isPulling -> rawPullPx
             refreshing -> refreshingHoldPx
@@ -487,7 +616,7 @@ fun HomeScreen(
 
                 else -> {
                     val current = state as? HomeUiState.Content ?: return@Crossfade
-                    val pagerState = rememberPagerState(initialPage = section, pageCount = { 3 })
+                    val pagerState = rememberPagerState(initialPage = section, pageCount = { HOME_SECTION_COUNT })
                     var animatingTo by remember { mutableStateOf<Int?>(null) }
                     LaunchedEffect(section) {
                         if (pagerState.currentPage != section || pagerState.currentPageOffsetFraction != 0f) {
@@ -524,15 +653,22 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxSize(),
                         ) { selected ->
                         val activeCategory = when (selected) {
-                            1 -> rankingTab
-                            2 -> followingFilter
+                            HOME_SECTION_RANKING -> rankingTab
+                            HOME_SECTION_DYNAMICS -> followingFilter
+                            HOME_SECTION_BOOKMARKS -> if (bookmarkPrivate) 1 else 0
                             else -> recommendedFilter
                         }
+                        val needsLogin = sessionId == null &&
+                            (selected == HOME_SECTION_DYNAMICS || selected == HOME_SECTION_BOOKMARKS)
                         val contentFilter = settingsState.contentFilter
                         val waterfallQuality = settingsState.waterfallQuality
+                        val bmFeed = bookmarkBuckets[bookmarkPrivate]
                         val visible = remember(
                             selected,
                             activeCategory,
+                            bookmarksFilter,
+                            bookmarkPrivate,
+                            bmFeed,
                             current.feed,
                             rankingBuckets[rankingTab],
                             recommendedHeadCutoff,
@@ -540,25 +676,40 @@ fun HomeScreen(
                             recommendedBatches,
                             followingBatches,
                             contentFilter,
+                            needsLogin,
                         ) {
-                            val raw = when (selected) {
-                                1 -> if (rankingTab == 0) current.feed.ranking else rankingBuckets[rankingTab].orEmpty()
-                                2 -> filterHomeWorkStream(
-                                    artworks = current.feed.following,
-                                    novels = current.feed.novelFollowing,
-                                    filter = followingFilter,
-                                    headCutoff = followingHeadCutoff,
-                                    batches = followingBatches,
-                                )
-                                else -> filterHomeWorkStream(
-                                    artworks = current.feed.recommended,
-                                    novels = current.feed.novelRecommended,
-                                    filter = recommendedFilter,
-                                    headCutoff = recommendedHeadCutoff,
-                                    batches = recommendedBatches,
-                                )
+                            if (needsLogin) {
+                                emptyList()
+                            } else {
+                                val raw = when (selected) {
+                                    HOME_SECTION_RANKING -> if (rankingTab == 0) current.feed.ranking else rankingBuckets[rankingTab].orEmpty()
+                                    HOME_SECTION_DYNAMICS -> filterHomeWorkStream(
+                                        artworks = current.feed.following,
+                                        novels = current.feed.novelFollowing,
+                                        filter = followingFilter,
+                                        headCutoff = followingHeadCutoff,
+                                        batches = followingBatches,
+                                    )
+                                    HOME_SECTION_BOOKMARKS -> bmFeed?.let { bm ->
+                                        filterHomeWorkStream(
+                                            artworks = bm.artworks,
+                                            novels = bm.novels,
+                                            filter = bookmarksFilter,
+                                            batches = bm.batches,
+                                        )
+                                    }.orEmpty()
+                                    else -> filterHomeWorkStream(
+                                        artworks = current.feed.recommended,
+                                        novels = current.feed.novelRecommended,
+                                        filter = recommendedFilter,
+                                        headCutoff = recommendedHeadCutoff,
+                                        batches = recommendedBatches,
+                                    )
+                                }
+                                raw.filterNot { item ->
+                                    contentFilter.shouldHide(item.xRestrict, item.aiType, item.tags)
+                                }
                             }
-                            raw.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType, it.tags) }
                         }
                         val bucket = selected to activeCategory
                         val isLoadingMore = bucket in loadingMore
@@ -610,8 +761,8 @@ fun HomeScreen(
                                 }
                         }
 
-                        LaunchedEffect(gridState, selected, activeCategory, isLoadingMore, isEnd, hasLoadError) {
-                            if (isEnd || isLoadingMore || hasLoadError) return@LaunchedEffect
+                        LaunchedEffect(gridState, selected, activeCategory, isLoadingMore, isEnd, hasLoadError, needsLogin) {
+                            if (needsLogin || isEnd || isLoadingMore || hasLoadError) return@LaunchedEffect
                             snapshotFlow {
                                 val info = gridState.layoutInfo
                                 val total = info.totalItemsCount
@@ -647,7 +798,9 @@ fun HomeScreen(
                                 Spacer(Modifier.fillMaxWidth().height(1.dp))
                             }
 
-                            if (sessionId == null || current.feed.isFallback) {
+                            if (!needsLogin && (sessionId == null || current.feed.isFallback) &&
+                                selected <= HOME_SECTION_RANKING
+                            ) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "login-hint") {
                                     CenteredReadableBox {
                                         Group {
@@ -672,7 +825,7 @@ fun HomeScreen(
                                 }
                             }
 
-                            if (selected == 1 && current.feed.pixivision.isNotEmpty()) {
+                            if (selected == HOME_SECTION_RECOMMEND && current.feed.pixivision.isNotEmpty()) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "pixivision-header") {
                                     SectionHeader(text = stringResource(R.string.home_section_pixivision))
                                 }
@@ -689,21 +842,39 @@ fun HomeScreen(
                                         }
                                     }
                                 }
-                                item(span = StaggeredGridItemSpan.FullLine, key = "ranking-header") {
-                                    SectionHeader(
-                                        text = stringResource(R.string.home_section_ranking),
-                                        modifier = Modifier.padding(top = 6.dp),
-                                    )
-                                }
                             }
 
-                            if (visible.isEmpty() && !isLoadingMore) {
-                                val tabError = if (selected == 1 && rankingTab != 0) rankingErrors[rankingTab] else null
+                            if (needsLogin) {
+                                item(span = StaggeredGridItemSpan.FullLine, key = "needs-login-$selected") {
+                                    LoginRequiredPrompt(
+                                        message = stringResource(
+                                            if (selected == HOME_SECTION_BOOKMARKS) {
+                                                R.string.home_bookmarks_login_hint
+                                            } else {
+                                                R.string.home_dynamics_login_hint
+                                            },
+                                        ),
+                                        backdrop = staticBackdrop,
+                                        onLogin = onLogin,
+                                    )
+                                }
+                            } else if (visible.isEmpty() && !isLoadingMore) {
+                                val tabError = when {
+                                    selected == HOME_SECTION_RANKING && rankingTab != 0 -> rankingErrors[rankingTab]
+                                    selected == HOME_SECTION_BOOKMARKS -> bookmarkErrors[bookmarkPrivate]
+                                    else -> null
+                                }
                                 item(span = StaggeredGridItemSpan.FullLine, key = "empty-$selected-$activeCategory") {
                                     if (tabError != null) {
                                         RetryErrorState(
                                             error = tabError,
-                                            onRetry = { vm.ensureRankingTab(rankingTab, forceRetry = true) },
+                                            onRetry = {
+                                                if (selected == HOME_SECTION_BOOKMARKS) {
+                                                    vm.ensureBookmarksTab(bookmarkPrivate, sessionId, forceRetry = true)
+                                                } else {
+                                                    vm.ensureRankingTab(rankingTab, forceRetry = true)
+                                                }
+                                            },
                                             backdrop = refreshBackdrop,
                                             fillScreen = false,
                                         )
@@ -716,7 +887,15 @@ fun HomeScreen(
                                             verticalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
                                             Text(
-                                                text = stringResource(R.string.home_section_empty),
+                                                text = stringResource(
+                                                    when {
+                                                        selected == HOME_SECTION_BOOKMARKS && bookmarkPrivate ->
+                                                            R.string.bookmarks_private_empty
+                                                        selected == HOME_SECTION_BOOKMARKS ->
+                                                            R.string.bookmarks_cloud_empty
+                                                        else -> R.string.home_section_empty
+                                                    },
+                                                ),
                                                 kind = CouiTextKind.ItemSummary,
                                                 color = colors.summary,
                                             )
@@ -729,6 +908,13 @@ fun HomeScreen(
                                     key = { "$selected-$activeCategory-${it.category.name}-${it.id}" },
                                     contentType = { if (it.category == SearchCategory.NOVEL) "novel" else "artwork" },
                                 ) { item ->
+                                    val fallbackLiked = item.isBookmarked || selected == HOME_SECTION_BOOKMARKS
+                                    val liked = resolveCardLiked(
+                                        item = item,
+                                        bookmarkedIllusts = bookmarkedIllusts,
+                                        bookmarkedNovels = bookmarkedNovels,
+                                        fallbackLiked = fallbackLiked,
+                                    )
                                     ArtworkCard(
                                         item = item,
                                         contentFilter = contentFilter,
@@ -739,6 +925,19 @@ fun HomeScreen(
                                         titleStyle = cardTitleStyle,
                                         summaryStyle = cardSummaryStyle,
                                         accentSummaryStyle = cardAccentSummaryStyle,
+                                        backdrop = staticBackdrop,
+                                        isLiked = liked,
+                                        textMeasurer = cardTextMeasurer,
+                                        onToggleLike = {
+                                            if (sessionId == null || engagement == null) {
+                                                onLogin()
+                                            } else {
+                                                engagement.toggleBookmark(
+                                                    entry = item.toFavoriteEntry(),
+                                                    fallbackBookmarked = fallbackLiked,
+                                                )
+                                            }
+                                        },
                                         onClick = { onOpenWork(item) },
                                     )
                                 }
@@ -777,40 +976,18 @@ fun HomeScreen(
                     }
                     }
 
-                    if (animatedPullPx > 4f || refreshing) {
-                        val pullAlpha = (animatedPullPx / (triggerPullPx * 0.6f)).coerceIn(0f, 1f)
-                        val pullTop = fixedGridTopPadding +
-                            with(density) { (animatedPullPx * 0.65f).toDp() }
-                        val pullLabel = when {
-                            refreshing -> stringResource(R.string.home_refreshing)
-                            rawPullPx >= triggerPullPx -> stringResource(R.string.home_release_refresh)
-                            else -> stringResource(R.string.home_pull_refresh)
-                        }
-                        GlowSurface(
-                            backdrop = refreshBackdrop,
-                            dark = dark,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = pullTop)
-                                .alpha(pullAlpha)
-                                .height(34.dp),
-                            shape = CouiCapsuleShape,
-                            cornerWeight = 1f,
-                            whiteMaterial = true,
-                            interactive = false,
-                            foregroundComposition = true,
-                        ) {
-                            BasicText(
-                                text = pullLabel,
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                style = TextStyle(
-                                    color = colors.title,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                            )
-                        }
-                    } else if (pendingRefreshFeed != null && section == 0) {
+                    HomePullRefreshPill(
+                        animatedPullPxState = animatedPullPxState,
+                        refreshing = refreshing,
+                        rawPullPx = rawPullPx,
+                        triggerPullPx = triggerPullPx,
+                        fixedGridTopPadding = fixedGridTopPadding,
+                        refreshBackdrop = refreshBackdrop,
+                        dark = dark,
+                        titleColor = colors.title,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                    if (!refreshing && pendingRefreshFeed != null && section == 0) {
                         GlowSurface(
                             backdrop = refreshBackdrop,
                             dark = dark,
@@ -856,6 +1033,8 @@ private fun HomeOverlayHeader(
     section: Int,
     onSectionSelected: (Int) -> Unit,
     categoryItems: List<CouiMenuItem<Int>>,
+    menuHeaderText: String?,
+    shouldDismissMenu: (Int) -> Boolean,
     onCategorySelected: (Int) -> Unit,
     backdrop: CouiBackdrop,
     leftHanded: Boolean,
@@ -869,13 +1048,6 @@ private fun HomeOverlayHeader(
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
         label = "homeHeaderCollapse",
     )
-    val collapsedTitleStyle = remember(colors.title) {
-        TextStyle(
-            color = colors.title,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
     val expandedTitleStyle = remember(colors.title) {
         TextStyle(
             color = colors.title,
@@ -884,28 +1056,29 @@ private fun HomeOverlayHeader(
         )
     }
     val textMeasurer = rememberTextMeasurer()
-    val collapsedTitleWidthPx = remember(appTitle, collapsedTitleStyle, density) {
-        textMeasurer.measure(appTitle, collapsedTitleStyle).size.width.toFloat()
+    val expandedTitleWidthPx = remember(appTitle, expandedTitleStyle, density) {
+        textMeasurer.measure(appTitle, expandedTitleStyle).size.width.toFloat()
     }
-    val collapsedTitleWidthDp = with(density) { collapsedTitleWidthPx.toDp() }
-    val collapsedStartPad = 20.dp + collapsedTitleWidthDp + 8.dp
+    val titleExitShiftPx = with(density) { 20.dp.toPx() } + expandedTitleWidthPx + with(density) { 12.dp.toPx() }
     val collapsedEndPad = 20.dp + 40.dp + 8.dp
     val switcherShiftYPx = with(density) { (12.dp - (64.dp + 6.dp)).toPx() }
     val switcherBaseTopPx = with(density) { (statusTop + 64.dp + 6.dp).roundToPx() }
     val defaultSidePadPx = with(density) { (if (isLandscapeSplit) 20.dp else 16.dp).roundToPx() }
-    val collapsedStartPx = with(density) { collapsedStartPad.roundToPx() }
+    val collapsedStartPx = defaultSidePadPx
     val collapsedEndPx = with(density) { collapsedEndPad.roundToPx() }
     val switcherMaxWidthPx = with(density) { AdaptiveTokens.SwitcherMaxWidth.roundToPx() }
 
     Box(Modifier.fillMaxWidth()) {
         HomeTopBarSurface(
             backdrop = backdrop,
-            alphaProvider = { collapseProgressState.value.coerceIn(0f, 1f) },
+            alphaState = collapseProgressState,
             gradientColor = colors.background,
             statusTop = statusTop,
             appTitle = appTitle,
             expandedTitleStyle = expandedTitleStyle,
-            singleSelectMenu = section == 1,
+            titleExitShiftPx = titleExitShiftPx,
+            menuHeaderText = menuHeaderText,
+            shouldDismissMenu = shouldDismissMenu,
             categoryItems = categoryItems,
             onCategorySelected = onCategorySelected,
         )
@@ -928,12 +1101,12 @@ private fun HomeOverlayHeader(
                         }
                     } else {
                         val p = collapseProgressState.value.coerceIn(0f, 1f)
-                        val startPx = (defaultSidePadPx + (collapsedStartPx - defaultSidePadPx) * p).toInt()
+                        val startPx = defaultSidePadPx
                         val endPx = (defaultSidePadPx + (collapsedEndPx - defaultSidePadPx) * p).toInt()
                         val availableW = (constraints.maxWidth - startPx - endPx).coerceAtLeast(0)
                         val childW = availableW.coerceAtMost(switcherMaxWidthPx)
                         val placeable = measurable.measure(constraints.copy(minWidth = childW, maxWidth = childW))
-                        val offsetX = startPx + (availableW - placeable.width) / 2
+                        val offsetX = if (availableW <= switcherMaxWidthPx) startPx else startPx + (availableW - placeable.width) / 2
                         layout(constraints.maxWidth, switcherBaseTopPx + placeable.height) {
                             placeable.placeRelative(offsetX, switcherBaseTopPx)
                         }
@@ -966,16 +1139,19 @@ private fun HomeOverlayHeader(
 @Composable
 private fun HomeTopBarSurface(
     backdrop: CouiBackdrop,
-    alphaProvider: () -> Float,
+    alphaState: State<Float>,
     gradientColor: Color,
     statusTop: Dp,
     appTitle: String,
     expandedTitleStyle: TextStyle,
-    singleSelectMenu: Boolean,
+    titleExitShiftPx: Float,
+    menuHeaderText: String?,
+    shouldDismissMenu: (Int) -> Boolean,
     categoryItems: List<CouiMenuItem<Int>>,
     onCategorySelected: (Int) -> Unit,
 ) {
     val dark = CouiTheme.isDark
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var menuOpen by remember { mutableStateOf(false) }
     Box(
         Modifier
@@ -984,7 +1160,7 @@ private fun HomeTopBarSurface(
     ) {
         HomeTopBarBackdrop(
             backdrop = backdrop,
-            alphaProvider = alphaProvider,
+            alphaState = alphaState,
             gradientColor = gradientColor,
             modifier = Modifier.matchParentSize(),
         )
@@ -1002,9 +1178,13 @@ private fun HomeTopBarSurface(
                 maxLines = 1,
                 softWrap = false,
                 modifier = Modifier.graphicsLayer {
-                    val s = 1f + (20f / 30f - 1f) * alphaProvider()
+                    val p = alphaState.value.coerceIn(0f, 1f)
+                    val sign = if (isRtl) 1f else -1f
+                    val s = 1f + (20f / 30f - 1f) * p
                     scaleX = s
                     scaleY = s
+                    translationX = sign * titleExitShiftPx * p
+                    alpha = (1f - p * 1.35f).coerceIn(0f, 1f)
                     transformOrigin = TransformOrigin(0f, 0.5f)
                 },
             )
@@ -1025,13 +1205,13 @@ private fun HomeTopBarSurface(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
                     showSelectionCheckmark = true,
-                    headerText = stringResource(R.string.search_menu_category_header),
+                    headerText = menuHeaderText,
                     headerTextAlign = TextAlign.Start,
                     modifier = Modifier.widthIn(min = 168.dp),
                     offset = DpOffset(0.dp, 8.dp),
                     items = categoryItems,
                     onItemClick = { item ->
-                        if (singleSelectMenu) {
+                        if (shouldDismissMenu(item.value)) {
                             menuOpen = false
                         }
                         onCategorySelected(item.value)
@@ -1043,21 +1223,104 @@ private fun HomeTopBarSurface(
 }
 
 @Composable
+private fun LoginRequiredPrompt(
+    message: String,
+    backdrop: CouiBackdrop,
+    onLogin: () -> Unit,
+) {
+    val colors = CouiPageDefaults.themeColors()
+    CenteredReadableBox {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 48.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = message,
+                kind = CouiTextKind.ItemSummary,
+                color = colors.summary,
+                textAlign = TextAlign.Center,
+            )
+            PrimaryButton(
+                text = stringResource(R.string.login_title),
+                onClick = onLogin,
+                backdrop = backdrop,
+                modifier = Modifier.widthIn(max = 260.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun HomeTopBarBackdrop(
     backdrop: CouiBackdrop,
-    alphaProvider: () -> Float,
+    alphaState: State<Float>,
     gradientColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val alpha = alphaProvider()
-    if (alpha <= 0.001f) return
+    val visible by remember(alphaState) { derivedStateOf { alphaState.value > 0.001f } }
+    if (!visible) return
     TopAppBarSurface(
-        modifier = modifier,
+        modifier = modifier.graphicsLayer {
+            alpha = alphaState.value.coerceIn(0f, 1f)
+        },
         backdrop = backdrop,
-        backgroundAlpha = alpha,
+        backgroundAlpha = 1f,
         gradientColor = gradientColor,
     ) {
         Spacer(Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+private fun HomePullRefreshPill(
+    animatedPullPxState: State<Float>,
+    refreshing: Boolean,
+    rawPullPx: Float,
+    triggerPullPx: Float,
+    fixedGridTopPadding: Dp,
+    refreshBackdrop: CouiBackdrop,
+    dark: Boolean,
+    titleColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val visible by remember(animatedPullPxState, refreshing) {
+        derivedStateOf { animatedPullPxState.value > 4f || refreshing }
+    }
+    if (!visible) return
+    val density = LocalDensity.current
+    val animatedPullPx = animatedPullPxState.value
+    val pullAlpha = (animatedPullPx / (triggerPullPx * 0.6f)).coerceIn(0f, 1f)
+    val pullTop = fixedGridTopPadding + with(density) { (animatedPullPx * 0.65f).toDp() }
+    val pullLabel = when {
+        refreshing -> stringResource(R.string.home_refreshing)
+        rawPullPx >= triggerPullPx -> stringResource(R.string.home_release_refresh)
+        else -> stringResource(R.string.home_pull_refresh)
+    }
+    GlowSurface(
+        backdrop = refreshBackdrop,
+        dark = dark,
+        modifier = modifier
+            .padding(top = pullTop)
+            .alpha(pullAlpha)
+            .height(34.dp),
+        shape = CouiCapsuleShape,
+        cornerWeight = 1f,
+        whiteMaterial = true,
+        interactive = false,
+        foregroundComposition = true,
+    ) {
+        BasicText(
+            text = pullLabel,
+            modifier = Modifier.padding(horizontal = 16.dp),
+            style = TextStyle(
+                color = titleColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+        )
     }
 }
 
@@ -1172,8 +1435,9 @@ private fun CategorySegmentedControl(
 ) {
     val labels = listOf(
         stringResource(R.string.home_section_recommend),
-        stringResource(R.string.home_section_ranking),
-        stringResource(R.string.home_section_following),
+        stringResource(R.string.home_section_ranking_short),
+        stringResource(R.string.home_section_dynamics),
+        stringResource(R.string.home_section_bookmarks),
     )
     val controlModifier = if (fillWidth) {
         modifier.fillMaxWidth()

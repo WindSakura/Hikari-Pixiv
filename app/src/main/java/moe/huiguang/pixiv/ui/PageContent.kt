@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import moe.huiguang.pixiv.AppContainer
 import moe.huiguang.pixiv.R
@@ -13,9 +12,10 @@ import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.nav.Route
-import moe.huiguang.pixiv.notifications.PixivNotificationPollWorker
 import moe.huiguang.pixiv.ui.about.AboutDocScreen
 import moe.huiguang.pixiv.ui.about.AboutScreen
+import moe.huiguang.pixiv.ui.account.AccountInfoScreen
+import moe.huiguang.pixiv.ui.account.AccountManagementScreen
 import moe.huiguang.pixiv.ui.author.AuthorScreen
 import moe.huiguang.pixiv.ui.bookmarks.BookmarksScreen
 import moe.huiguang.pixiv.ui.dev.DevMockPageScreen
@@ -57,7 +57,6 @@ fun PageContent(
     onOpen: (Route) -> Unit,
     onBack: () -> Unit,
 ) {
-    val context = LocalContext.current
     Box(Modifier.fillMaxSize()) {
         when (route) {
             is Route.SearchResults -> SearchResultsScreen(
@@ -66,6 +65,7 @@ fun PageContent(
                 api = container.api,
                 cache = container.searchCache,
                 settings = container.settings,
+                engagement = container.engagement,
                 onBack = onBack,
                 onOpenWork = { item -> onOpen(Route.Detail(kindOf(item), item.id)) },
                 onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
@@ -185,6 +185,7 @@ fun PageContent(
                 onOpenProfileList = { uid, kind -> onOpen(Route.ProfileList(uid, kind)) },
                 onOpenBookmarks = { uid -> onOpen(Route.UserBookmarks(uid)) },
                 settings = container.settings,
+                onLogin = { onOpen(Route.Login) },
             )
 
             is Route.Pixivision -> PixivisionScreen(
@@ -196,6 +197,7 @@ fun PageContent(
                 onOpenWork = { kind, id -> onOpen(Route.Detail(kind, id)) },
                 onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
                 onSearchTag = { tag -> onOpen(Route.SearchResults(tag, "tag")) },
+                onOpenPixivision = { relatedId -> onOpen(Route.Pixivision(relatedId)) },
             )
 
             is Route.ProfileList -> ProfileListScreen(
@@ -214,13 +216,27 @@ fun PageContent(
                 settingsStore = container.settings,
                 onBack = onBack,
                 onLoggedIn = {
-                    container.engagement.clear()
-                    container.api.clearCsrfCache()
-                    container.api.clearSeriesCache()
-                    container.settings.clearNotificationBaselines()
-                    PixivNotificationPollWorker.syncSchedule(context, container.settings.current)
+                    container.onAccountSessionChanged()
                     onBack()
                 },
+            )
+
+            Route.AccountManagement -> AccountManagementScreen(
+                settings = container.settings,
+                onBack = onBack,
+                onAddAccount = { onOpen(Route.Login) },
+                onOpenAccountInfo = { onOpen(Route.AccountInfo) },
+                onSwitchAccount = { uid -> container.switchAccount(uid) },
+                onRemoveAccount = { uid -> container.removeAccount(uid) },
+                onLogoutAll = { container.logout() },
+            )
+
+            Route.AccountInfo -> AccountInfoScreen(
+                settings = container.settings,
+                api = container.api,
+                profileCache = container.selfProfileCache,
+                onBack = onBack,
+                onOpenLogin = { onOpen(Route.Login) },
             )
 
             Route.Settings -> SettingsScreen(
@@ -229,6 +245,9 @@ fun PageContent(
                 onBack = onBack,
                 onOpenAbout = { onOpen(Route.About) },
                 onClearCaches = { container.clearCaches() },
+                onOpenLogin = { onOpen(Route.Login) },
+                onOpenAccountManagement = { onOpen(Route.AccountManagement) },
+                onOpenAccountInfo = { onOpen(Route.AccountInfo) },
                 onOpenContentFilter = { onOpen(Route.ContentFilter) },
                 onOpenBlockedTags = { onOpen(Route.TagBookmarks(initialTab = 1)) },
                 onOpenQualitySettings = { onOpen(Route.QualitySettings) },
@@ -237,7 +256,6 @@ fun PageContent(
                 onOpenNotificationSettings = { onOpen(Route.NotificationSettings) },
                 onOpenLanguageSettings = { onOpen(Route.LanguageSettings) },
                 onOpenAutomationSettings = { onOpen(Route.AutomationSettings) },
-                onLoggedOut = { container.logout() },
             )
 
             Route.LanguageSettings -> LanguageSettingsScreen(
@@ -312,6 +330,7 @@ fun PageContent(
                 },
                 bookmarksCache = container.bookmarksCache,
                 engagement = container.engagement,
+                onLogin = { onOpen(Route.Login) },
             )
 
             is Route.TagBookmarks -> TagManagerScreen(

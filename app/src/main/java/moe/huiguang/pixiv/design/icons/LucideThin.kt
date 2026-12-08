@@ -16,6 +16,12 @@
  * Software is furnished to do so, subject to the following conditions:
  * The above copyright notice and this permission notice shall be included in all copies or
  * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+ * BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+ * DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 package moe.huiguang.pixiv.design.icons
 
@@ -45,6 +51,7 @@ import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Sun
+import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.X
 
 /**
@@ -80,6 +87,7 @@ object LucideThin {
     val RotateCcw: ImageVector = Lucide.RotateCcw.withStrokeWidth(STROKE_WIDTH)
     val Search: ImageVector = Lucide.Search.withStrokeWidth(STROKE_WIDTH)
     val Sun: ImageVector = Lucide.Sun.withStrokeWidth(STROKE_WIDTH)
+    val Trash2: ImageVector = Lucide.Trash2.withStrokeWidth(STROKE_WIDTH)
     val X: ImageVector = Lucide.X.withStrokeWidth(STROKE_WIDTH)
 }
 

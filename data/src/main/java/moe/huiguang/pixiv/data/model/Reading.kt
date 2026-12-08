@@ -48,6 +48,7 @@ data class BookmarkItem(
         tags = tags,
         seriesTitle = null,
         aiType = aiType,
+        isBookmarked = bookmarkId.isNotEmpty(),
     )
 }
 

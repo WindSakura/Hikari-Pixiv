@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,19 +46,54 @@ fun SeriesSection(
 ) {
     val colors = CouiPageDefaults.themeColors()
     val kind = if (isNovel) HistoryEntry.KIND_NOVEL else HistoryEntry.KIND_ILLUST
-    var prevLink by remember(series.seriesId, series.prev?.id) { mutableStateOf(series.prev) }
-    var nextLink by remember(series.seriesId, series.next?.id) { mutableStateOf(series.next) }
+    var currentOrder by remember(series.seriesId, currentId, series.order) { mutableIntStateOf(series.order) }
+    var prevLink by remember(series.seriesId, currentId, series.prev?.id) { mutableStateOf(series.prev) }
+    var nextLink by remember(series.seriesId, currentId, series.next?.id) { mutableStateOf(series.next) }
 
-    LaunchedEffect(series.seriesId, series.prev?.id, series.next?.id, isNovel) {
+    LaunchedEffect(series.seriesId, currentId, series.prev?.id, series.next?.id, isNovel) {
         if (isNovel) {
-            val episodes = runCatching { api.novelSeriesContent(series.seriesId)?.episodes }
-                .getOrNull()
-                .orEmpty()
-                .associateBy { it.id }
-            episodes[series.prev?.id]?.let { prevLink = it }
-            episodes[series.next?.id]?.let { nextLink = it }
+            val needOrderOrNeighbors = currentOrder <= 0 || (prevLink == null && nextLink == null)
+            val episodeList = if (needOrderOrNeighbors) {
+                runCatching { api.novelSeriesAllEpisodes(series.seriesId) }.getOrDefault(emptyList())
+            } else {
+                val windowOffset = (currentOrder - 15).coerceAtLeast(0)
+                val windowed = runCatching {
+                    api.novelSeriesContent(series.seriesId, lastOrder = windowOffset)?.episodes
+                }.getOrNull().orEmpty()
+                if (windowed.isEmpty() && windowOffset > 0) {
+                    runCatching { api.novelSeriesContent(series.seriesId)?.episodes }.getOrNull().orEmpty()
+                } else {
+                    windowed
+                }
+            }
+            if (episodeList.isNotEmpty()) {
+                val byId = episodeList.associateBy { it.id }
+                val currentIdx = episodeList.indexOfFirst { it.id == currentId }
+                if (currentIdx >= 0) {
+                    if (currentOrder <= 0) currentOrder = episodeList[currentIdx].order
+                    if (prevLink == null && nextLink == null) {
+                        prevLink = episodeList.getOrNull(currentIdx - 1)
+                        nextLink = episodeList.getOrNull(currentIdx + 1)
+                    }
+                }
+                prevLink?.let { link -> byId[link.id]?.let { prevLink = it.copy(available = link.available) } }
+                nextLink?.let { link -> byId[link.id]?.let { nextLink = it.copy(available = link.available) } }
+            }
         } else {
-            series.prev?.let { link ->
+            if (currentOrder <= 0 || (prevLink == null && nextLink == null)) {
+                val episodes = runCatching {
+                    api.seriesEpisodes(series.seriesId, currentId, isNovel = false)
+                }.getOrDefault(emptyList())
+                val currentIdx = episodes.indexOfFirst { it.id == currentId }
+                if (currentIdx >= 0) {
+                    if (currentOrder <= 0) currentOrder = episodes[currentIdx].order
+                    if (prevLink == null && nextLink == null) {
+                        prevLink = episodes.getOrNull(currentIdx - 1)
+                        nextLink = episodes.getOrNull(currentIdx + 1)
+                    }
+                }
+            }
+            prevLink?.takeIf { it.thumbUrl.isBlank() || it.userName.isBlank() }?.let { link ->
                 runCatching { api.illust(link.id) }.getOrNull()?.let { detail ->
                     prevLink = link.copy(
                         thumbUrl = detail.thumbUrl,
@@ -66,7 +102,7 @@ fun SeriesSection(
                     )
                 }
             }
-            series.next?.let { link ->
+            nextLink?.takeIf { it.thumbUrl.isBlank() || it.userName.isBlank() }?.let { link ->
                 runCatching { api.illust(link.id) }.getOrNull()?.let { detail ->
                     nextLink = link.copy(
                         thumbUrl = detail.thumbUrl,
@@ -81,9 +117,9 @@ fun SeriesSection(
     val seriesBody: @Composable ColumnScope.() -> Unit = {
         Item(
             summary = {
-                if (series.order > 0) {
+                if (currentOrder > 0) {
                     Text(
-                        text = stringResource(R.string.detail_series_order, series.order),
+                        text = stringResource(R.string.detail_series_order, currentOrder),
                         kind = CouiTextKind.ItemSummary,
                         color = colors.summary,
                     )

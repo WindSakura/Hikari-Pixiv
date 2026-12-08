@@ -47,6 +47,7 @@ import moe.huiguang.pixiv.data.model.SeriesContent
 import moe.huiguang.pixiv.data.model.SeriesLink
 import moe.huiguang.pixiv.data.model.SeriesNav
 import moe.huiguang.pixiv.data.model.TagMetadata
+import moe.huiguang.pixiv.data.model.TrendingTagItem
 import moe.huiguang.pixiv.data.model.UserProfile
 import moe.huiguang.pixiv.data.model.WatchedSeriesUpdate
 import moe.huiguang.pixiv.data.model.UserSearchItem
@@ -553,11 +554,29 @@ class PixivApi(
     /** Fetches live popular search tags from public daily ranking items. */
     suspend fun trendingTags(limit: Int = 12, includeAdult: Boolean = false): List<String> =
         withContext(Dispatchers.IO) {
-            if (useAppApi()) return@withContext appApi.trendingTags(limit, includeAdult)
+            if (useAppApi()) {
+                return@withContext runCatching { appApi.trendingTags(limit, includeAdult) }.getOrDefault(emptyList())
+            }
             val ranked = runCatching { rankingPage(page = 1, category = null, mode = RankingMode.DAILY) }
                 .getOrDefault(emptyList())
             extractTrendingTags(ranked, limit = limit, includeAdult = includeAdult)
         }
+
+    /**
+     * Fetches recommended/trending tags paired with representative cover artwork thumbnails.
+     * Uses Pixiv App API `/v1/trending-tags/illust` when authenticated, and falls back to
+     * aggregating ranked illustrations for guest or legacy cookie sessions.
+     */
+    suspend fun trendingTagItems(limit: Int = 36, includeAdult: Boolean = false): List<TrendingTagItem> =
+        withContext(Dispatchers.IO) {
+            if (useAppApi()) return@withContext appApi.trendingTagItems(limit, includeAdult)
+            val ranked = rankingPage(page = 1, category = SearchCategory.ILLUST, mode = RankingMode.DAILY)
+            extractTrendingTagItems(ranked, limit = limit, includeAdult = includeAdult)
+        }
+
+    /** Refreshes the active OAuth2 session under the App API single-flight lock. */
+    suspend fun refreshOAuthSession(refreshTokenOverride: String? = null): OAuthTokenResponse? =
+        appApi.refreshOAuthSession(refreshTokenOverride)
 
     /** Fetches the latest Pixivision editorial features in the active app language. */
     suspend fun pixivisionList(): List<PixivisionSummary> = withContext(Dispatchers.IO) {
@@ -1024,6 +1043,11 @@ class PixivApi(
 
     fun clearCsrfCache() {
         cachedCsrfEntry = null
+        appApi.clearSessionCaches()
+    }
+
+    /** Clears App API pagination cursors and overflow caches when switching accounts. */
+    fun clearPaginationCaches() {
         appApi.clearSessionCaches()
     }
 
@@ -2413,6 +2437,25 @@ class PixivApi(
         )
     }
 
+    /** Loads all episodes of a novel series cleanly across pagination boundaries. */
+    suspend fun novelSeriesAllEpisodes(seriesId: String): List<SeriesLink> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(seriesId)) return@withContext emptyList()
+        if (useAppApi()) return@withContext appApi.novelSeriesAllEpisodes(seriesId)
+
+        val collected = ArrayList<SeriesLink>()
+        val seenIds = HashSet<String>()
+        var lastOrder = 0
+        repeat(15) {
+            val page = novelSeriesContent(seriesId = seriesId, limit = 30, lastOrder = lastOrder) ?: return@repeat
+            val fresh = page.episodes.filter { seenIds.add(it.id) }
+            if (fresh.isEmpty()) return@withContext collected.sortedBy { it.order }
+            collected.addAll(fresh)
+            if (page.episodes.size < 30) return@withContext collected.sortedBy { it.order }
+            lastOrder = collected.maxOf { it.order }
+        }
+        collected.sortedBy { it.order }
+    }
+
     suspend fun seriesEpisodes(
         seriesId: String,
         startId: String,
@@ -2860,6 +2903,53 @@ fun extractTrendingTags(
         .map { it.key }
 }
 
+/**
+ * Aggregates popular tags paired with representative cover artwork thumbnails
+ * from ranked items (used as the guest/web fallback for `/v1/trending-tags/illust`).
+ */
+fun extractTrendingTagItems(
+    items: List<SearchItem>,
+    limit: Int = 36,
+    includeAdult: Boolean = false,
+): List<TrendingTagItem> {
+    if (items.isEmpty() || limit <= 0) return emptyList()
+    val counts = LinkedHashMap<String, Int>()
+    val candidatesByTag = LinkedHashMap<String, MutableList<SearchItem>>()
+    for (item in items) {
+        if (!includeAdult && item.isAdult) continue
+        val seenOnWork = HashSet<String>()
+        for (rawTag in item.tags) {
+            val tag = rawTag.trim()
+            if (tag.isEmpty()) continue
+            val lower = tag.lowercase()
+            if (!seenOnWork.add(lower)) continue
+            if (!includeAdult && (lower == "r-18" || lower == "r-18g")) continue
+            if (USERS_MILESTONE_REGEX.containsMatchIn(tag)) continue
+            counts[tag] = (counts[tag] ?: 0) + 1
+            if (item.thumbUrl.isNotBlank()) {
+                candidatesByTag.getOrPut(tag) { mutableListOf() }.add(item)
+            }
+        }
+    }
+    val usedCovers = HashSet<String>()
+    return counts.entries
+        .sortedByDescending { it.value }
+        .take(limit)
+        .map { (tag, _) ->
+            val candidates = candidatesByTag[tag].orEmpty()
+            val chosen = candidates.firstOrNull { it.id !in usedCovers } ?: candidates.firstOrNull()
+            if (chosen != null) usedCovers.add(chosen.id)
+            TrendingTagItem(
+                tag = tag,
+                translatedName = "",
+                thumbUrl = chosen?.thumbUrl.orEmpty(),
+                illustId = chosen?.id.orEmpty(),
+                xRestrict = chosen?.xRestrict ?: 0,
+                aiType = chosen?.aiType ?: 0,
+            )
+        }
+}
+
 /** OkHttp `enqueue` bridged to coroutines so cancelled lookups abort the call. */
 internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation { cancel() }
@@ -2876,19 +2966,26 @@ internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont
     })
 }
 
+internal data class HttpTextResponse(
+    val code: Int,
+    val body: String,
+    val retryAfterSeconds: Long? = null,
+)
+
 /**
- * Reads an OkHttp call's HTTP code and full body text on OkHttp's background dispatcher
- * thread, preventing synchronous socket/gzip/UTF-8 blocking on Main without extra coroutine hops.
+ * Reads an OkHttp call's HTTP code, Retry-After header, and full body text on OkHttp's
+ * background dispatcher thread without blocking Main.
  */
-internal suspend fun Call.awaitResponseText(): Pair<Int, String> =
+internal suspend fun Call.awaitHttpTextResponse(): HttpTextResponse =
     suspendCancellableCoroutine { cont ->
         cont.invokeOnCancellation { cancel() }
         enqueue(object : Callback {
             override fun onResponse(call: Call, response: Response) {
                 try {
                     val code = response.code
+                    val retryAfter = response.header("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it >= 0L }
                     val text = response.use { it.body.string() }
-                    cont.resume(code to text) { _, _, _ -> }
+                    cont.resume(HttpTextResponse(code = code, body = text, retryAfterSeconds = retryAfter)) { _, _, _ -> }
                 } catch (e: Exception) {
                     if (!cont.isCancelled) cont.resumeWithException(e)
                 }
@@ -2899,3 +2996,8 @@ internal suspend fun Call.awaitResponseText(): Pair<Int, String> =
             }
         })
     }
+
+internal suspend fun Call.awaitResponseText(): Pair<Int, String> {
+    val resp = awaitHttpTextResponse()
+    return resp.code to resp.body
+}

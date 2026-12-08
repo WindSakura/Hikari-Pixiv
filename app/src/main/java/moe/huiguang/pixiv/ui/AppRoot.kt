@@ -116,7 +116,7 @@ fun AppRoot(container: AppContainer) {
             onAgree = {
                 container.settings.setWelcomeAccepted(true)
                 val updated = container.settings.current
-                AppUpdateCheckWorker.syncSchedule(context, updated.notifAppUpdate)
+                AppUpdateCheckWorker.syncSchedule(context, updated)
                 PixivNotificationPollWorker.syncSchedule(context, updated)
             },
             onDisagree = { (context as? Activity)?.finishAffinity() },
@@ -128,7 +128,7 @@ fun AppRoot(container: AppContainer) {
     val scrollToTopTicks = remember { mutableStateListOf(0, 0, 0) }
     val pageStates = rememberSaveableStateHolder()
     val homeTabState = rememberHomeTabState(container.settings)
-    val searchTabState = rememberSearchTabState(container.settings)
+    val searchTabState = rememberSearchTabState()
     val profileScrollState = rememberScrollState()
     val colors = CouiPageDefaults.themeColors()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -190,6 +190,29 @@ fun AppRoot(container: AppContainer) {
         scrollToTopTicks[1] = scrollToTopTicks[1] + 1
     }
     val open: (Route) -> Unit = { route -> PageActivity.open(context, route) }
+    fun submitSearch(rawQuery: String, mode: SearchMode) {
+        val intent = SearchIntentParser.parse(rawQuery) ?: return
+        when (intent) {
+            is SearchIntent.Direct -> {
+                val route = when (intent.kind) {
+                    SearchIntent.Kind.NOVEL -> Route.Detail("novel", intent.id)
+                    SearchIntent.Kind.AUTHOR -> Route.Author(intent.id)
+                    else -> Route.Detail("illust", intent.id)
+                }
+                open(route)
+            }
+
+            is SearchIntent.Text -> {
+                container.settings.addSearchHistory(intent.query, mode)
+                open(
+                    Route.SearchResults(
+                        intent.query,
+                        if (mode == SearchMode.TAG) "tag" else "keyword",
+                    ),
+                )
+            }
+        }
+    }
 
     LaunchedEffect(page) {
         if (page != 1 && searchTabState.searching) {
@@ -306,6 +329,7 @@ fun AppRoot(container: AppContainer) {
                         settings = container.settings,
                         cache = container.homeFeedCache,
                         tabState = homeTabState,
+                        engagement = container.engagement,
                         staticBackdrop = staticBackdrop,
                         refreshBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[0],
@@ -317,12 +341,14 @@ fun AppRoot(container: AppContainer) {
 
                     1 -> SearchTab(
                         padding = contentPadding,
+                        api = container.api,
                         settings = container.settings,
                         tabState = searchTabState,
                         staticBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[1],
                         onScrollToTopFinished = { searchAutoScrollingToTop = false },
-                        onOpenHistory = { entry -> open(entry.toRoute()) },
+                        onSubmitSearch = ::submitSearch,
+                        onOpenWork = { kind, id -> open(Route.Detail(kind, id)) },
                     )
 
                     else -> ProfileTab(
@@ -334,6 +360,7 @@ fun AppRoot(container: AppContainer) {
                         staticBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[2],
                         onLogin = { open(Route.Login) },
+                        onOpenAccountManagement = { open(Route.AccountManagement) },
                         onOpenSettings = { open(Route.Settings) },
                         onOpenHistory = { open(Route.History) },
                         onOpenBookmarks = { open(Route.Bookmarks) },
@@ -357,12 +384,11 @@ fun AppRoot(container: AppContainer) {
 
             1 -> SearchTopBar(
                 tabState = searchTabState,
-                hasHistory = settingsState.history.isNotEmpty(),
+                hasSearchHistory = settingsState.searchHistory.isNotEmpty(),
                 backdrop = bodyBackdrop,
                 staticBackdrop = staticBackdrop,
                 statusTop = statusTop,
-                onSubmit = { query, mode -> searchRoute(query, mode)?.let(open) },
-                settings = container.settings,
+                onSubmit = ::submitSearch,
             )
 
             else -> ProfileTopBar(
@@ -467,20 +493,3 @@ fun AppRoot(container: AppContainer) {
         }
     }
 }
-
-/** PID / author links open directly; everything else becomes a keyword or tag search. */
-private fun searchRoute(query: String, mode: SearchMode): Route? =
-    when (val intent = SearchIntentParser.parse(query)) {
-        is SearchIntent.Direct -> when (intent.kind) {
-            SearchIntent.Kind.NOVEL -> Route.Detail("novel", intent.id)
-            SearchIntent.Kind.AUTHOR -> Route.Author(intent.id)
-            else -> Route.Detail("illust", intent.id)
-        }
-
-        is SearchIntent.Text -> Route.SearchResults(
-            intent.query,
-            if (mode == SearchMode.TAG) "tag" else "keyword",
-        )
-
-        null -> null
-    }

@@ -1,7 +1,12 @@
 package moe.huiguang.pixiv.design.components
 
+import moe.huiguang.pixiv.data.model.BookmarkItem
+import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.SearchCategory
+import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.store.ImageQuality
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -119,5 +124,140 @@ class ArtworkCardTest {
         val (darkBg, darkFg) = contentTagColors(moe.huiguang.pixiv.data.store.ContentBadgeKind.BLOCKED, dark = true)
         assertTrue(lightBg.red > lightBg.blue && lightFg.red > lightFg.blue)
         assertTrue(darkBg.red > darkBg.blue && darkFg.red > darkFg.blue)
+    }
+
+    @Test
+    fun `resolveCardLiked and toFavoriteEntry honor session overrides and bookmark mapping`() {
+        val illust = SearchItem(
+            id = "101",
+            category = SearchCategory.ILLUST,
+            title = "Illust",
+            thumbUrl = "thumb",
+            fullUrl = "full",
+            userId = "u1",
+            userName = "Author",
+            xRestrict = 0,
+            width = 100,
+            height = 100,
+            pageCount = 1,
+            textCount = 0,
+            tags = emptyList(),
+            seriesTitle = null,
+            isBookmarked = false,
+        )
+        assertFalse(resolveCardLiked(illust, emptyMap(), emptyMap()))
+        assertTrue(resolveCardLiked(illust, mapOf("101" to true), emptyMap()))
+        assertFalse(resolveCardLiked(illust.copy(isBookmarked = true), mapOf("101" to false), emptyMap()))
+
+        val novel = illust.copy(id = "202", category = SearchCategory.NOVEL, isBookmarked = true)
+        assertTrue(resolveCardLiked(novel, emptyMap(), emptyMap()))
+        assertFalse(resolveCardLiked(novel, emptyMap(), mapOf("202" to false)))
+        assertEquals(HistoryEntry.KIND_NOVEL, novel.toFavoriteEntry().kind)
+        assertEquals(1, illust.copy(category = SearchCategory.MANGA).toFavoriteEntry().illustType)
+
+        val bm = BookmarkItem(
+            id = "303",
+            kind = HistoryEntry.KIND_ILLUST,
+            title = "BM",
+            thumbUrl = "t",
+            userName = "u",
+            pageCount = 1,
+            textCount = 0,
+            isAdult = false,
+            bookmarkId = "bm_303",
+        )
+        assertTrue(bm.toSearchItem().isBookmarked)
+        assertFalse(bm.copy(bookmarkId = "").toSearchItem().isBookmarked)
+    }
+
+    @Test
+    fun `computeFooterAvoidanceModes covers 1-line, 2-line, and 2D 3-plus-line Y overlap`() {
+        val wAvoid = 200
+        val btnClearance = 60
+        val bottomPad = 4
+
+        // 1 line fitting within wAvoid -> full width
+        assertEquals(
+            listOf(CardBlockAvoidMode.FULL_WIDTH),
+            computeFooterAvoidanceModes(
+                metrics = listOf(CardFullBlockMetric(lineCount = 1, heightPx = 40, line0BottomPx = 40, topPadPx = 0, bottomPadPx = 0)),
+                lastLineWidthPx = 180f,
+                wAvoidPx = wAvoid,
+                btnClearancePx = btnClearance,
+                bottomPadPx = bottomPad,
+            ),
+        )
+        // 1 line overflowing wAvoid -> wrap/avoid
+        assertEquals(
+            listOf(CardBlockAvoidMode.AVOID_WHOLE),
+            computeFooterAvoidanceModes(
+                metrics = listOf(CardFullBlockMetric(lineCount = 1, heightPx = 40, line0BottomPx = 40, topPadPx = 0, bottomPadPx = 0)),
+                lastLineWidthPx = 240f,
+                wAvoidPx = wAvoid,
+                btnClearancePx = btnClearance,
+                bottomPadPx = bottomPad,
+            ),
+        )
+        // 2 lines with room on line 2 -> keep both full width
+        assertEquals(
+            listOf(CardBlockAvoidMode.FULL_WIDTH, CardBlockAvoidMode.FULL_WIDTH),
+            computeFooterAvoidanceModes(
+                metrics = listOf(
+                    CardFullBlockMetric(lineCount = 1, heightPx = 40, line0BottomPx = 40, topPadPx = 0, bottomPadPx = 0),
+                    CardFullBlockMetric(lineCount = 1, heightPx = 32, line0BottomPx = 32, topPadPx = 4, bottomPadPx = 4),
+                ),
+                lastLineWidthPx = 150f,
+                wAvoidPx = wAvoid,
+                btnClearancePx = btnClearance,
+                bottomPadPx = bottomPad,
+            ),
+        )
+        // 2 lines without room on line 2 -> keep line 1 full width, avoid block 2
+        assertEquals(
+            listOf(CardBlockAvoidMode.FULL_WIDTH, CardBlockAvoidMode.AVOID_WHOLE),
+            computeFooterAvoidanceModes(
+                metrics = listOf(
+                    CardFullBlockMetric(lineCount = 1, heightPx = 40, line0BottomPx = 40, topPadPx = 0, bottomPadPx = 0),
+                    CardFullBlockMetric(lineCount = 1, heightPx = 32, line0BottomPx = 32, topPadPx = 4, bottomPadPx = 4),
+                ),
+                lastLineWidthPx = 250f,
+                wAvoidPx = wAvoid,
+                btnClearancePx = btnClearance,
+                bottomPadPx = bottomPad,
+            ),
+        )
+        // 2-line title alone overflowing wAvoid on line 2 -> split second line
+        assertEquals(
+            listOf(CardBlockAvoidMode.SPLIT_SECOND_LINE),
+            computeFooterAvoidanceModes(
+                metrics = listOf(CardFullBlockMetric(lineCount = 2, heightPx = 80, line0BottomPx = 40, topPadPx = 0, bottomPadPx = 0)),
+                lastLineWidthPx = 240f,
+                wAvoidPx = wAvoid,
+                btnClearancePx = btnClearance,
+                bottomPadPx = bottomPad,
+            ),
+        )
+        // 5-line novel card (Title 2 + Series 1 + Desc 2 + Author 1): upper blocks stay full width,
+        // Desc line 1 straddles avoidStartY -> split, Author -> avoid whole
+        assertEquals(
+            listOf(
+                CardBlockAvoidMode.FULL_WIDTH,
+                CardBlockAvoidMode.FULL_WIDTH,
+                CardBlockAvoidMode.SPLIT_SECOND_LINE,
+                CardBlockAvoidMode.AVOID_WHOLE,
+            ),
+            computeFooterAvoidanceModes(
+                metrics = listOf(
+                    CardFullBlockMetric(lineCount = 2, heightPx = 80, line0BottomPx = 40, topPadPx = 0, bottomPadPx = 0),
+                    CardFullBlockMetric(lineCount = 1, heightPx = 32, line0BottomPx = 32, topPadPx = 2, bottomPadPx = 2),
+                    CardFullBlockMetric(lineCount = 2, heightPx = 64, line0BottomPx = 32, topPadPx = 4, bottomPadPx = 4),
+                    CardFullBlockMetric(lineCount = 1, heightPx = 32, line0BottomPx = 32, topPadPx = 4, bottomPadPx = 4),
+                ),
+                lastLineWidthPx = 120f,
+                wAvoidPx = wAvoid,
+                btnClearancePx = btnClearance,
+                bottomPadPx = bottomPad,
+            ),
+        )
     }
 }

@@ -3,8 +3,13 @@ package moe.huiguang.pixiv.data
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.ReaderBookmark
 import moe.huiguang.pixiv.data.model.ReadingMark
+import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.model.uncropThumb
 import moe.huiguang.pixiv.data.media.ImageDownloader
+import moe.huiguang.pixiv.data.net.OAuthTokenResponse
+import moe.huiguang.pixiv.data.net.SessionHolder
+import moe.huiguang.pixiv.data.net.maskEmailAddress
+import moe.huiguang.pixiv.data.net.maskTokenPreview
 import moe.huiguang.pixiv.data.store.AppLanguage
 import moe.huiguang.pixiv.data.store.ChineseScriptMode
 import moe.huiguang.pixiv.data.store.ContentBadgeKind
@@ -92,6 +97,160 @@ class StoreTest {
         store.logout()
         assertNull(store.current.session)
         assertNull(SettingsStore(kv).current.session)
+    }
+
+    @Test
+    fun `multi-account storage supports adding, switching, metadata merging, and removing`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+
+        store.saveOAuthAccount(
+            OAuthTokenResponse(
+                accessToken = "acc_a",
+                refreshToken = "ref_a_1234567890",
+                expiresInSeconds = 3600,
+                expiresAtMillis = 5_000_000L,
+                userId = "1001",
+                userName = "Alice",
+                userAccount = "alice_px",
+                mailAddress = "alice@example.com",
+                avatarUrl = "https://i.pximg.net/a.jpg",
+                isPremium = true,
+                xRestrict = 2,
+                isMailAuthorized = true,
+                hasUserMetadata = true,
+            ),
+        )
+        store.saveOAuthAccount(
+            OAuthTokenResponse(
+                accessToken = "acc_b",
+                refreshToken = "ref_b_0987654321",
+                expiresInSeconds = 3600,
+                expiresAtMillis = 6_000_000L,
+                userId = "2002",
+                userName = "Bob",
+                userAccount = "bob_px",
+                mailAddress = "bob@example.org",
+                avatarUrl = "https://i.pximg.net/b.jpg",
+                isPremium = false,
+                xRestrict = 1,
+                isMailAuthorized = false,
+                hasUserMetadata = true,
+            ),
+        )
+
+        assertEquals(2, store.current.accounts.size)
+        assertEquals("2002", store.current.session?.userId)
+        assertEquals("Bob", store.current.sessionUserName)
+        assertEquals("acc_b", SessionHolder.accessToken)
+
+        val reloaded = SettingsStore(kv)
+        assertEquals(2, reloaded.current.accounts.size)
+        assertEquals("2002", reloaded.current.activeAccount?.userId)
+        assertEquals("bob@example.org", reloaded.current.activeAccount?.mailAddress)
+        assertEquals(1, reloaded.current.activeAccount?.xRestrict)
+
+        assertTrue(reloaded.switchAccount("1001"))
+        assertFalse(reloaded.switchAccount("1001"))
+        assertEquals("1001", reloaded.current.session?.userId)
+        assertEquals("Alice", reloaded.current.sessionUserName)
+        assertEquals("acc_a", SessionHolder.accessToken)
+        assertEquals("ref_a_1234567890", reloaded.current.activeAccount?.refreshToken)
+        assertTrue(reloaded.current.activeAccount!!.isPremium)
+
+        reloaded.saveOAuthSession(
+            accessToken = "acc_a_new",
+            refreshToken = "ref_a_new",
+            expiresAtMillis = 9_000_000L,
+            userId = "1001",
+        )
+        assertEquals("alice@example.com", reloaded.current.activeAccount?.mailAddress)
+        assertEquals("Alice", reloaded.current.activeAccount?.name)
+        assertTrue(reloaded.current.activeAccount!!.isPremium)
+        assertEquals("ref_a_new", reloaded.current.activeAccount?.refreshToken)
+
+        assertTrue(reloaded.removeAccount("1001"))
+        assertEquals(1, reloaded.current.accounts.size)
+        assertEquals("2002", reloaded.current.session?.userId)
+        assertEquals("Bob", reloaded.current.sessionUserName)
+
+        assertTrue(reloaded.removeAccount("2002"))
+        assertTrue(reloaded.current.accounts.isEmpty())
+        assertNull(reloaded.current.session)
+        assertNull(SessionHolder.userId)
+    }
+
+    @Test
+    fun `legacy single-session storage migrates transparently into accounts list`() {
+        val kv = InMemoryKeyValueStore()
+        kv.putString("oauth_access_token", "legacy_acc")
+        kv.putString("oauth_refresh_token", "legacy_ref_123456")
+        kv.putString("oauth_expires_at", "7777777")
+        kv.putString("user_id", "55555")
+        kv.putString("session_user_name", "LegacyUser")
+
+        val store = SettingsStore(kv)
+        assertEquals(1, store.current.accounts.size)
+        val active = store.current.activeAccount
+        assertNotNull(active)
+        assertEquals("55555", active!!.userId)
+        assertEquals("LegacyUser", active.name)
+        assertEquals("legacy_ref_123456", active.refreshToken)
+        assertTrue(active.canExportToken)
+        assertFalse(active.metadataSynced)
+    }
+
+    @Test
+    fun `invalidateActiveSession drops active account to guest without silently switching accounts`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        var invalidatedNotified = false
+        store.onSessionInvalidated = { invalidatedNotified = true }
+        store.saveOAuthSession("acc_1", "ref_1_1234567890", 5_000L, "111")
+        store.saveOAuthSession("acc_2", "ref_2_1234567890", 6_000L, "222")
+        assertEquals("222", store.current.session?.userId)
+
+        store.invalidateActiveSession()
+        assertTrue(invalidatedNotified)
+        assertEquals(listOf("111"), store.current.accounts.map { it.userId })
+        assertNull(store.current.session)
+        assertNull(SessionHolder.userId)
+        assertNull(SettingsStore(kv).current.session)
+        assertEquals(listOf("111"), SettingsStore(kv).current.accounts.map { it.userId })
+    }
+
+    @Test
+    fun `maskEmailAddress and maskTokenPreview handle normal and edge inputs safely`() {
+        assertEquals("*****@example.com", maskEmailAddress("alice@example.com"))
+        assertEquals("***@b.co", maskEmailAddress("a@b.co"))
+        assertEquals("********", maskEmailAddress("not-an-email"))
+        assertEquals("", maskEmailAddress("   "))
+
+        assertEquals("abcd••••••••wxyz", maskTokenPreview("abcd1234567890wxyz"))
+        assertEquals("••••••", maskTokenPreview("123456"))
+        assertEquals("", maskTokenPreview(""))
+    }
+
+    @Test
+    fun `searchHistory is independent from browsing history and supports dedup, remove, and clear`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        store.addHistory(history("123456"))
+        store.addSearchHistory("初音ミク", SearchMode.TAG, at = 100L)
+        store.addSearchHistory("風景", SearchMode.KEYWORD, at = 200L)
+        store.addSearchHistory("  初音ミク  ", SearchMode.KEYWORD, at = 300L)
+
+        val reloaded = SettingsStore(kv)
+        assertEquals(listOf("初音ミク", "風景"), reloaded.current.searchHistory.map { it.query })
+        assertEquals("keyword", reloaded.current.searchHistory.first().mode)
+        assertEquals(1, reloaded.current.history.size)
+
+        reloaded.removeSearchHistory("風景")
+        assertEquals(listOf("初音ミク"), SettingsStore(kv).current.searchHistory.map { it.query })
+
+        reloaded.clearSearchHistory()
+        assertTrue(SettingsStore(kv).current.searchHistory.isEmpty())
+        assertEquals(1, SettingsStore(kv).current.history.size)
     }
 
     @Test
@@ -500,6 +659,9 @@ class StoreTest {
         store.setHomeRecommendedFilter(5)
         store.setHomeRankingTab(4)
         store.setHomeFollowingFilter(2)
+        store.setHomeBookmarksFilter(4)
+        store.setHomeBookmarksFilter(0) // Invalid empty mask ignored.
+        store.setHomeBookmarkPrivate(true)
         store.setSearchSortOrder(moe.huiguang.pixiv.data.model.SearchSortOrder.OLDEST)
         store.setSearchRatingFilter(moe.huiguang.pixiv.data.model.SearchRatingFilter.SAFE)
         store.setSearchHistoryFilter(2)
@@ -515,6 +677,8 @@ class StoreTest {
         assertEquals(5, reloaded.homeRecommendedFilter)
         assertEquals(4, reloaded.homeRankingTab)
         assertEquals(2, reloaded.homeFollowingFilter)
+        assertEquals(4, reloaded.homeBookmarksFilter)
+        assertTrue(reloaded.homeBookmarkPrivate)
         assertEquals(moe.huiguang.pixiv.data.model.SearchSortOrder.OLDEST, reloaded.searchSortOrder)
         assertEquals(moe.huiguang.pixiv.data.model.SearchRatingFilter.SAFE, reloaded.searchRatingFilter)
         assertEquals(2, reloaded.searchHistoryFilter)

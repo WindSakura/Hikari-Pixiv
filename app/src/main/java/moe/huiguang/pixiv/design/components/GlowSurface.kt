@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -121,6 +122,8 @@ fun GlowSurface(
     foregroundComposition: Boolean = true,
     /** Set true when [backdrop] is a flat uniform background colour so the chrome base caches cleanly once. */
     staticSurface: Boolean = false,
+    /** Optional fixed square size so [staticSurface] hits cache on Frame 1 without BoxWithConstraints. */
+    fixedSize: Dp? = null,
     contentAlignment: Alignment = Alignment.Center,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -128,7 +131,10 @@ fun GlowSurface(
     val contour = LocalCouiContourGlowEnabled.current
     val themeTint = CouiTheme.materialTintFor(dark)
     val pageBackground = CouiPageDefaults.themeColors().background
-    var bounds by remember { mutableStateOf(IntSize.Zero) }
+    val fixedSizePx = fixedSize?.let { with(density) { it.roundToPx() } }
+    var bounds by remember(fixedSizePx) {
+        mutableStateOf(fixedSizePx?.let { IntSize(it, it) } ?: IntSize.Zero)
+    }
     var fullyInViewport by remember { mutableStateOf(false) }
 
     val staticKey = if (staticSurface && bounds.width > 0 && bounds.height > 0) {
@@ -211,27 +217,52 @@ fun GlowSurface(
     // Fast path for static chrome cache hits: skip material/shadow allocations and scroll-frame coordinate walks.
     val cachedEntry = if (staticSurface) capturedChrome else null
     if (staticSurface && cachedEntry != null) {
-        BoxWithConstraints(modifier.onSizeChanged { bounds = it }) {
-            GlowInteractiveBox(
-                fillWidth = constraints.hasFixedWidth,
-                fillHeight = constraints.hasFixedHeight,
-                interactive = interactive,
-                cancelSpotlightOnScroll = cancelSpotlightOnScroll,
-                motion = motion,
-                press = press,
-                shape = shape,
-                touchMotionModifier = touchMotionModifier,
-                spotlightInput = spotlightInput,
-                borderModifier = borderModifier,
-                drawSpotlight = drawSpotlight,
-                feedback = feedback,
-                clickModifier = clickModifier,
-                chromeModifier = Modifier.drawBehind {
-                    drawImage(cachedEntry.bitmap, dstOffset = IntOffset(-cachedEntry.padH, -cachedEntry.padTop))
-                },
-                contentAlignment = contentAlignment,
-                content = content,
-            )
+        if (fixedSizePx != null) {
+            Box(modifier) {
+                GlowInteractiveBox(
+                    fillWidth = true,
+                    fillHeight = true,
+                    interactive = interactive,
+                    cancelSpotlightOnScroll = cancelSpotlightOnScroll,
+                    motion = motion,
+                    press = press,
+                    shape = shape,
+                    touchMotionModifier = touchMotionModifier,
+                    spotlightInput = spotlightInput,
+                    borderModifier = borderModifier,
+                    drawSpotlight = drawSpotlight,
+                    feedback = feedback,
+                    clickModifier = clickModifier,
+                    chromeModifier = Modifier.drawBehind {
+                        drawImage(cachedEntry.bitmap, dstOffset = IntOffset(-cachedEntry.padH, -cachedEntry.padTop))
+                    },
+                    contentAlignment = contentAlignment,
+                    content = content,
+                )
+            }
+        } else {
+            BoxWithConstraints(modifier.onSizeChanged { bounds = it }) {
+                GlowInteractiveBox(
+                    fillWidth = constraints.hasFixedWidth,
+                    fillHeight = constraints.hasFixedHeight,
+                    interactive = interactive,
+                    cancelSpotlightOnScroll = cancelSpotlightOnScroll,
+                    motion = motion,
+                    press = press,
+                    shape = shape,
+                    touchMotionModifier = touchMotionModifier,
+                    spotlightInput = spotlightInput,
+                    borderModifier = borderModifier,
+                    drawSpotlight = drawSpotlight,
+                    feedback = feedback,
+                    clickModifier = clickModifier,
+                    chromeModifier = Modifier.drawBehind {
+                        drawImage(cachedEntry.bitmap, dstOffset = IntOffset(-cachedEntry.padH, -cachedEntry.padTop))
+                    },
+                    contentAlignment = contentAlignment,
+                    content = content,
+                )
+            }
         }
         return
     }

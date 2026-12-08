@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.huiguang.pixiv.data.model.HomeFeed
+import moe.huiguang.pixiv.data.model.PixivisionSummary
 import moe.huiguang.pixiv.data.model.RankingMode
 import moe.huiguang.pixiv.data.model.RecommendFilterConfig
 import moe.huiguang.pixiv.data.model.RecommendQualityEngine
@@ -28,6 +29,18 @@ sealed interface HomeUiState {
     data class Content(val feed: HomeFeed) : HomeUiState
     data class Error(val message: String) : HomeUiState
 }
+
+/**
+ * Snapshot of one bookmark visibility stream ("公开收藏" or "非公开收藏")
+ * stored separately as [artworks] and [novels] so Home's multi-select work
+ * filter interleaves pages cleanly via [filterHomeWorkStream].
+ */
+data class HomeBookmarkFeed(
+    val artworks: List<SearchItem> = emptyList(),
+    val novels: List<SearchItem> = emptyList(),
+    val batches: List<Pair<Int, Int>> = emptyList(),
+    val nextOffset: Int = 0,
+)
 
 /**
  * Holds the home feed for the Activity lifetime, mirrors it to disk via
@@ -55,6 +68,13 @@ class HomeViewModel(
 
     private val _rankingErrors = MutableStateFlow<Map<Int, String>>(emptyMap())
     val rankingErrors: StateFlow<Map<Int, String>> = _rankingErrors.asStateFlow()
+
+    /** Cached bookmark streams keyed by `privateOnly` (`false` = public, `true` = private). */
+    private val _bookmarkBuckets = MutableStateFlow<Map<Boolean, HomeBookmarkFeed>>(emptyMap())
+    val bookmarkBuckets: StateFlow<Map<Boolean, HomeBookmarkFeed>> = _bookmarkBuckets.asStateFlow()
+
+    private val _bookmarkErrors = MutableStateFlow<Map<Boolean, String>>(emptyMap())
+    val bookmarkErrors: StateFlow<Map<Boolean, String>> = _bookmarkErrors.asStateFlow()
 
     private val _loadingMore = MutableStateFlow<Set<Pair<Int, Int>>>(emptySet())
     val loadingMore: StateFlow<Set<Pair<Int, Int>>> = _loadingMore.asStateFlow()
@@ -157,10 +177,30 @@ class HomeViewModel(
         applyFeed(pending)
     }
 
-    /** Loads once per account; a no-op while content for the same key exists. */
+    /** Loads once per account; resets account-scoped state immediately when [sessionId] changes. */
     fun ensureLoaded(sessionId: String?) {
-        owner = sessionId
         val key = sessionId ?: GUEST
+        val accountChanged = loadedKey != null && loadedKey != key
+        owner = sessionId
+        if (accountChanged) {
+            loadJob?.cancel()
+            loadJob = null
+            inFlight = false
+            pixivisionJob?.cancel()
+            pixivisionJob = null
+            pixivisionFetched = false
+            _pendingRefreshFeed.value = null
+            resetPaginationState()
+            val cached = cache.load(sessionId)
+                ?.let { curateFeed(it.deduplicated(), recommendFilter) }
+            if (cached != null) {
+                applyFeed(cached)
+            } else {
+                _state.value = HomeUiState.Loading
+            }
+            load()
+            return
+        }
         if (loadedKey == key && _state.value is HomeUiState.Content) {
             if (refreshPending) {
                 refreshPending = false
@@ -172,8 +212,16 @@ class HomeViewModel(
         load()
     }
 
-    fun refresh(sessionId: String?) {
+    fun refresh(
+        sessionId: String?,
+        activeSection: Int = HOME_SECTION_RECOMMEND,
+        bookmarkPrivate: Boolean = false,
+    ) {
         owner = sessionId
+        if (activeSection == HOME_SECTION_BOOKMARKS && _state.value is HomeUiState.Content) {
+            refreshBookmarkSection(sessionId, bookmarkPrivate)
+            return
+        }
         refreshPending = false
         pixivisionFetched = false
         pixivisionJob?.cancel()
@@ -184,7 +232,49 @@ class HomeViewModel(
         load(manual = true)
     }
 
-    /** Lazily fetches Pixivision features only when the Ranking tab is opened. */
+    private fun refreshBookmarkSection(sessionId: String?, privateOnly: Boolean) {
+        if (sessionId.isNullOrBlank()) return
+        val bucket = bookmarkBucketKey(privateOnly)
+        bucketJobs[bucket]?.cancel()
+        dryBatches.remove(bucket)
+        _bookmarkErrors.value = _bookmarkErrors.value - privateOnly
+        _loadMoreErrors.value = _loadMoreErrors.value - bucket
+        _loadMoreErrorMessages.value = _loadMoreErrorMessages.value - bucket
+        _endReached.value = _endReached.value - bucket
+        _refreshing.value = true
+        _loadingMore.value = _loadingMore.value + bucket
+        bucketJobs[bucket] = viewModelScope.launch {
+            runCatching { api.bookmarks(userId = sessionId, limit = BOOKMARK_PAGE_LIMIT, offset = 0, privateOnly = privateOnly) }
+                .onSuccess { fetched ->
+                    val mapped = fetched.map { it.toSearchItem() }
+                    val artworks = mapped.filter { it.category != SearchCategory.NOVEL }.distinctBy { it.category to it.id }
+                    val novels = mapped.filter { it.category == SearchCategory.NOVEL }.distinctBy { it.category to it.id }
+                    _bookmarkBuckets.value = _bookmarkBuckets.value + (
+                        privateOnly to HomeBookmarkFeed(
+                            artworks = artworks,
+                            novels = novels,
+                            batches = if (artworks.isNotEmpty() || novels.isNotEmpty()) {
+                                listOf(artworks.size to novels.size)
+                            } else {
+                                emptyList()
+                            },
+                            nextOffset = BOOKMARK_PAGE_LIMIT,
+                        )
+                    )
+                    if (mapped.isEmpty()) {
+                        _endReached.value = _endReached.value + bucket
+                    }
+                }
+                .onFailure { err ->
+                    if (err is CancellationException) throw err
+                    _bookmarkErrors.value = _bookmarkErrors.value + (privateOnly to formatThrowableMarker(err))
+                }
+            _loadingMore.value = _loadingMore.value - bucket
+            _refreshing.value = false
+        }
+    }
+
+    /** Lazily fetches Pixivision features for the Recommend tab when missing. */
     fun ensurePixivisionLoaded() {
         if (pixivisionFetched || pixivisionJob?.isActive == true) return
         val current = (_state.value as? HomeUiState.Content)?.feed ?: return
@@ -211,6 +301,33 @@ class HomeViewModel(
         }
     }
 
+    /**
+     * Removes works explicitly unbookmarked in session overrides from cached Home Bookmarks
+     * buckets once the user leaves the Bookmarks section/screen (fault-tolerant undo while inside).
+     */
+    fun pruneUnbookmarkedFromBookmarks(
+        bookmarkedIllusts: Map<String, Boolean>,
+        bookmarkedNovels: Map<String, Boolean>,
+    ) {
+        if (bookmarkedIllusts.isEmpty() && bookmarkedNovels.isEmpty()) return
+        val currentBuckets = _bookmarkBuckets.value
+        if (currentBuckets.isEmpty()) return
+        var anyChanged = false
+        val nextBuckets = HashMap<Boolean, HomeBookmarkFeed>(currentBuckets.size)
+        for ((privateOnly, feed) in currentBuckets) {
+            val pruned = pruneBookmarkFeed(feed, bookmarkedIllusts, bookmarkedNovels)
+            if (pruned != null) {
+                anyChanged = true
+                nextBuckets[privateOnly] = pruned
+            } else {
+                nextBuckets[privateOnly] = feed
+            }
+        }
+        if (anyChanged) {
+            _bookmarkBuckets.value = nextBuckets
+        }
+    }
+
     private fun resetPaginationState() {
         bucketJobs.values.forEach { it.cancel() }
         bucketJobs.clear()
@@ -220,6 +337,8 @@ class HomeViewModel(
         _loadingMore.value = emptySet()
         _rankingBuckets.value = emptyMap()
         _rankingErrors.value = emptyMap()
+        _bookmarkBuckets.value = emptyMap()
+        _bookmarkErrors.value = emptyMap()
         _loadMoreErrors.value = emptySet()
         _loadMoreErrorMessages.value = emptyMap()
         _endReached.value = emptySet()
@@ -256,14 +375,153 @@ class HomeViewModel(
         }
     }
 
+    /** Loads page 1 on demand for the Home bookmarks section (`privateOnly` public/private). */
+    fun ensureBookmarksTab(
+        privateOnly: Boolean,
+        sessionId: String?,
+        forceRetry: Boolean = false,
+    ) {
+        if (sessionId.isNullOrBlank()) return
+        if (privateOnly in _bookmarkBuckets.value && !forceRetry) return
+        val bucket = bookmarkBucketKey(privateOnly)
+        if (bucket in _loadingMore.value || (!forceRetry && bucket in _endReached.value)) return
+        _bookmarkErrors.value = _bookmarkErrors.value - privateOnly
+        if (forceRetry) {
+            _endReached.value = _endReached.value - bucket
+            _loadMoreErrors.value = _loadMoreErrors.value - bucket
+            _loadMoreErrorMessages.value = _loadMoreErrorMessages.value - bucket
+        }
+        _loadingMore.value = _loadingMore.value + bucket
+        bucketJobs[bucket] = viewModelScope.launch {
+            runCatching {
+                api.bookmarks(
+                    userId = sessionId,
+                    limit = BOOKMARK_PAGE_LIMIT,
+                    offset = 0,
+                    privateOnly = privateOnly,
+                )
+            }
+                .onSuccess { fetched ->
+                    val mapped = fetched.map { it.toSearchItem() }
+                    val artworks = mapped.filter { it.category != SearchCategory.NOVEL }.distinctBy { it.category to it.id }
+                    val novels = mapped.filter { it.category == SearchCategory.NOVEL }.distinctBy { it.category to it.id }
+                    _bookmarkBuckets.value = _bookmarkBuckets.value + (
+                        privateOnly to HomeBookmarkFeed(
+                            artworks = artworks,
+                            novels = novels,
+                            batches = if (artworks.isNotEmpty() || novels.isNotEmpty()) {
+                                listOf(artworks.size to novels.size)
+                            } else {
+                                emptyList()
+                            },
+                            nextOffset = BOOKMARK_PAGE_LIMIT,
+                        )
+                    )
+                    if (mapped.isEmpty()) _endReached.value = _endReached.value + bucket
+                }
+                .onFailure { e ->
+                    if (e is CancellationException) throw e
+                    _bookmarkErrors.value = _bookmarkErrors.value + (privateOnly to formatThrowableMarker(e))
+                }
+            _loadingMore.value = _loadingMore.value - bucket
+        }
+    }
+
+    /** Prepends newly added bookmarks onto already-loaded visibility streams without resetting scroll. */
+    fun mergeNewHeadBookmarks(sessionId: String?) {
+        if (sessionId.isNullOrBlank()) return
+        val loadedVisibilities = _bookmarkBuckets.value.keys.toList()
+        if (loadedVisibilities.isEmpty()) return
+        loadedVisibilities.forEach { privateOnly ->
+            viewModelScope.launch {
+                runCatching {
+                    api.bookmarks(
+                        userId = sessionId,
+                        limit = BOOKMARK_PAGE_LIMIT,
+                        offset = 0,
+                        privateOnly = privateOnly,
+                    )
+                }.onSuccess { fetched ->
+                    val current = _bookmarkBuckets.value[privateOnly] ?: return@onSuccess
+                    val mapped = fetched.map { it.toSearchItem() }
+                    val freshArt = filterFresh(current.artworks, mapped.filter { it.category != SearchCategory.NOVEL })
+                    val freshNovels = filterFresh(current.novels, mapped.filter { it.category == SearchCategory.NOVEL })
+                    if (freshArt.isNotEmpty() || freshNovels.isNotEmpty()) {
+                        val updatedArt = freshArt + current.artworks
+                        val updatedNovels = freshNovels + current.novels
+                        val updatedBatches = listOf(freshArt.size to freshNovels.size) + current.batches
+                        _bookmarkBuckets.value = _bookmarkBuckets.value + (
+                            privateOnly to current.copy(
+                                artworks = updatedArt,
+                                novels = updatedNovels,
+                                batches = updatedBatches,
+                                nextOffset = current.nextOffset + freshArt.size + freshNovels.size,
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     /** Appends the next page for ([section], [category]) when the grid approaches bottom. */
     fun loadMore(section: Int, category: Int, retryFromError: Boolean = false) {
         val current = (_state.value as? HomeUiState.Content)?.feed ?: return
         val bucket = section to category
         if (bucket in _loadingMore.value || bucket in _endReached.value) return
         if (!retryFromError && bucket in _loadMoreErrors.value) return
-        if (section == 1 && category != 0 && category !in _rankingBuckets.value) {
+        if (section == HOME_SECTION_RANKING && category != 0 && category !in _rankingBuckets.value) {
             ensureRankingTab(category)
+            return
+        }
+        if (section == HOME_SECTION_BOOKMARKS) {
+            val uid = owner ?: return
+            val privateOnly = category != 0
+            val existing = _bookmarkBuckets.value[privateOnly]
+            if (existing == null) {
+                ensureBookmarksTab(privateOnly, uid, forceRetry = retryFromError)
+                return
+            }
+            _loadMoreErrors.value = _loadMoreErrors.value - bucket
+            _loadMoreErrorMessages.value = _loadMoreErrorMessages.value - bucket
+            _loadingMore.value = _loadingMore.value + bucket
+            bucketJobs[bucket] = viewModelScope.launch {
+                runCatching {
+                    api.bookmarks(
+                        userId = uid,
+                        limit = BOOKMARK_PAGE_LIMIT,
+                        offset = existing.nextOffset,
+                        privateOnly = privateOnly,
+                    )
+                }.onSuccess { fetched ->
+                    val latest = _bookmarkBuckets.value[privateOnly] ?: existing
+                    val mapped = fetched.map { it.toSearchItem() }
+                    val freshArt = filterFresh(latest.artworks, mapped.filter { it.category != SearchCategory.NOVEL })
+                    val freshNovels = filterFresh(latest.novels, mapped.filter { it.category == SearchCategory.NOVEL })
+                    if (freshArt.isNotEmpty() || freshNovels.isNotEmpty()) {
+                        dryBatches[bucket] = 0
+                        _bookmarkBuckets.value = _bookmarkBuckets.value + (
+                            privateOnly to latest.copy(
+                                artworks = latest.artworks + freshArt,
+                                novels = latest.novels + freshNovels,
+                                batches = latest.batches + (freshArt.size to freshNovels.size),
+                                nextOffset = latest.nextOffset + BOOKMARK_PAGE_LIMIT,
+                            )
+                        )
+                    } else {
+                        val misses = (dryBatches[bucket] ?: 0) + 1
+                        dryBatches[bucket] = misses
+                        if (fetched.isEmpty() || misses >= 2) {
+                            _endReached.value = _endReached.value + bucket
+                        }
+                    }
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    _loadMoreErrors.value = _loadMoreErrors.value + bucket
+                    _loadMoreErrorMessages.value = _loadMoreErrorMessages.value + (bucket to formatThrowableMarker(err))
+                }
+                _loadingMore.value = _loadingMore.value - bucket
+            }
             return
         }
 
@@ -472,9 +730,13 @@ class HomeViewModel(
             if (_state.value !is HomeUiState.Content) _state.value = HomeUiState.Loading
             val activeFilter = recommendFilter
             val result = runCatching {
-                curateFeed((api.homeFeed() ?: api.fallbackFeed()).deduplicated(), activeFilter)
+                curateFeed((api.homeFeed(includePixivision = true) ?: api.fallbackFeed()).deduplicated(), activeFilter)
             }
-            result.onSuccess { feed ->
+            result.onSuccess { rawFeed ->
+                val existingPixivision = (_state.value as? HomeUiState.Content)?.feed?.pixivision.orEmpty()
+                    .ifEmpty { _pendingRefreshFeed.value?.pixivision.orEmpty() }
+                val feed = preservePixivisionIfEmpty(rawFeed, existingPixivision)
+                pixivisionFetched = feed.pixivision.isNotEmpty()
                 withContext(Dispatchers.IO) {
                     cache.save(owner, feed)
                 }
@@ -484,6 +746,9 @@ class HomeViewModel(
                     _pendingRefreshFeed.value = null
                     resetPaginationState()
                     applyFeed(feed)
+                }
+                if (feed.pixivision.isEmpty()) {
+                    ensurePixivisionLoaded()
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
@@ -499,8 +764,12 @@ class HomeViewModel(
 
     private companion object {
         const val GUEST = "guest"
+        const val BOOKMARK_PAGE_LIMIT = 24
         const val MIN_RECOMMENDED_ARTWORK_BATCH = 6
         val CURATED_MILESTONE_TAGS = listOf("1000users入り", "500users入り", "5000users入り")
+
+        fun bookmarkBucketKey(privateOnly: Boolean): Pair<Int, Int> =
+            HOME_SECTION_BOOKMARKS to if (privateOnly) 1 else 0
 
         fun curateFeed(feed: HomeFeed, config: RecommendFilterConfig): HomeFeed {
             var recommended = RecommendQualityEngine.curateBatch(feed.recommended, config)
@@ -531,5 +800,91 @@ class HomeViewModel(
             novelFollowing = novelFollowing.distinctBy { it.category to it.id },
             pixivision = pixivision.distinctBy { it.id },
         )
+    }
+}
+
+/** Keeps existing Pixivision editorial cards if a background refresh returns empty features. */
+internal fun preservePixivisionIfEmpty(
+    rawFeed: HomeFeed,
+    fallbackPixivision: List<PixivisionSummary>,
+): HomeFeed = if (rawFeed.pixivision.isEmpty() && fallbackPixivision.isNotEmpty()) {
+    rawFeed.copy(pixivision = fallbackPixivision)
+} else {
+    rawFeed
+}
+
+/**
+ * Returns a copy of [feed] with works marked `false` in [bookmarkedIllusts] / [bookmarkedNovels]
+ * removed while maintaining per-batch artwork/novel counts, or `null` when nothing was pruned.
+ */
+internal fun pruneBookmarkFeed(
+    feed: HomeBookmarkFeed,
+    bookmarkedIllusts: Map<String, Boolean>,
+    bookmarkedNovels: Map<String, Boolean>,
+): HomeBookmarkFeed? {
+    var pruned = false
+    val keptArt = ArrayList<SearchItem>(feed.artworks.size)
+    val keptNov = ArrayList<SearchItem>(feed.novels.size)
+    val nextBatches = ArrayList<Pair<Int, Int>>(feed.batches.size + 1)
+    var artCursor = 0
+    var novCursor = 0
+    for ((batchArtCount, batchNovCount) in feed.batches) {
+        val artEnd = (artCursor + batchArtCount).coerceAtMost(feed.artworks.size)
+        var keptBatchArt = 0
+        for (i in artCursor until artEnd) {
+            val item = feed.artworks[i]
+            if (bookmarkedIllusts[item.id] == false) {
+                pruned = true
+            } else {
+                keptArt.add(item)
+                keptBatchArt++
+            }
+        }
+        artCursor = artEnd
+
+        val novEnd = (novCursor + batchNovCount).coerceAtMost(feed.novels.size)
+        var keptBatchNov = 0
+        for (i in novCursor until novEnd) {
+            val item = feed.novels[i]
+            if (bookmarkedNovels[item.id] == false) {
+                pruned = true
+            } else {
+                keptNov.add(item)
+                keptBatchNov++
+            }
+        }
+        novCursor = novEnd
+
+        if (keptBatchArt > 0 || keptBatchNov > 0) {
+            nextBatches.add(keptBatchArt to keptBatchNov)
+        }
+    }
+    var extraArt = 0
+    for (i in artCursor until feed.artworks.size) {
+        val item = feed.artworks[i]
+        if (bookmarkedIllusts[item.id] == false) {
+            pruned = true
+        } else {
+            keptArt.add(item)
+            extraArt++
+        }
+    }
+    var extraNov = 0
+    for (i in novCursor until feed.novels.size) {
+        val item = feed.novels[i]
+        if (bookmarkedNovels[item.id] == false) {
+            pruned = true
+        } else {
+            keptNov.add(item)
+            extraNov++
+        }
+    }
+    if (extraArt > 0 || extraNov > 0) {
+        nextBatches.add(extraArt to extraNov)
+    }
+    return if (pruned) {
+        feed.copy(artworks = keptArt, novels = keptNov, batches = nextBatches)
+    } else {
+        null
     }
 }

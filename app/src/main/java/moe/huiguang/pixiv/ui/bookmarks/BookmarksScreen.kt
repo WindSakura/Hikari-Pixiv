@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -79,9 +80,9 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.data.model.BookmarkItem
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.SearchCategory
+import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.net.PixivApi
-import moe.huiguang.pixiv.data.repo.EngagementEvent
-import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
 import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.FavoriteStore
@@ -105,6 +106,8 @@ import moe.huiguang.pixiv.design.components.WorkRowBody
 import moe.huiguang.pixiv.design.components.WorkRowListSkeleton
 import moe.huiguang.pixiv.design.components.dismissSwipeOnOutsideTap
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.components.resolveCardLiked
+import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
 import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
@@ -146,6 +149,7 @@ fun BookmarksScreen(
     targetUserId: String? = null,
     bookmarksCache: BookmarksCache? = null,
     engagement: EngagementRepository? = null,
+    onLogin: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -306,22 +310,17 @@ fun BookmarksScreen(
             }
     }
 
-    // Keep cached feeds synchronized when the user removes a bookmark inside Detail/Novel.
-    LaunchedEffect(engagement, sessionUid, isOtherUser) {
-        val repo = engagement ?: return@LaunchedEffect
-        if (isOtherUser) return@LaunchedEffect
-        repo.events.collect { event ->
-            if (event !is EngagementEvent.Succeeded || event.active) return@collect
-            if (event.kind != EngagementKind.ILLUST && event.kind != EngagementKind.NOVEL) return@collect
-            val targetKind = if (event.kind == EngagementKind.NOVEL) HistoryEntry.KIND_NOVEL else HistoryEntry.KIND_ILLUST
-            bookmarksCache?.removeWork(sessionUid, targetKind, event.id)
-            publicFeed.items?.let { cur ->
-                val filtered = cur.filterNot { it.kind == targetKind && it.id == event.id }
-                if (filtered.size != cur.size) updateFeed(false, publicFeed.copy(items = filtered))
-            }
-            privateFeed.items?.let { cur ->
-                val filtered = cur.filterNot { it.kind == targetKind && it.id == event.id }
-                if (filtered.size != cur.size) updateFeed(true, privateFeed.copy(items = filtered))
+    // Keep unbookmarked items visible while inside Bookmarks so mistaken taps can be undone
+    // immediately; prune unbookmarked items from cache once leaving the screen.
+    val latestCache by rememberUpdatedState(bookmarksCache)
+    val latestSessionUid by rememberUpdatedState(sessionUid)
+    val latestIsOtherUser by rememberUpdatedState(isOtherUser)
+    val latestIllusts by rememberUpdatedState(bookmarkedIllusts)
+    val latestNovels by rememberUpdatedState(bookmarkedNovels)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!latestIsOtherUser) {
+                latestCache?.pruneUnbookmarked(latestSessionUid, latestIllusts, latestNovels)
             }
         }
     }
@@ -518,15 +517,9 @@ fun BookmarksScreen(
             ) { selectedVisibility ->
                 val isPrivate = !isOtherUser && selectedVisibility == 1
                 val feed = if (isPrivate) privateFeed else publicFeed
-                val visibleItems = remember(feed.items, activeFilterMask, state.contentFilter, bookmarkedIllusts, bookmarkedNovels, isOtherUser) {
+                val visibleItems = remember(feed.items, activeFilterMask, state.contentFilter) {
                     feed.items?.filter { item ->
-                        val removedInSession = !isOtherUser && if (item.kind == HistoryEntry.KIND_NOVEL) {
-                            bookmarkedNovels[item.id] == false
-                        } else {
-                            bookmarkedIllusts[item.id] == false
-                        }
-                        !removedInSession &&
-                            matchesBookmarkFilter(item, activeFilterMask) &&
+                        matchesBookmarkFilter(item, activeFilterMask) &&
                             !state.contentFilter.shouldHide(item.xRestrict, item.aiType)
                     }
                 }
@@ -548,6 +541,18 @@ fun BookmarksScreen(
                     bottomPadding = navBottom + if (!isLandscapeSplit && showVisibilitySwitcher) 88.dp else 24.dp,
                     staticBackdrop = staticBackdrop,
                     swipeController = swipeController,
+                    bookmarkedIllusts = bookmarkedIllusts,
+                    bookmarkedNovels = bookmarkedNovels,
+                    onToggleLike = { searchItem, fallbackLiked ->
+                        if (session == null || engagement == null) {
+                            onLogin()
+                        } else {
+                            engagement.toggleBookmark(
+                                entry = searchItem.toFavoriteEntry(),
+                                fallbackBookmarked = fallbackLiked,
+                            )
+                        }
+                    },
                     onOpen = onOpen,
                     onToggleVisibility = { item -> toggleVisibility(item, fromPrivate = isPrivate) },
                     onLoadMore = { loadMore(selectedVisibility) },
@@ -751,6 +756,9 @@ private fun BookmarksContent(
     bottomPadding: Dp,
     staticBackdrop: CouiBackdrop,
     swipeController: SwipeRevealState,
+    bookmarkedIllusts: Map<String, Boolean>,
+    bookmarkedNovels: Map<String, Boolean>,
+    onToggleLike: (SearchItem, Boolean) -> Unit,
     onOpen: (String, String) -> Unit,
     onToggleVisibility: (BookmarkItem) -> Unit,
     onLoadMore: () -> Unit,
@@ -759,6 +767,7 @@ private fun BookmarksContent(
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val overscroll = rememberCouiOverscrollEffect()
+    val cardTextMeasurer = rememberTextMeasurer(cacheSize = 64)
     val latestItems by rememberUpdatedState(items)
 
     LaunchedEffect(listState.isScrollInProgress) {
@@ -829,11 +838,23 @@ private fun BookmarksContent(
                             key = { "${if (isPrivate) "priv" else "pub"}-${it.kind}-${it.id}" },
                             contentType = { if (it.kind == HistoryEntry.KIND_NOVEL) "novel" else "artwork" },
                         ) { item ->
+                            val searchItem = item.toSearchItem()
+                            val fallbackLiked = !isOtherUser || searchItem.isBookmarked
+                            val liked = resolveCardLiked(
+                                item = searchItem,
+                                bookmarkedIllusts = bookmarkedIllusts,
+                                bookmarkedNovels = bookmarkedNovels,
+                                fallbackLiked = fallbackLiked,
+                            )
                             ArtworkCard(
-                                item = item.toSearchItem(),
+                                item = searchItem,
                                 contentFilter = contentFilter,
                                 maskBlockedTags = true,
                                 imageQuality = waterfallQuality,
+                                backdrop = staticBackdrop,
+                                isLiked = liked,
+                                textMeasurer = cardTextMeasurer,
+                                onToggleLike = { onToggleLike(searchItem, fallbackLiked) },
                                 onClick = { onOpen(item.kind, item.id) },
                             )
                         }

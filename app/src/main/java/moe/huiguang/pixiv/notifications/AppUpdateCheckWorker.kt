@@ -1,6 +1,8 @@
 package moe.huiguang.pixiv.notifications
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -12,6 +14,8 @@ import moe.huiguang.pixiv.App
 import moe.huiguang.pixiv.BuildConfig
 import moe.huiguang.pixiv.data.net.AppUpdateService
 import moe.huiguang.pixiv.data.net.UpdateCheckResult
+import moe.huiguang.pixiv.data.store.SettingsState
+import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -32,6 +36,15 @@ class AppUpdateCheckWorker(
         }
         val state = container.settings.current
         if (!state.welcomeAccepted || !state.notifAppUpdate) {
+            return Result.success()
+        }
+        if (state.notifQuietHours) {
+            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            if (NotificationPollPolicy.isInQuietHours(hour)) {
+                return Result.success()
+            }
+        }
+        if (state.notifWifiOnly && !isOnUnmeteredNetwork(applicationContext)) {
             return Result.success()
         }
 
@@ -56,14 +69,32 @@ class AppUpdateCheckWorker(
     companion object {
         private const val WORK_NAME = "hikari_app_update_check"
 
-        fun syncSchedule(context: Context, enabled: Boolean) {
+        private fun isOnUnmeteredNetwork(context: Context): Boolean {
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network)
+            if (caps != null) {
+                return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            }
+            return !cm.isActiveNetworkMetered
+        }
+
+        fun syncSchedule(context: Context, state: SettingsState) {
+            syncSchedule(
+                context = context,
+                enabled = state.welcomeAccepted && state.notifAppUpdate,
+                wifiOnly = state.notifWifiOnly,
+            )
+        }
+
+        fun syncSchedule(context: Context, enabled: Boolean, wifiOnly: Boolean = false) {
             val wm = WorkManager.getInstance(context.applicationContext)
             if (!enabled) {
                 wm.cancelUniqueWork(WORK_NAME)
                 return
             }
             val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .setRequiresBatteryNotLow(true)
                 .build()
             val request = PeriodicWorkRequestBuilder<AppUpdateCheckWorker>(1, TimeUnit.DAYS)
@@ -71,7 +102,7 @@ class AppUpdateCheckWorker(
                 .build()
             wm.enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 request,
             )
         }
