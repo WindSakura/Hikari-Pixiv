@@ -1248,7 +1248,7 @@ private fun HomeOverlayHeader(
                         labels = categoryLabels,
                         selectedIndex = categoryIndex,
                         onSelected = onCategorySelected,
-                        backdrop = staticBackdrop,
+                        backdrop = backdrop,
                         dark = dark,
                         maxWidth = switcherMaxW,
                     )
