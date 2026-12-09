@@ -53,7 +53,6 @@ data class BookmarkItem(
         bookmarkCount = bookmarkCount,
         isBookmarked = bookmarkId.isNotEmpty(),
     )
-    )
 }
 
 /** Where the reader left off in one novel (or an explicit bookmark). */
