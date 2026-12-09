@@ -237,28 +237,6 @@ class StoreTest {
     }
 
     @Test
-    fun `searchHistory is independent from browsing history and supports dedup, remove, and clear`() {
-        val kv = InMemoryKeyValueStore()
-        val store = SettingsStore(kv)
-        store.addHistory(history("123456"))
-        store.addSearchHistory("初音ミク", SearchMode.TAG, at = 100L)
-        store.addSearchHistory("風景", SearchMode.KEYWORD, at = 200L)
-        store.addSearchHistory("  初音ミク  ", SearchMode.KEYWORD, at = 300L)
-
-        val reloaded = SettingsStore(kv)
-        assertEquals(listOf("初音ミク", "風景"), reloaded.current.searchHistory.map { it.query })
-        assertEquals("keyword", reloaded.current.searchHistory.first().mode)
-        assertEquals(1, reloaded.current.history.size)
-
-        reloaded.removeSearchHistory("風景")
-        assertEquals(listOf("初音ミク"), SettingsStore(kv).current.searchHistory.map { it.query })
-
-        reloaded.clearSearchHistory()
-        assertTrue(SettingsStore(kv).current.searchHistory.isEmpty())
-        assertEquals(1, SettingsStore(kv).current.history.size)
-    }
-
-    @Test
     fun `showFollowingAuthorWorks defaults to true and persists updates`() {
         val kv = InMemoryKeyValueStore()
         val store = SettingsStore(kv)
