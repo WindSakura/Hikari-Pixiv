@@ -141,6 +141,7 @@ class AppContainer(context: Context) {
     )
 
     init {
+        settings.onSessionInvalidated = { onAccountSessionChanged() }
         val currentSession = settings.current.session
         val activeAccount = settings.current.activeAccount
         if (currentSession != null && (settings.current.sessionUserName.isBlank() || activeAccount?.avatarUrl.isNullOrBlank())) {
@@ -318,6 +319,7 @@ class AppContainer(context: Context) {
         engagement.clear()
         api.clearCsrfCache()
         api.clearSeriesCache()
+        api.clearPaginationCaches()
         selfProfileCache.clear()
         bookmarksCache.clear()
         artworkCache.clear()
@@ -369,6 +371,7 @@ class AppContainer(context: Context) {
         engagement.clear()
         api.clearCsrfCache()
         api.clearSeriesCache()
+        api.clearPaginationCaches()
         oauthCallbackRelay.consume()
         selfProfileCache.clear()
         bookmarksCache.clear()

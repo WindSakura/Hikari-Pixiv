@@ -206,16 +206,22 @@ class StoreTest {
     }
 
     @Test
-    fun `invalidateActiveSession only drops active account and keeps other saved accounts`() {
+    fun `invalidateActiveSession drops active account to guest without silently switching accounts`() {
         val kv = InMemoryKeyValueStore()
         val store = SettingsStore(kv)
+        var invalidatedNotified = false
+        store.onSessionInvalidated = { invalidatedNotified = true }
         store.saveOAuthSession("acc_1", "ref_1_1234567890", 5_000L, "111")
         store.saveOAuthSession("acc_2", "ref_2_1234567890", 6_000L, "222")
         assertEquals("222", store.current.session?.userId)
 
         store.invalidateActiveSession()
-        assertEquals(1, store.current.accounts.size)
-        assertEquals("111", store.current.session?.userId)
+        assertTrue(invalidatedNotified)
+        assertEquals(listOf("111"), store.current.accounts.map { it.userId })
+        assertNull(store.current.session)
+        assertNull(SessionHolder.userId)
+        assertNull(SettingsStore(kv).current.session)
+        assertEquals(listOf("111"), SettingsStore(kv).current.accounts.map { it.userId })
     }
 
     @Test
@@ -228,6 +234,28 @@ class StoreTest {
         assertEquals("abcd••••••••wxyz", maskTokenPreview("abcd1234567890wxyz"))
         assertEquals("••••••", maskTokenPreview("123456"))
         assertEquals("", maskTokenPreview(""))
+    }
+
+    @Test
+    fun `searchHistory is independent from browsing history and supports dedup, remove, and clear`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        store.addHistory(history("123456"))
+        store.addSearchHistory("初音ミク", SearchMode.TAG, at = 100L)
+        store.addSearchHistory("風景", SearchMode.KEYWORD, at = 200L)
+        store.addSearchHistory("  初音ミク  ", SearchMode.KEYWORD, at = 300L)
+
+        val reloaded = SettingsStore(kv)
+        assertEquals(listOf("初音ミク", "風景"), reloaded.current.searchHistory.map { it.query })
+        assertEquals("keyword", reloaded.current.searchHistory.first().mode)
+        assertEquals(1, reloaded.current.history.size)
+
+        reloaded.removeSearchHistory("風景")
+        assertEquals(listOf("初音ミク"), SettingsStore(kv).current.searchHistory.map { it.query })
+
+        reloaded.clearSearchHistory()
+        assertTrue(SettingsStore(kv).current.searchHistory.isEmpty())
+        assertEquals(1, SettingsStore(kv).current.history.size)
     }
 
     @Test

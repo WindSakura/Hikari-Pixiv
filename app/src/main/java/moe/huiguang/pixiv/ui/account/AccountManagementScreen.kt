@@ -212,21 +212,23 @@ fun AccountManagementScreen(
                         }
                     }
 
-                    if (activeUid != null) {
+                    if (activeUid != null || accounts.isNotEmpty()) {
                         Group {
-                            Item(onClick = { confirmLogoutCurrent = true }) {
-                                Text(
-                                    text = if (accounts.size > 1) {
-                                        stringResource(R.string.account_logout_current)
-                                    } else {
-                                        stringResource(R.string.profile_logout)
-                                    },
-                                    kind = CouiTextKind.ItemTitle,
-                                    color = destructiveColor,
-                                )
+                            if (activeUid != null) {
+                                Item(onClick = { confirmLogoutCurrent = true }) {
+                                    Text(
+                                        text = if (accounts.size > 1) {
+                                            stringResource(R.string.account_logout_current)
+                                        } else {
+                                            stringResource(R.string.profile_logout)
+                                        },
+                                        kind = CouiTextKind.ItemTitle,
+                                        color = destructiveColor,
+                                    )
+                                }
                             }
-                            if (accounts.size > 1) {
-                                Divider()
+                            if (accounts.size > 1 || (activeUid == null && accounts.isNotEmpty())) {
+                                if (activeUid != null) Divider()
                                 Item(onClick = { confirmLogoutAll = true }) {
                                     Text(
                                         text = stringResource(R.string.account_logout_all),

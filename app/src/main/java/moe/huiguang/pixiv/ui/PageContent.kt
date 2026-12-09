@@ -186,6 +186,7 @@ fun PageContent(
                 onOpenProfileList = { uid, kind -> onOpen(Route.ProfileList(uid, kind)) },
                 onOpenBookmarks = { uid -> onOpen(Route.UserBookmarks(uid)) },
                 settings = container.settings,
+                onLogin = { onOpen(Route.Login) },
             )
 
             is Route.Pixivision -> PixivisionScreen(
@@ -197,6 +198,7 @@ fun PageContent(
                 onOpenWork = { kind, id -> onOpen(Route.Detail(kind, id)) },
                 onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
                 onSearchTag = { tag -> onOpen(Route.SearchResults(tag, "tag")) },
+                onOpenPixivision = { relatedId -> onOpen(Route.Pixivision(relatedId)) },
             )
 
             is Route.ProfileList -> ProfileListScreen(
@@ -233,7 +235,6 @@ fun PageContent(
             Route.AccountInfo -> AccountInfoScreen(
                 settings = container.settings,
                 api = container.api,
-                oauthClient = container.oauthClient,
                 profileCache = container.selfProfileCache,
                 onBack = onBack,
                 onOpenLogin = { onOpen(Route.Login) },
@@ -338,6 +339,7 @@ fun PageContent(
                 },
                 bookmarksCache = container.bookmarksCache,
                 engagement = container.engagement,
+                onLogin = { onOpen(Route.Login) },
             )
 
             is Route.TagBookmarks -> TagManagerScreen(

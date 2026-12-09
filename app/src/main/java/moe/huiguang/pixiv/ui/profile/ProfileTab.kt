@@ -4,6 +4,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import com.itos.coui.scroll.couiVerticalScroll
 import androidx.compose.runtime.Composable
@@ -43,10 +46,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -58,6 +68,7 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
@@ -67,11 +78,12 @@ import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.TabTopBar
-import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.StatValue
-import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.ui.author.AuthorAvatar
+import moe.huiguang.pixiv.ui.author.UidCopyChip
+import moe.huiguang.pixiv.ui.common.copyPlainText
 
 @Composable
 fun ProfileTopBar(
@@ -154,7 +166,8 @@ fun ProfileTab(
         )
     }
 
-    val effectDark = isDarkBackdrop(colors.background)
+    @Suppress("UNUSED_VARIABLE")
+    val unusedBackdrop = staticBackdrop
     var handledScrollToTopTick by rememberSaveable { mutableIntStateOf(scrollToTopTick) }
     LaunchedEffect(scrollToTopTick) {
         if (scrollToTopTick > handledScrollToTopTick) {
@@ -206,57 +219,47 @@ fun ProfileTab(
             }
         } else {
             val activeAccount = state.activeAccount
-            Group(title = stringResource(R.string.profile_group_account)) {
-                AccountHeader(
+            val coverUrl = profile?.backgroundUrl.orEmpty()
+            val stats = listOf(
+                StatValue("${profile?.following ?: 0}", stringResource(R.string.profile_following)) {
+                    onOpenProfileList(session.userId, "following")
+                },
+                StatValue("${profile?.mypixivCount ?: 0}", stringResource(R.string.profile_mypixiv)) {
+                    onOpenProfileList(session.userId, "mypixiv")
+                },
+                StatValue("$worksCount", stringResource(R.string.profile_works)) {
+                    onOpenProfileList(session.userId, "works")
+                },
+            )
+            if (coverUrl.isNotBlank()) {
+                AccountCoverCard(
+                    coverUrl = coverUrl,
                     profile = profile,
                     fallbackName = activeAccount?.name.orEmpty().ifBlank { state.sessionUserName },
                     fallbackAvatarUrl = activeAccount?.avatarUrl.orEmpty(),
                     handle = activeAccount?.account.orEmpty(),
                     uid = session.userId,
                     accountCount = state.accounts.size,
+                    stats = stats,
                     dark = CouiTheme.isDark,
                     colors = colors,
                     onClick = onOpenAccountManagement,
                 )
-            }
-
-            // Separate from the identity card: same capsule as the segmented
-            // control, but without indicator or touch handling.
-            StatCapsule(
-                stats = listOf(
-                    StatValue("${profile?.following ?: 0}", stringResource(R.string.profile_following)) {
-                        onOpenProfileList(session.userId, "following")
-                    },
-                    StatValue("${profile?.mypixivCount ?: 0}", stringResource(R.string.profile_mypixiv)) {
-                        onOpenProfileList(session.userId, "mypixiv")
-                    },
-                    StatValue("$worksCount", stringResource(R.string.profile_works)) {
-                        onOpenProfileList(session.userId, "works")
-                    },
-                ),
-                backdrop = staticBackdrop,
-                dark = effectDark,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            )
-        }
-
-        Group(title = stringResource(R.string.profile_group_content)) {
-            Item(
-                onClick = onOpenContentFilter,
-                trailing = { NextChevron() },
-                summary = {
-                    Text(
-                        text = stringResource(R.string.settings_content_filter_summary),
-                        kind = CouiTextKind.ItemSummary,
-                        color = colors.summary,
+            } else {
+                Group {
+                    AccountHeader(
+                        profile = profile,
+                        fallbackName = activeAccount?.name.orEmpty().ifBlank { state.sessionUserName },
+                        fallbackAvatarUrl = activeAccount?.avatarUrl.orEmpty(),
+                        handle = activeAccount?.account.orEmpty(),
+                        uid = session.userId,
+                        accountCount = state.accounts.size,
+                        dark = CouiTheme.isDark,
+                        colors = colors,
+                        onClick = onOpenAccountManagement,
                     )
-                },
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_content_filter),
-                    kind = CouiTextKind.ItemTitle,
-                    color = colors.title,
-                )
+                    AccountStatsRow(stats = stats, colors = colors)
+                }
             }
         }
 
@@ -266,7 +269,7 @@ fun ProfileTab(
                 trailing = { NextChevron() },
             ) {
                 Text(
-                    text = stringResource(R.string.history_title),
+                    text = stringResource(R.string.profile_history),
                     kind = CouiTextKind.ItemTitle,
                     color = colors.title,
                 )
@@ -310,6 +313,226 @@ fun ProfileTab(
 
         // Clear the floating navigation capsule, including at large font scales.
         Spacer(Modifier.height(padding.calculateBottomPadding() + 24.dp))
+            }
+        }
+    }
+}
+
+private val AccountCoverCardShape = RoundedCornerShape(20.dp)
+
+@Composable
+private fun AccountCoverCard(
+    coverUrl: String,
+    profile: UserProfile?,
+    fallbackName: String,
+    fallbackAvatarUrl: String,
+    handle: String,
+    uid: String,
+    accountCount: Int,
+    stats: List<StatValue>,
+    dark: Boolean,
+    colors: CouiPageColors,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val haptics = LocalHapticFeedback.current
+    val source = remember { MutableInteractionSource() }
+    val pillSource = remember { MutableInteractionSource() }
+    val avatarUrl = profile?.avatarUrl?.takeIf { it.isNotBlank() } ?: fallbackAvatarUrl
+    val displayName = profile?.name?.takeIf { it.isNotBlank() }
+        ?: fallbackName.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.search_loading)
+    val trailingHint = if (accountCount > 1) {
+        stringResource(R.string.account_switch_count, accountCount)
+    } else {
+        stringResource(R.string.account_manage_short)
+    }
+    val pillBg = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.055f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(AccountCoverCardShape)
+            .background(colors.card, AccountCoverCardShape),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .couiButtonFeedback(dark, source, enabled = true, list = true)
+                .clickable(
+                    interactionSource = source,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
+                ),
+        ) {
+            Box(Modifier.fillMaxWidth()) {
+                BoxWithConstraints(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 36.dp),
+                ) {
+                    // Compact banner ratio (~2.35:1, capped at 168.dp); outer card clips top
+                    // corners while bottom edge stays flat (0.dp) so card background flows cleanly.
+                    val coverHeight = (maxWidth / 2.35f).coerceIn(124.dp, 168.dp)
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(coverHeight),
+                    ) {
+                        RetryableImage(
+                            url = coverUrl,
+                            contentDescription = displayName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(36.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Transparent, colors.card.copy(alpha = 0.22f)),
+                                    ),
+                                ),
+                        )
+                    }
+                }
+
+                AuthorAvatar(
+                    avatarUrl = avatarUrl,
+                    size = 72.dp,
+                    ringWidth = 3.5.dp,
+                    ringColor = colors.card,
+                    placeholderColor = colors.background,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 16.dp),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    BasicText(
+                        text = displayName,
+                        style = TextStyle(
+                            color = colors.title,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 26.sp,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (handle.isNotBlank()) {
+                            Text(
+                                text = "@$handle",
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Text(
+                                text = " · ",
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                            )
+                        }
+                        UidCopyChip(
+                            uid = uid,
+                            summaryColor = colors.summary,
+                            onCopy = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                copyPlainText(context, "uid", uid, resources.getString(R.string.author_uid_copied))
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(CouiCapsuleShape)
+                        .background(pillBg, CouiCapsuleShape)
+                        .couiButtonFeedback(dark, pillSource, enabled = true)
+                        .clickable(
+                            interactionSource = pillSource,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = onClick,
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = trailingHint,
+                        kind = CouiTextKind.ItemValue,
+                        color = colors.title.copy(alpha = 0.84f),
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    NextChevron()
+                }
+            }
+        }
+        AccountStatsRow(stats = stats, colors = colors)
+    }
+}
+
+@Composable
+private fun AccountStatsRow(
+    stats: List<StatValue>,
+    colors: CouiPageColors,
+) {
+    if (stats.isEmpty()) return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        stats.forEach { stat ->
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(14.dp))
+                    .then(
+                        if (stat.onClick != null) Modifier.clickable(role = Role.Button, onClick = stat.onClick) else Modifier,
+                    )
+                    .padding(horizontal = 6.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                BasicText(
+                    text = stat.value,
+                    style = TextStyle(
+                        color = colors.title,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stat.label,
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.summary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

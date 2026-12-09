@@ -183,6 +183,11 @@ fun SettingsScreen(
                                 "$label · UID ${state.session!!.userId}"
                             }
                         }
+                        state.accounts.isNotEmpty() -> stringResource(
+                            R.string.settings_account_multi_summary,
+                            stringResource(R.string.settings_not_logged_in),
+                            state.accounts.size,
+                        )
                         else -> stringResource(R.string.settings_not_logged_in)
                     }
                     Item(

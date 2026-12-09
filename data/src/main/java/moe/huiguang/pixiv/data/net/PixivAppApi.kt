@@ -84,6 +84,11 @@ internal class PixivAppApi(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedGetEntry>?): Boolean =
             size > MAX_GET_CACHE_ENTRIES
     }
+    private val seriesEpisodesLock = Any()
+    private val seriesEpisodesCache = object : LinkedHashMap<String, List<SeriesLink>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<SeriesLink>>?): Boolean =
+            size > MAX_SERIES_CACHE_ENTRIES
+    }
 
     @Volatile
     private var rateLimitUntilMs = 0L
@@ -102,6 +107,7 @@ internal class PixivAppApi(
         inFlightGets.clear()
         clearGetCache()
         rateLimitUntilMs = 0L
+        synchronized(seriesEpisodesLock) { seriesEpisodesCache.clear() }
     }
 
     private fun clearGetCache() {
@@ -166,6 +172,39 @@ internal class PixivAppApi(
             }
         }
     }
+
+    /**
+     * Explicitly refreshes the active OAuth2 session under [refreshMutex] so
+     * manual account-info refreshes cannot race with background token renewals.
+     */
+    suspend fun refreshOAuthSession(refreshTokenOverride: String? = null): OAuthTokenResponse? =
+        withContext(Dispatchers.IO) {
+            refreshMutex.withLock {
+                val refreshToken = refreshTokenOverride?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: refreshTokenProvider()?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: return@withLock null
+                try {
+                    val refreshed = oauthClient.refresh(refreshToken)
+                    SessionHolder.accessToken = refreshed.accessToken
+                    SessionHolder.refreshToken = refreshed.refreshToken
+                    SessionHolder.expiresAtMillis = refreshed.expiresAtMillis
+                    SessionHolder.userId = refreshed.userId
+                    SessionHolder.onOAuthTokenResponse?.invoke(refreshed)
+                    SessionHolder.onTokensRefreshed?.invoke(
+                        refreshed.accessToken,
+                        refreshed.refreshToken,
+                        refreshed.expiresAtMillis,
+                        refreshed.userId,
+                    )
+                    refreshed
+                } catch (e: OAuthException) {
+                    if (e.invalidGrant) {
+                        SessionHolder.onOAuthInvalidated?.invoke()
+                    }
+                    throw e
+                }
+            }
+        }
 
     suspend fun verifyCurrentUserId(): String? = withContext(Dispatchers.IO) {
         val token = ensureAccessToken(forceRefresh = false) ?: return@withContext null
@@ -543,7 +582,19 @@ internal class PixivAppApi(
         if (code == 404) return@withContext null
         if (code != 200) throw PixivException("HTTP $code", code)
         val obj = JSONObject(body).optJSONObject("illust") ?: return@withContext null
-        parseIllustDetail(obj)
+        val detail = parseIllustDetail(obj)
+        val baseSeries = detail.series
+        if (baseSeries != null) {
+            val episodes = runCatching { illustSeriesEpisodes(baseSeries.seriesId) }.getOrDefault(emptyList())
+            val resolved = resolveSeriesNavFromEpisodes(
+                seriesId = baseSeries.seriesId,
+                seriesTitle = baseSeries.title,
+                currentId = detail.id,
+                episodes = episodes,
+            )
+            if (resolved != null) return@withContext detail.copy(series = resolved)
+        }
+        detail
     }
 
     suspend fun illustPages(id: String): List<IllustPage> = withContext(Dispatchers.IO) {
@@ -592,7 +643,19 @@ internal class PixivAppApi(
             ""
         }
 
-        parseNovelDetail(novelObj, webviewObj, fallbackText)
+        val parsed = parseNovelDetail(novelObj, webviewObj, fallbackText)
+        val baseSeries = parsed.series
+        if (baseSeries != null && (baseSeries.order <= 0 || (baseSeries.prev == null && baseSeries.next == null))) {
+            val episodes = runCatching { novelSeriesAllEpisodes(baseSeries.seriesId) }.getOrDefault(emptyList())
+            val resolved = resolveSeriesNavFromEpisodes(
+                seriesId = baseSeries.seriesId,
+                seriesTitle = baseSeries.title,
+                currentId = parsed.id,
+                episodes = episodes,
+            )
+            if (resolved != null) return@withContext parsed.copy(series = resolved)
+        }
+        parsed
     }
 
     // ------------------------------------------------------------- engagement
@@ -1179,7 +1242,45 @@ internal class PixivAppApi(
         val (code, body) = getAppJson("/v1/novel/series?series_id=$seriesId$query")
         if (code == 404) return@withContext null
         if (code != 200) throw PixivException("HTTP $code", code)
-        val novels = JSONObject(body).optJSONArray("novels") ?: return@withContext SeriesContent(emptyList(), emptySet())
+        parseNovelSeriesContentPage(body, lastOrder).first
+    }
+
+    suspend fun novelSeriesAllEpisodes(seriesId: String): List<SeriesLink> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(seriesId)) return@withContext emptyList()
+        val cacheKey = "n:$seriesId"
+        synchronized(seriesEpisodesLock) { seriesEpisodesCache[cacheKey] }?.let { return@withContext it }
+
+        val collected = ArrayList<SeriesLink>()
+        val seenIds = HashSet<String>()
+        var nextPath: String? = "/v1/novel/series?series_id=$seriesId"
+        var lastOrder = 0
+        var page = 0
+        while (nextPath != null && page < MAX_SERIES_PAGES) {
+            page++
+            val (code, body) = getAppJson(nextPath)
+            if (code != 200) break
+            val (content, nextCursor) = parseNovelSeriesContentPage(body, lastOrder)
+            if (content.episodes.isEmpty()) break
+            var added = 0
+            for (ep in content.episodes) {
+                if (seenIds.add(ep.id)) {
+                    collected.add(ep)
+                    added++
+                }
+            }
+            if (added == 0) break
+            lastOrder = collected.lastOrNull()?.order ?: (lastOrder + content.episodes.size)
+            nextPath = nextCursor?.takeIf { it != nextPath }
+        }
+        if (collected.isNotEmpty()) {
+            synchronized(seriesEpisodesLock) { seriesEpisodesCache[cacheKey] = collected }
+        }
+        collected
+    }
+
+    private fun parseNovelSeriesContentPage(body: String, lastOrder: Int): Pair<SeriesContent, String?> {
+        val root = JSONObject(body)
+        val novels = root.optJSONArray("novels") ?: return SeriesContent(emptyList(), emptySet()) to null
         val episodes = ArrayList<SeriesLink>()
         val ids = LinkedHashSet<String>()
         for (i in 0 until novels.length()) {
@@ -1187,11 +1288,13 @@ internal class PixivAppApi(
             val id = n.optString("id")
             if (id.isEmpty()) continue
             ids.add(id)
+            val explicitOrder = n.optInt("series_content_order").takeIf { it > 0 }
+                ?: n.optJSONObject("series")?.optInt("content_order")?.takeIf { it > 0 }
             episodes.add(
                 SeriesLink(
                     id = id,
                     title = n.optString("title"),
-                    order = lastOrder + i + 1,
+                    order = explicitOrder ?: (lastOrder + i + 1),
                     available = true,
                     thumbUrl = n.optJSONObject("image_urls")?.optString("medium").orEmpty(),
                     userName = n.optJSONObject("user")?.optString("name").orEmpty(),
@@ -1200,35 +1303,81 @@ internal class PixivAppApi(
                 ),
             )
         }
-        SeriesContent(episodes = episodes, allIds = ids)
+        val nextUrl = root.optString("next_url").trim()
+        val nextPath = nextUrl.takeIf { it.isNotEmpty() && it != "null" }?.let(::toRelativeCursorPath)
+        return SeriesContent(episodes = episodes, allIds = ids) to nextPath
     }
 
     suspend fun illustSeriesEpisodes(seriesId: String): List<SeriesLink> = withContext(Dispatchers.IO) {
         if (!isValidPathId(seriesId)) return@withContext emptyList()
-        val (code, body) = getAppJson("/v1/illust/series?illust_series_id=$seriesId")
-        if (code != 200) return@withContext emptyList()
-        val arr = JSONObject(body).optJSONArray("illusts") ?: return@withContext emptyList()
-        buildList {
+        val cacheKey = "i:$seriesId"
+        synchronized(seriesEpisodesLock) { seriesEpisodesCache[cacheKey] }?.let { return@withContext it }
+
+        val raw = ArrayList<Pair<String, RawSeriesIllust>>()
+        val seenIds = HashSet<String>()
+        var nextPath: String? = "/v1/illust/series?illust_series_id=$seriesId"
+        var page = 0
+        while (nextPath != null && page < MAX_SERIES_PAGES) {
+            page++
+            val (code, body) = getAppJson(nextPath)
+            if (code != 200) break
+            val root = JSONObject(body)
+            val arr = root.optJSONArray("illusts") ?: break
+            var added = 0
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val id = o.optString("id")
-                if (id.isEmpty()) continue
+                if (id.isEmpty() || !seenIds.add(id)) continue
                 val type = o.optString("type")
-                add(
-                    SeriesLink(
+                raw.add(
+                    o.optString("create_date").trim() to RawSeriesIllust(
                         id = id,
                         title = o.optString("title"),
-                        order = i + 1,
-                        available = true,
                         thumbUrl = o.optJSONObject("image_urls")?.optString("medium").orEmpty(),
                         userName = o.optJSONObject("user")?.optString("name").orEmpty(),
                         illustType = if (type == "manga") 1 else 0,
                         pageCount = o.optInt("page_count", 1),
                     ),
                 )
+                added++
             }
+            if (added == 0) break
+            val nextUrl = root.optString("next_url").trim()
+            val candidate = nextUrl.takeIf { it.isNotEmpty() && it != "null" }?.let(::toRelativeCursorPath)
+            nextPath = candidate?.takeIf { it != nextPath }
         }
+        if (raw.isEmpty()) return@withContext emptyList()
+
+        // Pixiv App API `/v1/illust/series` returns episodes newest-first (descending); flip to
+        // chronological 1..N unless timestamps already show ascending order.
+        val firstDate = raw.first().first
+        val lastDate = raw.last().first
+        val alreadyAscending = raw.size >= 2 && firstDate.isNotEmpty() && lastDate.isNotEmpty() && firstDate < lastDate
+        val ordered = if (alreadyAscending) raw else raw.asReversed()
+        val episodes = ordered.mapIndexed { idx, (_, item) ->
+            SeriesLink(
+                id = item.id,
+                title = item.title,
+                order = idx + 1,
+                available = true,
+                thumbUrl = item.thumbUrl,
+                userName = item.userName,
+                illustType = item.illustType,
+                pageCount = item.pageCount,
+            )
+        }
+        synchronized(seriesEpisodesLock) { seriesEpisodesCache[cacheKey] = episodes }
+        episodes
     }
+
+    private data class RawSeriesIllust(
+        val id: String,
+        val title: String,
+        val thumbUrl: String,
+        val userName: String,
+        val illustType: Int,
+        val pageCount: Int,
+    )
 
     // ---------------------------------------------------------------- parsers
 
@@ -1497,12 +1646,56 @@ internal class PixivAppApi(
                 available = obj.optBoolean("viewable", obj.optBoolean("available", true)),
             )
         }
+        val navOrder = nav.optInt("order")
+        val (prev, next) = normalizeSeriesNeighbors(
+            order = navOrder,
+            prevCandidate = link(nav.optJSONObject("prevNovel")),
+            nextCandidate = link(nav.optJSONObject("nextNovel")),
+        )
         return SeriesNav(
             seriesId = seriesId,
             title = webviewNovel.optString("seriesTitle"),
-            order = nav.optInt("order"),
-            prev = link(nav.optJSONObject("prevNovel")),
-            next = link(nav.optJSONObject("nextNovel")),
+            order = navOrder,
+            prev = prev,
+            next = next,
+        )
+    }
+
+    private fun normalizeSeriesNeighbors(
+        order: Int,
+        prevCandidate: SeriesLink?,
+        nextCandidate: SeriesLink?,
+    ): Pair<SeriesLink?, SeriesLink?> {
+        if (order <= 0) return prevCandidate to nextCandidate
+        val candidates = listOfNotNull(prevCandidate, nextCandidate)
+        val hasOrdered = candidates.any { it.order > 0 }
+        if (!hasOrdered) return prevCandidate to nextCandidate
+        val lower = candidates
+            .filter { it.order in 1 until order }
+            .maxByOrNull { it.order }
+        val higher = candidates
+            .filter { it.order > order }
+            .minByOrNull { it.order }
+        val resolvedPrev = lower ?: prevCandidate?.takeIf { it.order <= 0 }
+        val resolvedNext = higher ?: nextCandidate?.takeIf { it.order <= 0 }
+        return resolvedPrev to resolvedNext
+    }
+
+    private fun resolveSeriesNavFromEpisodes(
+        seriesId: String,
+        seriesTitle: String,
+        currentId: String,
+        episodes: List<SeriesLink>,
+    ): SeriesNav? {
+        val idx = episodes.indexOfFirst { it.id == currentId }
+        if (idx < 0) return null
+        val current = episodes[idx]
+        return SeriesNav(
+            seriesId = seriesId,
+            title = seriesTitle,
+            order = current.order,
+            prev = episodes.getOrNull(idx - 1),
+            next = episodes.getOrNull(idx + 1),
         )
     }
 
@@ -1896,6 +2089,8 @@ internal class PixivAppApi(
         const val DEFAULT_APP_API_BASE = "https://app-api.pixiv.net"
         private const val TOKEN_REFRESH_MARGIN_MS = 60_000L
         private const val RETRY_DELAY_MS = 700L
+        private const val MAX_SERIES_CACHE_ENTRIES = 32
+        private const val MAX_SERIES_PAGES = 15
         private const val MAX_CONCURRENT_REQUESTS = 4
         private const val MAX_GET_CACHE_ENTRIES = 64
         private const val DETAIL_CACHE_TTL_MS = 15_000L

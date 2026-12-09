@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +35,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -40,6 +46,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -57,6 +64,9 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
@@ -65,6 +75,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,11 +85,15 @@ import androidx.compose.ui.unit.sp
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Divider
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
+import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
+import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -88,7 +103,9 @@ import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.topappbar.TopAppBarSurface
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.PixivisionBlock
 import moe.huiguang.pixiv.data.model.PixivisionDetail
+import moe.huiguang.pixiv.data.model.PixivisionSummary
 import moe.huiguang.pixiv.data.model.PixivisionWork
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.repo.EngagementEvent
@@ -104,13 +121,20 @@ import moe.huiguang.pixiv.design.rememberWindowWidthTier
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FollowChip
 import moe.huiguang.pixiv.design.components.GlowChip
+import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.TagButton
+import moe.huiguang.pixiv.ui.author.AuthorLink
+import moe.huiguang.pixiv.ui.author.AuthorLinkChip
+import moe.huiguang.pixiv.ui.author.AuthorLinkPlatform
+import moe.huiguang.pixiv.ui.author.authorLinkFromUrl
 import moe.huiguang.pixiv.ui.common.CategoryBadge
+import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.IntroCard
+import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
 
 private sealed interface PixivisionUiState {
@@ -130,14 +154,17 @@ fun PixivisionScreen(
     onOpenWork: (kind: String, id: String) -> Unit,
     onOpenAuthor: (uid: String) -> Unit,
     onSearchTag: (String) -> Unit,
+    onOpenPixivision: (articleId: String) -> Unit = {},
 ) {
     val colors = CouiPageDefaults.themeColors()
     val effectDark = CouiTheme.isDark
     val context = LocalContext.current
     val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
     val backdrop = rememberCouiBackdrop()
     val overscroll = rememberCouiOverscrollEffect()
     val gridState = rememberLazyStaggeredGridState()
+    val editorialListState = rememberLazyListState()
     val headerScroll = rememberScrollState()
     val density = LocalDensity.current
     val widthTier = rememberWindowWidthTier()
@@ -149,9 +176,13 @@ fun PixivisionScreen(
     val bookmarkedIllusts by engagement.bookmarkedIllusts.collectAsState()
     val bookmarkedNovels by engagement.bookmarkedNovels.collectAsState()
     val followedAuthors by engagement.followedAuthors.collectAsState()
+    val windowBackdrop = rememberCouiWindowBackdrop()
+    val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(effectDark) else null
 
     var reloadKey by remember { mutableIntStateOf(0) }
     var state by remember(articleId) { mutableStateOf<PixivisionUiState>(PixivisionUiState.Loading) }
+    var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
+    var externalLinkDialogVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(engagement) {
         engagement.events.collect { event ->
@@ -207,11 +238,17 @@ fun PixivisionScreen(
         )
     }
 
+    val useEditorialFlow by remember(state) {
+        derivedStateOf {
+            val d = (state as? PixivisionUiState.Content)?.detail ?: return@derivedStateOf false
+            d.categorySlug == "interview" || d.blocks.any { it !is PixivisionBlock.Work }
+        }
+    }
     val topBarBottomPx = with(density) { (statusTop + 52.dp).toPx() }
     val gridTopPaddingPx = with(density) { (statusTop + 68.dp).toPx() }
     var titleOffsetInHeaderPx by remember(articleId, isExpanded) { mutableFloatStateOf(-1f) }
     var titleHeightPx by remember(articleId, isExpanded) { mutableFloatStateOf(0f) }
-    val titleProgress by remember(isExpanded, topBarBottomPx, gridTopPaddingPx) {
+    val titleProgress by remember(isExpanded, topBarBottomPx, gridTopPaddingPx, useEditorialFlow) {
         derivedStateOf {
             if (state !is PixivisionUiState.Content || titleOffsetInHeaderPx < 0f || titleHeightPx <= 0f) {
                 0f
@@ -219,6 +256,15 @@ fun PixivisionScreen(
                 val titleScreenTopPx = titleOffsetInHeaderPx - headerScroll.value
                 val fadeStartY = topBarBottomPx + titleHeightPx * 0.2f
                 ((fadeStartY - titleScreenTopPx) / titleHeightPx).coerceIn(0f, 1f)
+            } else if (useEditorialFlow) {
+                val headerItem = editorialListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "header-section" }
+                if (headerItem == null) {
+                    if (editorialListState.firstVisibleItemIndex > 0) 1f else 0f
+                } else {
+                    val titleScreenTopPx = gridTopPaddingPx + headerItem.offset + titleOffsetInHeaderPx
+                    val fadeStartY = topBarBottomPx + titleHeightPx * 0.2f
+                    ((fadeStartY - titleScreenTopPx) / titleHeightPx).coerceIn(0f, 1f)
+                }
             } else {
                 val headerItem = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "header-section" }
                 if (headerItem == null) {
@@ -294,7 +340,10 @@ fun PixivisionScreen(
 
             is PixivisionUiState.Content -> {
                 val detail = current.detail
-                val renderWorkCard: @Composable (PixivisionWork) -> Unit = { work ->
+                val isInterview = detail.categorySlug == "interview" || detail.blocks.any {
+                    it is PixivisionBlock.Profile || it is PixivisionBlock.Question || it is PixivisionBlock.Answer
+                }
+                val renderWorkCard: @Composable (PixivisionWork, Boolean) -> Unit = { work, twoCol ->
                     val isNovel = work.kind == "novel"
                     val isFollowed = work.authorId.isNotEmpty() && followedAuthors[work.authorId] == true
                     val isFavorite = if (isNovel) {
@@ -307,7 +356,8 @@ fun PixivisionScreen(
                         isFollowed = isFollowed,
                         isFavorite = isFavorite,
                         dark = effectDark,
-                        isTwoColumn = isTablet,
+                        isTwoColumn = twoCol,
+                        showFollowButton = !isInterview,
                         onOpenWork = { onOpenWork(work.kind, work.workId) },
                         onOpenAuthor = {
                             if (work.authorId.isNotEmpty()) onOpenAuthor(work.authorId)
@@ -339,13 +389,128 @@ fun PixivisionScreen(
                     )
                 }
 
+                val headingIndexMap = remember(detail.blocks) {
+                    val map = HashMap<String, Int>()
+                    detail.blocks.forEachIndexed { idx, block ->
+                        if (block is PixivisionBlock.Heading && block.anchorId.isNotEmpty()) {
+                            map[block.anchorId] = idx
+                        }
+                    }
+                    map
+                }
+
+                val renderEditorialBlock: @Composable (PixivisionBlock, Int) -> Unit = { block, headerOffset ->
+                    CenteredReadableBox(maxWidth = AdaptiveTokens.TagHeaderMaxWidth) {
+                        when (block) {
+                            is PixivisionBlock.TableOfContents -> PixivisionTocCard(
+                                block = block,
+                                colors = colors,
+                                onSelectAnchor = { anchorId ->
+                                    val blockIdx = headingIndexMap[anchorId] ?: return@PixivisionTocCard
+                                    scope.launch {
+                                        editorialListState.animateScrollToItem(headerOffset + blockIdx)
+                                    }
+                                },
+                            )
+
+                            is PixivisionBlock.Profile -> {
+                                val profileAuthorId = remember(block.links) {
+                                    block.links.firstNotNullOfOrNull { link ->
+                                        PixivUserLinkRegex.find(link.url)?.groupValues?.get(1)
+                                    }
+                                }
+                                val profileFollowed = !profileAuthorId.isNullOrEmpty() &&
+                                    followedAuthors[profileAuthorId] == true
+                                PixivisionProfileCard(
+                                    profile = block,
+                                    authorId = profileAuthorId,
+                                    isFollowed = profileFollowed,
+                                    colors = colors,
+                                    dark = effectDark,
+                                    onToggleFollow = {
+                                        if (profileAuthorId != null) {
+                                            if (settingsState.session == null) {
+                                                Toast.makeText(
+                                                    context,
+                                                    resources.getString(R.string.bookmarks_need_login),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            } else {
+                                                engagement.toggleFollow(profileAuthorId)
+                                            }
+                                        }
+                                    },
+                                    onOpenAuthor = onOpenAuthor,
+                                    onOpenUrl = { url ->
+                                        pendingExternalUrl = url
+                                        externalLinkDialogVisible = true
+                                    },
+                                )
+                            }
+
+                            is PixivisionBlock.Heading -> PixivisionHeadingRow(
+                                text = block.text,
+                                colors = colors,
+                            )
+
+                            is PixivisionBlock.Subheading -> PixivisionSubheadingText(
+                                text = block.text,
+                                colors = colors,
+                            )
+
+                            is PixivisionBlock.Paragraph -> BasicText(
+                                text = block.text,
+                                style = TextStyle(
+                                    color = colors.title.copy(alpha = 0.90f),
+                                    fontSize = 15.sp,
+                                    lineHeight = 28.sp,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            is PixivisionBlock.Question -> PixivisionQuestionCard(
+                                text = block.text,
+                                colors = colors,
+                                dark = effectDark,
+                            )
+
+                            is PixivisionBlock.Answer -> PixivisionAnswerCard(
+                                answer = block,
+                                colors = colors,
+                            )
+
+                            is PixivisionBlock.Image -> PixivisionEditorialImageCard(
+                                image = block,
+                                colors = colors,
+                            )
+
+                            is PixivisionBlock.Video -> PixivisionVideoCard(
+                                video = block,
+                                colors = colors,
+                                onOpenVideo = {
+                                    pendingExternalUrl = block.watchUrl
+                                    externalLinkDialogVisible = true
+                                },
+                            )
+
+                            is PixivisionBlock.Work -> renderWorkCard(block.work, false)
+
+                            is PixivisionBlock.RelatedArticle -> PixivisionRelatedArticleCard(
+                                summary = block.summary,
+                                colors = colors,
+                                onClick = { onOpenPixivision(block.summary.id) },
+                            )
+                        }
+                    }
+                }
+
                 Box(
                     Modifier
                         .fillMaxSize()
                         .couiBackdrop(backdrop)
                         .background(colors.background),
                 ) {
-                    if (isExpanded) {
+                    if (isExpanded && !useEditorialFlow) {
                         Row(Modifier.fillMaxSize()) {
                             Column(
                                 Modifier
@@ -410,9 +575,101 @@ fun PixivisionScreen(
                                         items = detail.works,
                                         key = { "${it.kind}-${it.workId}-${it.imageUrl}" },
                                     ) { work ->
-                                        renderWorkCard(work)
+                                        renderWorkCard(work, true)
                                     }
                                 }
+                            }
+                        }
+                    } else if (isExpanded && useEditorialFlow) {
+                        Row(Modifier.fillMaxSize()) {
+                            Column(
+                                Modifier
+                                    .width(380.dp)
+                                    .fillMaxHeight()
+                                    .overscroll(rememberCouiOverscrollEffect())
+                                    .verticalScroll(headerScroll)
+                                    .padding(
+                                        start = 20.dp,
+                                        end = 8.dp,
+                                        top = statusTop + 68.dp,
+                                        bottom = navBottom + 24.dp,
+                                    ),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                PixivisionHeaderSection(
+                                    detail = detail,
+                                    accentColor = colors.accent,
+                                    colors = colors,
+                                    staticBackdrop = staticBackdrop,
+                                    titleProgress = titleProgress,
+                                    onTitlePositioned = { topInParent, heightPx ->
+                                        titleOffsetInHeaderPx = topInParent
+                                        titleHeightPx = heightPx
+                                    },
+                                    onSearchTag = onSearchTag,
+                                )
+                            }
+                            LazyColumn(
+                                state = editorialListState,
+                                overscrollEffect = overscroll,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                contentPadding = PaddingValues(
+                                    start = 12.dp,
+                                    end = 20.dp,
+                                    top = statusTop + 68.dp,
+                                    bottom = navBottom + 24.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                itemsIndexed(
+                                    items = detail.blocks,
+                                    key = { index, block -> "block-$index-${block::class.simpleName}" },
+                                ) { _, block ->
+                                    renderEditorialBlock(block, 0)
+                                }
+                            }
+                        }
+                    } else if (useEditorialFlow) {
+                        LazyColumn(
+                            state = editorialListState,
+                            overscrollEffect = overscroll,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = statusTop + 68.dp,
+                                bottom = navBottom + 24.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            item(key = "header-section") {
+                                CenteredReadableBox(maxWidth = AdaptiveTokens.TagHeaderMaxWidth) {
+                                    Column(
+                                        Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        PixivisionHeaderSection(
+                                            detail = detail,
+                                            accentColor = colors.accent,
+                                            colors = colors,
+                                            staticBackdrop = staticBackdrop,
+                                            titleProgress = titleProgress,
+                                            onTitlePositioned = { topInParent, heightPx ->
+                                                titleOffsetInHeaderPx = topInParent
+                                                titleHeightPx = heightPx
+                                            },
+                                            onSearchTag = onSearchTag,
+                                        )
+                                    }
+                                }
+                            }
+                            itemsIndexed(
+                                items = detail.blocks,
+                                key = { index, block -> "block-$index-${block::class.simpleName}" },
+                            ) { _, block ->
+                                renderEditorialBlock(block, 1)
                             }
                         }
                     } else {
@@ -472,7 +729,7 @@ fun PixivisionScreen(
                                     items = detail.works,
                                     key = { "${it.kind}-${it.workId}-${it.imageUrl}" },
                                 ) { work ->
-                                    renderWorkCard(work)
+                                    renderWorkCard(work, isTablet)
                                 }
                             }
                         }
@@ -495,6 +752,593 @@ fun PixivisionScreen(
                 Toast.makeText(context, resources.getString(R.string.detail_link_copied), Toast.LENGTH_SHORT).show()
             },
         )
+    }
+
+    pendingExternalUrl?.let { targetUrl ->
+        ExternalLinkConfirmDialog(
+            visible = externalLinkDialogVisible,
+            url = targetUrl,
+            dark = effectDark,
+            colors = colors,
+            material = dialogMaterial,
+            backdrop = windowBackdrop,
+            onDismiss = { externalLinkDialogVisible = false },
+            onCopyUrl = {
+                copyPlainText(
+                    context = context,
+                    label = "pixivision_link",
+                    text = targetUrl,
+                    toastMessage = resources.getString(R.string.detail_link_copied),
+                )
+                externalLinkDialogVisible = false
+            },
+            onOpenUrl = {
+                externalLinkDialogVisible = false
+                openExternalUrl(context, targetUrl)
+            },
+        )
+    }
+}
+
+private val PixivUserLinkRegex = Regex("""https?://(?:www\.)?pixiv\.net/(?:[a-z-]+/)?users/(\d+)""")
+
+@Composable
+private fun PixivisionTocCard(
+    block: PixivisionBlock.TableOfContents,
+    colors: com.itos.coui.layout.CouiPageColors,
+    onSelectAnchor: (String) -> Unit,
+) {
+    var expanded by remember(block) { mutableStateOf(true) }
+    val cardShape = CouiShape(20.dp, 3f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.card, cardShape)
+            .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 360f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = block.title.ifBlank { stringResource(R.string.pixivision_toc) },
+                kind = CouiTextKind.ItemTitle,
+                color = colors.title,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                Modifier.graphicsLayer {
+                    rotationZ = if (expanded) 90f else 0f
+                },
+            ) {
+                NextChevron()
+            }
+        }
+        if (expanded) {
+            block.items.forEach { item ->
+                Divider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { onSelectAnchor(item.anchorId) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(width = 4.dp, height = 14.dp)
+                            .clip(CouiCapsuleShape)
+                            .background(colors.accent.copy(alpha = 0.72f)),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    BasicText(
+                        text = item.label,
+                        style = TextStyle(
+                            color = colors.title,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 20.sp,
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    NextChevron()
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PixivisionProfileCard(
+    profile: PixivisionBlock.Profile,
+    authorId: String?,
+    isFollowed: Boolean,
+    colors: com.itos.coui.layout.CouiPageColors,
+    dark: Boolean,
+    onToggleFollow: () -> Unit,
+    onOpenAuthor: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
+) {
+    val cardShape = CouiShape(20.dp, 3f)
+    val cardBackdrop = rememberCouiBackdrop()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.card, cardShape),
+    ) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .couiBackdrop(cardBackdrop)
+                .background(colors.card),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (profile.avatarUrl.isNotBlank()) {
+                    RetryableImage(
+                        url = profile.avatarUrl,
+                        contentDescription = profile.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(colors.background)
+                            .clickable(enabled = !authorId.isNullOrEmpty()) {
+                                if (!authorId.isNullOrEmpty()) onOpenAuthor(authorId)
+                            },
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
+                if (profile.name.isNotBlank()) {
+                    BasicText(
+                        text = profile.name,
+                        style = TextStyle(
+                            color = colors.title,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (!authorId.isNullOrEmpty()) {
+                    Spacer(Modifier.width(10.dp))
+                    FollowChip(
+                        isFollowed = isFollowed,
+                        onClick = onToggleFollow,
+                        backdrop = cardBackdrop,
+                        dark = dark,
+                    )
+                }
+            }
+            if (profile.bio.isNotBlank()) {
+                BasicText(
+                    text = profile.bio,
+                    style = TextStyle(
+                        color = colors.title.copy(alpha = 0.86f),
+                        fontSize = 14.sp,
+                        lineHeight = 23.sp,
+                    ),
+                )
+            }
+            if (profile.links.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    profile.links.forEach { link ->
+                        val chipLink = remember(link.url, link.label) {
+                            authorLinkFromUrl(link.url, link.label)
+                                ?: AuthorLink(
+                                    url = link.url,
+                                    label = link.label.ifBlank { link.url },
+                                    host = Uri.parse(link.url).host.orEmpty(),
+                                    platform = AuthorLinkPlatform.WEBSITE,
+                                )
+                        }
+                        AuthorLinkChip(
+                            link = chipLink,
+                            backdrop = cardBackdrop,
+                            dark = dark,
+                            accent = colors.accent,
+                            onClick = {
+                                val userMatch = PixivUserLinkRegex.find(link.url)
+                                if (userMatch != null) {
+                                    onOpenAuthor(userMatch.groupValues[1])
+                                } else {
+                                    onOpenUrl(link.url)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PixivisionHeadingRow(
+    text: String,
+    colors: com.itos.coui.layout.CouiPageColors,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(4.dp)
+                .height(22.dp)
+                .clip(CouiCapsuleShape)
+                .background(colors.accent),
+        )
+        Spacer(Modifier.width(10.dp))
+        BasicText(
+            text = text,
+            style = TextStyle(
+                color = colors.title,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 26.sp,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun PixivisionSubheadingText(
+    text: String,
+    colors: com.itos.coui.layout.CouiPageColors,
+) {
+    BasicText(
+        text = text,
+        style = TextStyle(
+            color = colors.accent,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 23.sp,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+    )
+}
+
+@Composable
+private fun PixivisionQuestionCard(
+    text: String,
+    colors: com.itos.coui.layout.CouiPageColors,
+    dark: Boolean,
+) {
+    val cardShape = CouiShape(20.dp, 3f)
+    val tintBg = colors.accent.copy(alpha = if (dark) 0.14f else 0.08f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(tintBg, cardShape)
+            .padding(16.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(colors.accent),
+            contentAlignment = Alignment.Center,
+        ) {
+            BasicText(
+                text = "Q",
+                style = TextStyle(
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 36.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            BasicText(
+                text = text,
+                style = TextStyle(
+                    color = colors.title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 27.sp,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PixivisionAnswerCard(
+    answer: PixivisionBlock.Answer,
+    colors: com.itos.coui.layout.CouiPageColors,
+) {
+    val cardShape = CouiShape(20.dp, 3f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.card, cardShape)
+            .padding(16.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        if (answer.avatarUrl.isNotBlank()) {
+            RetryableImage(
+                url = answer.avatarUrl,
+                contentDescription = answer.speakerName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(colors.background),
+            )
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        ) {
+            if (answer.speakerName.isNotBlank()) {
+                Text(
+                    text = answer.speakerName,
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.accent,
+                )
+            }
+            BasicText(
+                text = answer.text,
+                style = TextStyle(
+                    color = colors.title,
+                    fontSize = 15.sp,
+                    lineHeight = 28.sp,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PixivisionEditorialImageCard(
+    image: PixivisionBlock.Image,
+    colors: com.itos.coui.layout.CouiPageColors,
+) {
+    val cardShape = CouiShape(20.dp, 3f)
+    var ratio by remember(image.url) { mutableStateOf<Float?>(null) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.card, cardShape),
+    ) {
+        val imageMod = if (ratio != null && ratio!! > 0f) {
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(ratio!!.coerceIn(0.45f, 3.0f))
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 160.dp, max = 320.dp)
+        }
+        RetryableImage(
+            url = image.url,
+            contentDescription = image.caption,
+            contentScale = ContentScale.Crop,
+            onIntrinsicAspectRatio = { r -> if (r > 0f) ratio = r },
+            modifier = imageMod,
+        )
+        if (image.caption.isNotBlank()) {
+            Text(
+                text = image.caption,
+                kind = CouiTextKind.ItemSummary,
+                color = colors.summary,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PixivisionVideoCard(
+    video: PixivisionBlock.Video,
+    colors: com.itos.coui.layout.CouiPageColors,
+    onOpenVideo: () -> Unit,
+) {
+    val cardShape = CouiShape(20.dp, 3f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.card, cardShape)
+            .clickable(role = Role.Button, onClick = onOpenVideo),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(Color.Black),
+        ) {
+            if (video.thumbnailUrl.isNotBlank()) {
+                RetryableImage(
+                    url = video.thumbnailUrl,
+                    contentDescription = video.provider,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.14f), Color.Black.copy(alpha = 0.42f)),
+                        ),
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .clip(CouiCapsuleShape)
+                    .background(Color(0xD9FF0033), CouiCapsuleShape)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                BasicText(
+                    text = video.provider,
+                    style = TextStyle(
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(22.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val tri = Path().apply {
+                        moveTo(w * 0.28f, h * 0.16f)
+                        lineTo(w * 0.86f, h * 0.50f)
+                        lineTo(w * 0.28f, h * 0.84f)
+                        close()
+                    }
+                    drawPath(tri, Color.White)
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                BasicText(
+                    text = stringResource(R.string.pixivision_watch_video, video.provider),
+                    style = TextStyle(
+                        color = colors.title,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = video.watchUrl,
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.summary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            NextChevron()
+        }
+    }
+}
+
+@Composable
+private fun PixivisionRelatedArticleCard(
+    summary: PixivisionSummary,
+    colors: com.itos.coui.layout.CouiPageColors,
+    onClick: () -> Unit,
+) {
+    val cardShape = CouiShape(20.dp, 3f)
+    val accent = colors.accent
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.card, cardShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (summary.coverUrl.isNotBlank()) {
+            RetryableImage(
+                url = summary.coverUrl,
+                contentDescription = summary.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .width(108.dp)
+                    .height(68.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.background),
+            )
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (summary.category.isNotEmpty()) {
+                    CategoryBadge(text = summary.category, accent = accent)
+                }
+                if (summary.date.isNotEmpty()) {
+                    Text(
+                        text = summary.date,
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.summary,
+                    )
+                }
+            }
+            BasicText(
+                text = summary.title,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    color = colors.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 19.sp,
+                ),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        NextChevron()
     }
 }
 
@@ -605,6 +1449,7 @@ private fun PixivisionWorkCard(
     isFavorite: Boolean,
     dark: Boolean,
     isTwoColumn: Boolean = false,
+    showFollowButton: Boolean = true,
     onOpenWork: () -> Unit,
     onOpenAuthor: () -> Unit,
     onToggleFollow: () -> Unit,
@@ -671,7 +1516,7 @@ private fun PixivisionWorkCard(
                         )
                     }
                 }
-                if (work.authorId.isNotEmpty()) {
+                if (showFollowButton && work.authorId.isNotEmpty()) {
                     Spacer(Modifier.width(8.dp))
                     FollowChip(
                         isFollowed = isFollowed,

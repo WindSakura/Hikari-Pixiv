@@ -45,11 +45,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -138,8 +140,6 @@ import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
 import moe.huiguang.pixiv.design.components.ArtworkListCard
-import moe.huiguang.pixiv.design.components.resolveCardLikeState
-import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
 import moe.huiguang.pixiv.design.components.GlowSurface
@@ -151,8 +151,10 @@ import moe.huiguang.pixiv.design.components.WorkRowCardShape
 import moe.huiguang.pixiv.design.components.listMaxDecodeSizePx
 import moe.huiguang.pixiv.design.components.rememberAdaptiveSegmentedControlWidth
 import moe.huiguang.pixiv.design.components.rememberCardPressIndication
+import moe.huiguang.pixiv.design.components.resolveCardLiked
 import moe.huiguang.pixiv.design.components.resolveListThumbUrl
 import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
+import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
@@ -168,6 +170,9 @@ private val HOME_CATEGORIES = listOf(
     SearchCategory.MANGA,
     SearchCategory.NOVEL,
 )
+
+private const val BOOKMARK_MENU_PUBLIC = -1
+private const val BOOKMARK_MENU_PRIVATE = -2
 
 @Stable
 class HomeTabState internal constructor(
@@ -462,6 +467,7 @@ fun HomeScreen(
     val dark = CouiTheme.isDark
     val cardIndication = rememberCardPressIndication(ArtworkCardOuterShape, dark)
     val listCardIndication = rememberCardPressIndication(WorkRowCardShape, dark)
+    val cardTextMeasurer = rememberTextMeasurer(cacheSize = 64)
     val baseTitleStyle = rememberCouiTextStyle(CouiTextKind.ItemTitle)
     val baseSummaryStyle = rememberCouiTextStyle(CouiTextKind.ItemSummary)
     val cardTitleStyle = remember(baseTitleStyle, colors.title) {
@@ -530,7 +536,7 @@ fun HomeScreen(
         }
     }
 
-    val animatedPullPx by animateFloatAsState(
+    val animatedPullPxState = animateFloatAsState(
         targetValue = when {
             isPulling -> rawPullPx
             refreshing -> refreshingHoldPx
@@ -952,18 +958,27 @@ fun HomeScreen(
                                                 }
                                             },
                                         ) { item ->
-                                            val (liked, likeCount) = resolveCardLikeState(
+                                            val fallbackLiked = item.isBookmarked || bucket is HomeBucketKey.Bookmarks
+                                            val liked = resolveCardLiked(
                                                 item = item,
                                                 bookmarkedIllusts = bookmarkedIllusts,
                                                 bookmarkedNovels = bookmarkedNovels,
+                                                fallbackLiked = fallbackLiked,
                                             )
+                                            val likeCount = if (item.bookmarkCount < 0) {
+                                                -1
+                                            } else when {
+                                                liked && !fallbackLiked -> item.bookmarkCount + 1
+                                                !liked && fallbackLiked -> (item.bookmarkCount - 1).coerceAtLeast(0)
+                                                else -> item.bookmarkCount
+                                            }
                                             val handleToggleLike: () -> Unit = {
                                                 if (sessionId == null || engagement == null) {
                                                     onLogin()
                                                 } else {
                                                     engagement.toggleBookmark(
                                                         entry = item.toFavoriteEntry(),
-                                                        fallbackBookmarked = item.isBookmarked,
+                                                        fallbackBookmarked = fallbackLiked,
                                                     )
                                                 }
                                             }
@@ -999,8 +1014,9 @@ fun HomeScreen(
                                                     titleStyle = cardTitleStyle,
                                                     summaryStyle = cardSummaryStyle,
                                                     accentSummaryStyle = cardAccentSummaryStyle,
+                                                    backdrop = staticBackdrop,
                                                     isLiked = liked,
-                                                    likeCount = likeCount,
+                                                    textMeasurer = cardTextMeasurer,
                                                     onToggleLike = handleToggleLike,
                                                     onClick = { onOpenWork(item) },
                                                 )
@@ -1043,40 +1059,18 @@ fun HomeScreen(
                             }
                         }
 
-                        if (animatedPullPx > 4f || refreshing) {
-                            val pullAlpha = (animatedPullPx / (triggerPullPx * 0.6f)).coerceIn(0f, 1f)
-                            val pullTop = fixedGridTopPadding +
-                                with(density) { (animatedPullPx * 0.65f).toDp() }
-                            val pullLabel = when {
-                                refreshing -> stringResource(R.string.home_refreshing)
-                                rawPullPx >= triggerPullPx -> stringResource(R.string.home_release_refresh)
-                                else -> stringResource(R.string.home_pull_refresh)
-                            }
-                            GlowSurface(
-                                backdrop = refreshBackdrop,
-                                dark = dark,
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = pullTop)
-                                    .alpha(pullAlpha)
-                                    .height(34.dp),
-                                shape = CouiCapsuleShape,
-                                cornerWeight = 1f,
-                                whiteMaterial = true,
-                                interactive = false,
-                                foregroundComposition = true,
-                            ) {
-                                BasicText(
-                                    text = pullLabel,
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    style = TextStyle(
-                                        color = colors.title,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                )
-                            }
-                        } else if (pendingRefreshFeed != null && section == HOME_SECTION_RECOMMEND) {
+                        HomePullRefreshPill(
+                            animatedPullPxState = animatedPullPxState,
+                            refreshing = refreshing,
+                            rawPullPx = rawPullPx,
+                            triggerPullPx = triggerPullPx,
+                            fixedGridTopPadding = fixedGridTopPadding,
+                            refreshBackdrop = refreshBackdrop,
+                            dark = dark,
+                            titleColor = colors.title,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
+                        if (!refreshing && pendingRefreshFeed != null && section == HOME_SECTION_RECOMMEND) {
                             GlowSurface(
                                 backdrop = refreshBackdrop,
                                 dark = dark,
@@ -1210,7 +1204,7 @@ private fun HomeOverlayHeader(
         // Frosted top backdrop that activates on scroll.
         HomeTopBarBackdrop(
             backdrop = backdrop,
-            alphaProvider = { collapseProgressState.value.coerceIn(0f, 1f) },
+            alphaState = collapseProgressState,
             gradientColor = colors.background,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1429,19 +1423,71 @@ private fun HomeSubFilterChip(
 @Composable
 private fun HomeTopBarBackdrop(
     backdrop: CouiBackdrop,
-    alphaProvider: () -> Float,
+    alphaState: State<Float>,
     gradientColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val alpha = alphaProvider()
-    if (alpha <= 0.001f) return
+    val visible by remember(alphaState) { derivedStateOf { alphaState.value > 0.001f } }
+    if (!visible) return
     TopAppBarSurface(
-        modifier = modifier,
+        modifier = modifier.graphicsLayer {
+            alpha = alphaState.value.coerceIn(0f, 1f)
+        },
         backdrop = backdrop,
-        backgroundAlpha = alpha,
+        backgroundAlpha = 1f,
         gradientColor = gradientColor,
     ) {
         Spacer(Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+private fun HomePullRefreshPill(
+    animatedPullPxState: State<Float>,
+    refreshing: Boolean,
+    rawPullPx: Float,
+    triggerPullPx: Float,
+    fixedGridTopPadding: Dp,
+    refreshBackdrop: CouiBackdrop,
+    dark: Boolean,
+    titleColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val visible by remember(animatedPullPxState, refreshing) {
+        derivedStateOf { animatedPullPxState.value > 4f || refreshing }
+    }
+    if (!visible) return
+    val density = LocalDensity.current
+    val animatedPullPx = animatedPullPxState.value
+    val pullAlpha = (animatedPullPx / (triggerPullPx * 0.6f)).coerceIn(0f, 1f)
+    val pullTop = fixedGridTopPadding + with(density) { (animatedPullPx * 0.65f).toDp() }
+    val pullLabel = when {
+        refreshing -> stringResource(R.string.home_refreshing)
+        rawPullPx >= triggerPullPx -> stringResource(R.string.home_release_refresh)
+        else -> stringResource(R.string.home_pull_refresh)
+    }
+    GlowSurface(
+        backdrop = refreshBackdrop,
+        dark = dark,
+        modifier = modifier
+            .padding(top = pullTop)
+            .alpha(pullAlpha)
+            .height(34.dp),
+        shape = CouiCapsuleShape,
+        cornerWeight = 1f,
+        whiteMaterial = true,
+        interactive = false,
+        foregroundComposition = true,
+    ) {
+        BasicText(
+            text = pullLabel,
+            modifier = Modifier.padding(horizontal = 16.dp),
+            style = TextStyle(
+                color = titleColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+        )
     }
 }
 

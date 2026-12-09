@@ -1,10 +1,7 @@
 package moe.huiguang.pixiv.ui.account
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Context
-import android.os.PersistableBundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,7 +29,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
@@ -83,16 +84,17 @@ import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.net.OAuthException
 import moe.huiguang.pixiv.data.net.PixivApi
-import moe.huiguang.pixiv.data.net.PixivOAuthClient
 import moe.huiguang.pixiv.data.net.StoredAccount
 import moe.huiguang.pixiv.data.net.maskEmailAddress
 import moe.huiguang.pixiv.data.net.maskTokenPreview
+import moe.huiguang.pixiv.data.net.sanitizeUserFacingError
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
+import moe.huiguang.pixiv.ui.common.SecureWindowEffect
 import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
 import moe.huiguang.pixiv.ui.profile.SelfProfileCache
@@ -114,7 +116,6 @@ private val ExpiryFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yy
 fun AccountInfoScreen(
     settings: SettingsStore,
     api: PixivApi,
-    oauthClient: PixivOAuthClient,
     profileCache: SelfProfileCache,
     onBack: () -> Unit,
     onOpenLogin: () -> Unit,
@@ -144,12 +145,17 @@ fun AccountInfoScreen(
         )
     }
 
-    var revealEmail by rememberSaveable { mutableStateOf(false) }
-    var showExportDialog by rememberSaveable { mutableStateOf(false) }
-    var revealToken by rememberSaveable { mutableStateOf(false) }
+    // Keep plaintext reveal toggles strictly in volatile memory (not savedInstanceState).
+    var revealEmail by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var revealToken by remember { mutableStateOf(false) }
     var showDeletionDialog by rememberSaveable { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    // Prevent recent-apps thumbnails and screen captures while sensitive token export or email is shown.
+    val exportDialogActive = showExportDialog && account?.canExportToken == true
+    SecureWindowEffect(active = exportDialogActive || revealEmail)
 
     LaunchedEffect(account?.userId) {
         val current = account ?: return@LaunchedEffect
@@ -168,11 +174,11 @@ fun AccountInfoScreen(
         val current = account ?: return
         if (refreshing) return
         refreshing = true
+        val refreshFallbackMsg = resources.getString(R.string.account_info_refresh_failed)
         scope.launch {
             try {
                 if (current.refreshToken.isNotBlank()) {
-                    val refreshed = oauthClient.refresh(current.refreshToken)
-                    settings.saveOAuthAccount(refreshed)
+                    api.refreshOAuthSession(current.refreshToken)
                 }
                 val uid = settings.current.session?.userId ?: current.userId
                 val profile = runCatching { api.user(uid) }.getOrNull()
@@ -198,13 +204,11 @@ fun AccountInfoScreen(
                 errorMessage = if (e.invalidGrant) {
                     resources.getString(R.string.account_token_expired_relogin)
                 } else {
-                    e.message?.takeIf { it.isNotBlank() }
-                        ?: resources.getString(R.string.account_info_refresh_failed)
+                    sanitizeUserFacingError(e.message, refreshFallbackMsg)
                 }
             } catch (e: Exception) {
                 refreshing = false
-                errorMessage = e.message?.takeIf { it.isNotBlank() }
-                    ?: resources.getString(R.string.account_info_refresh_failed)
+                errorMessage = sanitizeUserFacingError(e.message, refreshFallbackMsg)
             }
         }
     }
@@ -317,6 +321,7 @@ fun AccountInfoScreen(
                                         "Pixiv Email",
                                         it,
                                         resources.getString(R.string.account_copied_toast),
+                                        isSensitive = true,
                                     )
                                 },
                             )
@@ -419,14 +424,14 @@ fun AccountInfoScreen(
                                         Text(
                                             text = stringResource(R.string.account_export_token_unavailable),
                                             kind = CouiTextKind.ItemSummary,
-                                            color = colors.summary,
+                                            color = colors.disabled,
                                         )
                                     },
                                 ) {
                                     Text(
                                         text = stringResource(R.string.account_export_token),
                                         kind = CouiTextKind.ItemTitle,
-                                        color = colors.summary,
+                                        color = colors.disabled,
                                     )
                                 }
                             }
@@ -525,7 +530,7 @@ fun AccountInfoScreen(
     val destructiveColors = CouiDialogDefaults.primaryActionColors(destructiveColor)
 
     TokenExportDialog(
-        visible = showExportDialog && account?.canExportToken == true,
+        visible = exportDialogActive,
         token = account?.refreshToken.orEmpty(),
         revealed = revealToken,
         dark = dark,
@@ -833,6 +838,10 @@ private fun TokenExportDialog(
             onClick = onDismiss,
         ),
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -896,13 +905,10 @@ private fun copySensitiveToken(
     label: String,
     token: String,
     toastMessage: String,
-) {
-    val cm = context.getSystemService(ClipboardManager::class.java)
-    val clip = ClipData.newPlainText(label, token).apply {
-        description.extras = PersistableBundle().apply {
-            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-        }
-    }
-    cm?.setPrimaryClip(clip)
-    Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
-}
+) = copyPlainText(
+    context = context,
+    label = label,
+    text = token,
+    toastMessage = toastMessage,
+    isSensitive = true,
+)

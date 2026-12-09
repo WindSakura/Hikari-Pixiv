@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -133,8 +134,6 @@ import moe.huiguang.pixiv.data.store.SettingsState
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.ArtworkCard
-import moe.huiguang.pixiv.design.components.resolveCardLikeState
-import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.ContentBadgeRow
 import moe.huiguang.pixiv.design.components.DetailActionBar
@@ -154,8 +153,10 @@ import moe.huiguang.pixiv.design.components.deriveMultiPageUrl
 import moe.huiguang.pixiv.design.components.detailMaxDecodeSizePx
 import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.components.resolveCardLiked
 import moe.huiguang.pixiv.design.components.resolveDetailImageUrl
 import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
+import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
@@ -232,13 +233,13 @@ class ArtworkDetailController internal constructor(
         internal set
     var isFavoritePrivate by mutableStateOf<Boolean?>(null)
         internal set
-    var bookmarkedIllusts by mutableStateOf<Map<String, Boolean>>(emptyMap())
-        internal set
-    var bookmarkedNovels by mutableStateOf<Map<String, Boolean>>(emptyMap())
-        internal set
     var followedAuthors by mutableStateOf<Map<String, Boolean>>(emptyMap())
         internal set
     var followedPrivate by mutableStateOf<Map<String, Boolean>>(emptyMap())
+        internal set
+    var bookmarkedIllusts by mutableStateOf<Map<String, Boolean>>(emptyMap())
+        internal set
+    var bookmarkedNovels by mutableStateOf<Map<String, Boolean>>(emptyMap())
         internal set
     var bookmarkVisibilityDialogVisible by mutableStateOf(false)
         internal set
@@ -290,6 +291,15 @@ class ArtworkDetailController internal constructor(
         requireSignedIn { engagement.toggleBookmark(work.toFavoriteEntry()) }
     }
 
+    fun toggleRelatedBookmark(item: SearchItem) {
+        requireSignedIn {
+            engagement.toggleBookmark(
+                entry = item.toFavoriteEntry(),
+                fallbackBookmarked = item.isBookmarked,
+            )
+        }
+    }
+
     fun favoriteWithVisibility(makePrivate: Boolean) {
         val work = detail ?: return
         requireSignedIn { engagement.bookmarkWithVisibility(work.toFavoriteEntry(), makePrivate) }
@@ -298,15 +308,6 @@ class ArtworkDetailController internal constructor(
     fun openBookmarkVisibilityPicker() {
         if (detail == null) return
         requireSignedIn { bookmarkVisibilityDialogVisible = true }
-    }
-
-    fun toggleRelatedLike(item: SearchItem) {
-        requireSignedIn {
-            engagement.toggleBookmark(
-                entry = item.toFavoriteEntry(),
-                fallbackBookmarked = item.isBookmarked,
-            )
-        }
     }
 
     fun toggleBlockedTag(tag: String) {
@@ -426,8 +427,8 @@ fun rememberArtworkDetailController(
     val offlineRevision = downloadManager?.offlineRevision?.collectAsState()?.value ?: 0
     var resumeTick by remember { mutableIntStateOf(0) }
     val bookmarkedIllusts by engagement.bookmarkedIllusts.collectAsState()
-    val bookmarkedNovels by engagement.bookmarkedNovels.collectAsState()
     val bookmarkedIllustPrivate by engagement.bookmarkedIllustPrivate.collectAsState()
+    val bookmarkedNovels by engagement.bookmarkedNovels.collectAsState()
     val followedAuthors by engagement.followedAuthors.collectAsState()
     val followedPrivate by engagement.followedPrivate.collectAsState()
     val settingsState by settings.state.collectAsState()
@@ -438,23 +439,15 @@ fun rememberArtworkDetailController(
     } else {
         null
     }
-    controller.bookmarkedIllusts = bookmarkedIllusts
-    controller.bookmarkedNovels = bookmarkedNovels
     controller.followedAuthors = followedAuthors
     controller.followedPrivate = followedPrivate
+    controller.bookmarkedIllusts = bookmarkedIllusts
+    controller.bookmarkedNovels = bookmarkedNovels
     controller.settingsState = settingsState
 
     DisposableEffect(lifecycleOwner) {
-        var leftForeground = false
         val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> leftForeground = true
-                Lifecycle.Event.ON_RESUME -> if (leftForeground) {
-                    leftForeground = false
-                    resumeTick++
-                }
-                else -> Unit
-            }
+            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -591,7 +584,6 @@ fun rememberArtworkDetailController(
     }
 
     LaunchedEffect(workId, resumeTick) {
-        if (resumeTick == 0 && cached == null) return@LaunchedEffect
         val fresh = runCatching { api.illust(workId) }.getOrNull() ?: return@LaunchedEffect
         controller.detail = fresh
         cache.put(workId, ArtworkCache.Entry(fresh, controller.pages))
@@ -657,20 +649,8 @@ fun rememberArtworkDetailController(
                 illustType = work.illustType,
                 xRestrict = work.xRestrict,
                 aiType = work.aiType,
-                userId = work.userId,
                 tags = work.tags,
-                isBookmarked = controller.isFavorite,
-                bookmarkCount = work.bookmarkCount,
             ),
-        )
-    }
-
-    LaunchedEffect(controller.detail?.id, controller.isFavorite) {
-        val id = controller.detail?.id ?: return@LaunchedEffect
-        settings.updateHistoryBookmark(
-            pid = id,
-            kind = HistoryEntry.KIND_ILLUST,
-            bookmarked = controller.isFavorite,
         )
     }
 
@@ -784,6 +764,7 @@ fun ArtworkDetailScaffold(
                     val singlePaneColumns = rememberAdaptiveGridColumns()
                     val rightPaneColumns = if (isExpanded) 2 else singlePaneColumns
                     val favoriteColor = if (effectDark) CouiColor.Night.RED else CouiColor.Day.RED
+                    val cardTextMeasurer = rememberTextMeasurer(cacheSize = 64)
                     val contentFilter = settingsState.contentFilter
                     val visibleAuthorWorks = remember(controller.authorWorks, contentFilter) {
                         controller.authorWorks.filter {
@@ -1160,10 +1141,10 @@ fun ArtworkDetailScaffold(
                                     key = { "rel-${it.id}" },
                                     contentType = { if (it.category == SearchCategory.NOVEL) "novel" else "artwork" },
                                 ) { item ->
-                                    val (liked, likeCount) = resolveCardLikeState(
-                                        item = item,
-                                        bookmarkedIllusts = controller.bookmarkedIllusts,
-                                        bookmarkedNovels = controller.bookmarkedNovels,
+                                    val liked = resolveCardLiked(
+                                        item,
+                                        controller.bookmarkedIllusts,
+                                        controller.bookmarkedNovels,
                                     )
                                     ArtworkCard(
                                         item = item,
@@ -1171,9 +1152,10 @@ fun ArtworkDetailScaffold(
                                         imageQuality = settingsState.waterfallQuality,
                                         colors = colors,
                                         dark = dark,
+                                        backdrop = staticBackdrop,
                                         isLiked = liked,
-                                        likeCount = likeCount,
-                                        onToggleLike = { controller.toggleRelatedLike(item) },
+                                        textMeasurer = cardTextMeasurer,
+                                        onToggleLike = { controller.toggleRelatedBookmark(item) },
                                         onClick = { onOpenLinked(detailKindFor(item.category), item.id) },
                                     )
                                 }

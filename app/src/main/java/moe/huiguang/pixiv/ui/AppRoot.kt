@@ -117,7 +117,7 @@ fun AppRoot(container: AppContainer) {
             onAgree = {
                 container.settings.setWelcomeAccepted(true)
                 val updated = container.settings.current
-                AppUpdateCheckWorker.syncSchedule(context, updated.notifAppUpdate)
+                AppUpdateCheckWorker.syncSchedule(context, updated)
                 PixivNotificationPollWorker.syncSchedule(context, updated)
             },
             onDisagree = { (context as? Activity)?.finishAffinity() },
@@ -129,7 +129,7 @@ fun AppRoot(container: AppContainer) {
     val scrollToTopTicks = remember { mutableStateListOf(0, 0, 0) }
     val pageStates = rememberSaveableStateHolder()
     val homeTabState = rememberHomeTabState(container.settings)
-    val searchTabState = rememberSearchTabState(container.settings)
+    val searchTabState = rememberSearchTabState()
     val profileScrollState = rememberScrollState()
     val colors = CouiPageDefaults.themeColors()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()

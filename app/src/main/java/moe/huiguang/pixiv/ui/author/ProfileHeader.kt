@@ -340,7 +340,7 @@ internal fun ProfileHeader(
 }
 
 @Composable
-private fun AuthorAvatar(
+internal fun AuthorAvatar(
     avatarUrl: String,
     size: Dp,
     ringWidth: Dp,
@@ -377,7 +377,7 @@ private fun AuthorAvatar(
 }
 
 @Composable
-private fun UidCopyChip(
+internal fun UidCopyChip(
     uid: String,
     summaryColor: Color,
     onCopy: () -> Unit,
@@ -477,7 +477,7 @@ private fun AuthorBioCard(
 }
 
 @Composable
-private fun AuthorLinkChip(
+internal fun AuthorLinkChip(
     link: AuthorLink,
     backdrop: CouiBackdrop,
     dark: Boolean,

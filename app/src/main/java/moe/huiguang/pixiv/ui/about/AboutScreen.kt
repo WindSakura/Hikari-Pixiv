@@ -674,7 +674,7 @@ private val OpenSourceComponents = listOf(
         licenseAsset = "mpl-2.0",
         homepageHost = "github.com",
         homepageUrl = HIKARI_REPO_URL,
-        copyright = "Hikari Contributors",
+        copyright = "Copyright (c) 2026 silorny & Hikari Contributors",
         notesRes = R.string.license_hikari_notes,
     ),
     OpenSourceComponent(
@@ -694,15 +694,15 @@ private val OpenSourceComponents = listOf(
         licenseAsset = "lucide-isc",
         homepageHost = "lucide.dev",
         homepageUrl = "https://lucide.dev/icons/",
-        copyright = "Lucide Icons and Contributors (Feather icons: MIT, Cole Bemis)",
+        copyright = "Copyright (c) 2026 Lucide Icons and Contributors (Feather: Copyright (c) 2013-present Cole Bemis)",
     ),
     OpenSourceComponent(
-        name = "Compose Icons (Lucide for Compose)",
+        name = "Compose Icons / Composables (icons-lucide)",
         licenseShort = "MIT",
         licenseAsset = "compose-icons-mit",
         homepageHost = "github.com",
         homepageUrl = "https://github.com/composablehorizons/composeicons",
-        copyright = "Composable Horizons",
+        copyright = "Copyright (c) 2025 Composable Horizons",
     ),
     OpenSourceComponent(
         name = "Kotlin & kotlinx.coroutines",

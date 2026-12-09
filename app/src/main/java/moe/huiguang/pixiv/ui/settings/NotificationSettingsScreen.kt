@@ -244,7 +244,7 @@ fun NotificationSettingsScreen(
                 checked = state.notifAppUpdate,
                 onCheckedChange = { enabled ->
                     settings.setNotifAppUpdate(enabled)
-                    AppUpdateCheckWorker.syncSchedule(context, enabled)
+                    AppUpdateCheckWorker.syncSchedule(context, enabled, state.notifWifiOnly)
                 },
             )
         }
@@ -257,6 +257,7 @@ fun NotificationSettingsScreen(
                 onCheckedChange = { enabled ->
                     settings.setNotifWifiOnly(enabled)
                     syncPixivWorker(nextWifiOnly = enabled)
+                    AppUpdateCheckWorker.syncSchedule(context, state.notifAppUpdate, enabled)
                 },
             )
             Divider()

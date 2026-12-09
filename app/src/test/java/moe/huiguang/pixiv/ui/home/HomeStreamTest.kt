@@ -2,6 +2,7 @@ package moe.huiguang.pixiv.ui.home
 
 import moe.huiguang.pixiv.data.model.FollowingRestrict
 import moe.huiguang.pixiv.data.model.HomeFeed
+import moe.huiguang.pixiv.data.model.PixivisionSummary
 import moe.huiguang.pixiv.data.model.RankingMode
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
@@ -104,5 +105,36 @@ class HomeStreamTest {
         assertTrue(RankingMode.MALE in novelSafe)
         assertTrue(RankingMode.AI in novelSafe)
         assertFalse(RankingMode.MONTHLY in novelSafe)
+    }
+
+    @Test
+    fun `preservePixivisionIfEmpty retains existing features when fresh feed omits them`() {
+        val existing = listOf(
+            PixivisionSummary(
+                id = "p1",
+                title = "Feature",
+                category = "Spotlight",
+                categorySlug = "spotlight",
+                coverUrl = "https://img/p1.jpg",
+                date = "2026-12-01",
+            ),
+        )
+        val emptyFresh = HomeFeed(recommended = listOf(item("r1")), pixivision = emptyList())
+        assertEquals(existing, preservePixivisionIfEmpty(emptyFresh, existing).pixivision)
+
+        val freshWithItems = listOf(
+            PixivisionSummary(
+                id = "p2",
+                title = "New",
+                category = "Spotlight",
+                categorySlug = "spotlight",
+                coverUrl = "https://img/p2.jpg",
+                date = "2026-12-08",
+            ),
+        )
+        assertEquals(
+            freshWithItems,
+            preservePixivisionIfEmpty(emptyFresh.copy(pixivision = freshWithItems), existing).pixivision,
+        )
     }
 }

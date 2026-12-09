@@ -83,6 +83,7 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.net.AppReleaseInfo
 import moe.huiguang.pixiv.data.net.AppUpdateService
 import moe.huiguang.pixiv.data.net.UpdateCheckResult
+import moe.huiguang.pixiv.data.net.sanitizeUserFacingError
 import moe.huiguang.pixiv.data.store.AppLanguage
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.formatUiError
@@ -229,7 +230,10 @@ fun UpdateBottomSheet(
                     context,
                     resources.getString(
                         R.string.update_download_failed,
-                        err.message ?: resources.getString(R.string.action_failed),
+                        sanitizeUserFacingError(
+                            err.message,
+                            resources.getString(R.string.action_failed),
+                        ),
                     ),
                     Toast.LENGTH_LONG,
                 ).show()

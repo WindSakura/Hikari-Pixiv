@@ -3135,9 +3135,9 @@ private fun TocSeriesHalfSheet(
         }
         if (seriesEpisodes.isEmpty() && !seriesLoading) {
             seriesLoading = true
-            val content = runCatching { api.novelSeriesContent(nav.seriesId) }.getOrNull()
-            seriesEpisodes = if (!content?.episodes.isNullOrEmpty()) {
-                content.episodes
+            val content = runCatching { api.novelSeriesAllEpisodes(nav.seriesId) }.getOrDefault(emptyList())
+            seriesEpisodes = if (content.isNotEmpty()) {
+                content
             } else {
                 runCatching {
                     api.seriesEpisodes(

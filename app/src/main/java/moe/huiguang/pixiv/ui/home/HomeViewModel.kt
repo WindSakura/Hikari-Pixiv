@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.huiguang.pixiv.data.model.FollowingRestrict
 import moe.huiguang.pixiv.data.model.HomeFeed
+import moe.huiguang.pixiv.data.model.PixivisionSummary
 import moe.huiguang.pixiv.data.model.RankingMode
 import moe.huiguang.pixiv.data.model.RecommendFilterConfig
 import moe.huiguang.pixiv.data.model.RecommendQualityEngine
@@ -565,9 +566,13 @@ class HomeViewModel(
             if (_state.value !is HomeUiState.Content) _state.value = HomeUiState.Loading
             val activeFilter = recommendFilter
             val result = runCatching {
-                curateFeed((api.homeFeed() ?: api.fallbackFeed()).deduplicated(), activeFilter)
+                curateFeed((api.homeFeed(includePixivision = true) ?: api.fallbackFeed()).deduplicated(), activeFilter)
             }
-            result.onSuccess { feed ->
+            result.onSuccess { rawFeed ->
+                val existingPixivision = (_state.value as? HomeUiState.Content)?.feed?.pixivision.orEmpty()
+                    .ifEmpty { _pendingRefreshFeed.value?.pixivision.orEmpty() }
+                val feed = preservePixivisionIfEmpty(rawFeed, existingPixivision)
+                pixivisionFetched = feed.pixivision.isNotEmpty()
                 withContext(Dispatchers.IO) {
                     cache.save(owner, feed)
                 }
@@ -577,6 +582,9 @@ class HomeViewModel(
                     _pendingRefreshFeed.value = null
                     resetPaginationState()
                     _state.value = HomeUiState.Content(feed)
+                }
+                if (feed.pixivision.isEmpty()) {
+                    ensurePixivisionLoaded()
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
@@ -638,4 +646,14 @@ class HomeViewModel(
             pixivision = pixivision.distinctBy { it.id },
         )
     }
+}
+
+/** Keeps existing Pixivision editorial cards if a background refresh returns empty features. */
+internal fun preservePixivisionIfEmpty(
+    rawFeed: HomeFeed,
+    fallbackPixivision: List<PixivisionSummary>,
+): HomeFeed = if (rawFeed.pixivision.isEmpty() && fallbackPixivision.isNotEmpty()) {
+    rawFeed.copy(pixivision = fallbackPixivision)
+} else {
+    rawFeed
 }

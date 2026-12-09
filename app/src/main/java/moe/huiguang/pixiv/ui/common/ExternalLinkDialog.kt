@@ -2,14 +2,19 @@ package moe.huiguang.pixiv.ui.common
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PersistableBundle
+import android.view.WindowManager
 import android.widget.Toast
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -122,14 +127,53 @@ fun ExternalLinkConfirmDialog(
     }
 }
 
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
+ * Sets [WindowManager.LayoutParams.FLAG_SECURE] on the host [Activity] window while [active] is
+ * true, restoring the prior flag state when deactivated or disposed.
+ */
+@Composable
+internal fun SecureWindowEffect(active: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val hostWindow = androidx.compose.runtime.remember(context) { context.findActivity()?.window }
+    DisposableEffect(hostWindow, active) {
+        if (hostWindow != null && active) {
+            val hadFlagSecure = (hostWindow.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+            if (!hadFlagSecure) {
+                hostWindow.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            onDispose {
+                if (!hadFlagSecure) {
+                    hostWindow.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+        } else {
+            onDispose { }
+        }
+    }
+}
+
 internal fun copyPlainText(
     context: Context,
     label: String,
     text: String,
     toastMessage: String,
+    isSensitive: Boolean = false,
 ) {
     val cm = context.getSystemService(ClipboardManager::class.java)
-    cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+    val clip = ClipData.newPlainText(label, text).apply {
+        if (isSensitive) {
+            description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+    }
+    cm?.setPrimaryClip(clip)
     Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
 }
 

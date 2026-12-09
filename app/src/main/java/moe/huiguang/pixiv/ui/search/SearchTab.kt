@@ -1,14 +1,7 @@
 package moe.huiguang.pixiv.ui.search
 
-import android.widget.Toast
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,7 +21,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,7 +29,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -70,13 +61,12 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -99,9 +89,9 @@ import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiDialogActionStyle
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.Dialog
-import com.itos.coui.effect.SpotlightPreset
 import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
@@ -128,7 +118,6 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowChip
-import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.TagButton
@@ -185,7 +174,7 @@ class SearchTabState internal constructor(
 }
 
 @Composable
-fun rememberSearchTabState(settings: SettingsStore? = null): SearchTabState {
+fun rememberSearchTabState(): SearchTabState {
     val scrollState = rememberLazyListState()
     val queryState = rememberSaveable { mutableStateOf("") }
     val searchingState = rememberSaveable { mutableStateOf(false) }
@@ -196,7 +185,7 @@ fun rememberSearchTabState(settings: SettingsStore? = null): SearchTabState {
     val trendingLoadingState = remember { mutableStateOf(false) }
     val trendingErrorState = remember { mutableStateOf<String?>(null) }
     val trendingLoadedKeyState = remember { mutableStateOf<String?>(null) }
-    return remember(scrollState, settings) {
+    return remember(scrollState) {
         SearchTabState(
             scrollState = scrollState,
             queryState = queryState,
@@ -247,6 +236,7 @@ fun SearchTopBar(
         label = "searchActiveState",
     )
     val search = rememberCouiSearchBarState(tabState.searching)
+    val mode = if (tabState.modeKey == "tag") SearchMode.TAG else SearchMode.KEYWORD
 
     val riseProgress = maxOf(scrollProgress, searchActiveProgress).coerceIn(0f, 1f)
     val shrinkProgress = (scrollProgress * (1f - searchActiveProgress)).coerceIn(0f, 1f)
@@ -258,6 +248,8 @@ fun SearchTopBar(
     val collapseSpanDp = (expandedTotalDp - collapsedTotalDp).coerceAtLeast(0.dp)
     val searchBaseTopPx = with(density) { searchBaseTopDp.roundToPx() }
     val searchShiftYPx = with(density) { searchShiftYDp.toPx() }
+    // Right More button sits at end = 20.dp (40.dp wide -> left edge at end = 60.dp).
+    // SearchBar has built-in 16.dp horizontal margin, so +52.dp leaves an 8.dp gap beside More.
     val collapsedEndReservePx = with(density) { 52.dp.roundToPx() }
     val searchMaxWidthPx = with(density) { AdaptiveTokens.SearchBarMaxWidth.roundToPx() }
 
@@ -392,13 +384,9 @@ fun SearchTopBar(
                         if (!expanded) tabState.query = ""
                     },
                     onSearch = {
-                        val raw = tabState.query.trim()
-                        if (raw.isNotEmpty()) {
-                            if (raw.startsWith("#") && raw.length > 1) {
-                                onSubmit(raw.removePrefix("#").trim(), SearchMode.TAG)
-                            } else {
-                                onSubmit(raw, SearchMode.KEYWORD)
-                            }
+                        val text = tabState.query.trim()
+                        if (text.isNotEmpty()) {
+                            onSubmit(text, mode)
                         }
                     },
                     placeholder = stringResource(R.string.search_placeholder),
@@ -455,8 +443,6 @@ fun SearchTab(
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
-    val context = LocalContext.current
-    val resources = LocalResources.current
     val windowBackdrop = rememberCouiWindowBackdrop()
     val effectDark = isDarkBackdrop(colors.background)
     val state by settings.state.collectAsState()
@@ -484,12 +470,10 @@ fun SearchTab(
     }
 
     val loadKey = "${state.session?.userId.orEmpty()}|${state.contentFilter.allowR18Search}|${tabState.refreshTick}"
-    var lastNotifiedRefreshTick by rememberSaveable { mutableIntStateOf(tabState.refreshTick) }
     LaunchedEffect(loadKey) {
         if (tabState.trendingLoadedKey == loadKey && tabState.trendingTags.isNotEmpty()) {
             return@LaunchedEffect
         }
-        val manualRefresh = tabState.refreshTick > lastNotifiedRefreshTick
         tabState.trendingLoading = true
         tabState.trendingError = null
         try {
@@ -499,26 +483,10 @@ fun SearchTab(
             )
             tabState.trendingTags = fetched
             tabState.trendingLoadedKey = loadKey
-            if (manualRefresh) {
-                lastNotifiedRefreshTick = tabState.refreshTick
-                Toast.makeText(
-                    context,
-                    resources.getString(R.string.search_trending_refreshed),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             tabState.trendingError = formatThrowableMarker(e)
-            if (manualRefresh) {
-                lastNotifiedRefreshTick = tabState.refreshTick
-                Toast.makeText(
-                    context,
-                    resources.getString(R.string.action_failed),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
         } finally {
             tabState.trendingLoading = false
         }
@@ -527,16 +495,11 @@ fun SearchTab(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val activeTopMin = statusTop + 64.dp
-    val defaultTop = statusTop + 64.dp + 6.dp + CouiSearchBarDefaults.height + 8.dp
+    val defaultTop = statusTop + 64.dp + 6.dp + CouiSearchBarDefaults.height + 4.dp
     val activeProgress by animateFloatAsState(
         targetValue = if (tabState.searching) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
         label = "searchListTop",
-    )
-    val trendingGridAlpha by animateFloatAsState(
-        targetValue = if (tabState.trendingLoading && tabState.trendingTags.isNotEmpty()) 0.55f else 1f,
-        animationSpec = tween(durationMillis = 180),
-        label = "trendingGridAlpha",
     )
     val listTopPadding = defaultTop - (defaultTop - activeTopMin) * activeProgress
     val imePadding = if (LocalWindowInfo.current.isWindowFocused) Modifier.imePadding() else Modifier
@@ -551,11 +514,18 @@ fun SearchTab(
     }
     val visibleTrendingTags = remember(tabState.trendingTags, state.contentFilter, activeFilterQuery) {
         tabState.trendingTags.filter { item ->
-            !state.contentFilter.shouldHide(item.xRestrict, item.aiType) &&
+            val tags = listOfNotNull(
+                item.tag.takeIf { it.isNotBlank() },
+                item.translatedName.takeIf { it.isNotBlank() },
+            )
+            !state.contentFilter.shouldHide(item.xRestrict, item.aiType, tags) &&
                 (activeFilterQuery.isEmpty() ||
                     item.tag.contains(activeFilterQuery, ignoreCase = true) ||
                     item.translatedName.contains(activeFilterQuery, ignoreCase = true))
         }
+    }
+    val visibleFavoriteTags = remember(state.favoriteTags, state.contentFilter) {
+        state.favoriteTags.filterNot { tag -> state.contentFilter.hasBlockedTag(listOf(tag)) }
     }
 
     BoxWithConstraints(
@@ -581,6 +551,32 @@ fun SearchTab(
                 bottom = navBottom + 96.dp,
             ),
         ) {
+            item(key = "modes") {
+                CenteredReadableBox {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        GlowChip(
+                            text = stringResource(R.string.search_mode_keyword),
+                            onClick = { tabState.modeKey = "keyword" },
+                            selected = tabState.modeKey == "keyword",
+                            backdrop = staticBackdrop,
+                            dark = effectDark,
+                        )
+                        GlowChip(
+                            text = stringResource(R.string.search_mode_tag),
+                            onClick = { tabState.modeKey = "tag" },
+                            selected = tabState.modeKey == "tag",
+                            backdrop = staticBackdrop,
+                            dark = effectDark,
+                        )
+                    }
+                }
+            }
+
             if (filteredSearchHistory.isNotEmpty()) {
                 item(key = "search-history-header") {
                     CenteredReadableBox {
@@ -655,7 +651,7 @@ fun SearchTab(
                 }
             }
 
-            if (state.favoriteTags.isNotEmpty() && activeFilterQuery.isEmpty()) {
+            if (visibleFavoriteTags.isNotEmpty() && activeFilterQuery.isEmpty()) {
                 item(key = "favorite-tags-header") {
                     CenteredReadableBox {
                         SearchSectionHeader(
@@ -677,7 +673,7 @@ fun SearchTab(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            state.favoriteTags.forEach { tag ->
+                            visibleFavoriteTags.forEach { tag ->
                                 TagButton(
                                     text = "#$tag",
                                     onClick = { onSubmitSearch(tag, SearchMode.TAG) },
@@ -695,12 +691,7 @@ fun SearchTab(
                         title = stringResource(R.string.search_trending_tags_label),
                         actionLabel = stringResource(R.string.search_refresh_trending_short),
                         actionIcon = LucideThin.RotateCcw,
-                        actionLoading = tabState.trendingLoading,
-                        onAction = {
-                            if (!tabState.trendingLoading) {
-                                tabState.refreshTick++
-                            }
-                        },
+                        onAction = { tabState.refreshTick++ },
                         dark = dark,
                         colors = colors,
                     )
@@ -734,6 +725,7 @@ fun SearchTab(
                         }
                     }
                 }
+
                 trendingRows.isEmpty() -> {
                     item(key = "trend-empty") {
                         CenteredReadableBox {
@@ -768,7 +760,6 @@ fun SearchTab(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .graphicsLayer { alpha = trendingGridAlpha }
                                     .padding(horizontal = 16.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
@@ -797,11 +788,7 @@ fun SearchTab(
         }
     }
 
-    val dialogMaterial = if (CouiDialogDefaults.isMaterialSupported() && windowBackdrop != null) {
-        CouiDialogDefaults.material(dark)
-    } else {
-        null
-    }
+    val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null
     val destructiveColors = CouiDialogDefaults.primaryActionColors(CouiDialogDefaults.colors(dark).destructive)
 
     Dialog(
@@ -858,32 +845,14 @@ private fun SearchSectionHeader(
     actionLabel: String?,
     onAction: () -> Unit,
     dark: Boolean,
-    colors: com.itos.coui.layout.CouiPageColors,
-    actionIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    actionLoading: Boolean = false,
+    colors: CouiPageColors,
+    actionIcon: ImageVector? = null,
 ) {
     val actionSource = remember { MutableInteractionSource() }
-    val haptics = LocalHapticFeedback.current
-    val actionTint = if (actionLoading) colors.accent else colors.summary
-    val spinAngle = if (actionLoading && actionIcon != null) {
-        val transition = rememberInfiniteTransition(label = "trendingRefreshSpin")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = -360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 750, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "trendingRefreshAngle",
-        ).value
-    } else {
-        0f
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 44.dp)
-            .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 0.dp),
+            .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -895,44 +864,36 @@ private fun SearchSectionHeader(
         if (!actionLabel.isNullOrBlank()) {
             Row(
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 44.dp)
                     .clip(CouiCapsuleShape)
-                    .couiButtonFeedback(dark, actionSource, enabled = !actionLoading)
+                    .couiButtonFeedback(dark, actionSource, enabled = true)
                     .clickable(
                         interactionSource = actionSource,
                         indication = null,
-                        enabled = !actionLoading,
                         role = Role.Button,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onAction()
-                        },
+                        onClick = onAction,
                     )
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (actionIcon != null) {
                     Image(
                         imageVector = actionIcon,
                         contentDescription = null,
-                        colorFilter = ColorFilter.tint(actionTint),
-                        modifier = Modifier
-                            .size(15.dp)
-                            .graphicsLayer { rotationZ = spinAngle },
+                        colorFilter = ColorFilter.tint(colors.summary),
+                        modifier = Modifier.size(14.dp),
                     )
                 }
                 Text(
                     text = actionLabel,
                     kind = CouiTextKind.ItemSummary,
-                    color = actionTint,
+                    color = colors.summary,
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SearchHistoryTermChip(
     entry: SearchHistoryEntry,
@@ -941,50 +902,15 @@ private fun SearchHistoryTermChip(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val colors = CouiPageDefaults.themeColors()
-    val haptics = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
     val label = if (entry.mode == "tag") "#${entry.query}" else entry.query
-    GlowSurface(
+    GlowChip(
+        text = label,
+        onClick = onClick,
+        onLongClick = onLongClick,
         backdrop = backdrop,
         dark = dark,
-        modifier = Modifier
-            .height(32.dp)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                },
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongClick()
-                },
-            ),
-        shape = CouiCapsuleShape,
-        cornerWeight = 1f,
-        preset = SpotlightPreset.ChipTab,
         chipTabShadow = true,
-        cancelSpotlightOnScroll = true,
-        onClick = null,
-        foregroundComposition = true,
-        staticSurface = true,
-    ) {
-        BasicText(
-            text = label,
-            style = TextStyle(
-                color = colors.title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 14.dp),
-        )
-    }
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

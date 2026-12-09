@@ -208,6 +208,7 @@
     <string name="tag_manager_unblocked">已取消封鎖 #%1$s</string>
     <string name="tag_blocked_toast">已封鎖 #%1$s</string>
     <string name="profile_bookmarks">收藏作品</string>
+    <string name="profile_history">瀏覽歷史</string>
     <string name="content_badge_blocked">已封鎖</string>
     <string name="settings_tag_blocking">標籤封鎖</string>
     <string name="settings_tag_blocking_summary">檢視並管理已封鎖的標籤，歷史與收藏中的相符作品將模糊顯示</string>
@@ -323,6 +324,8 @@
     <string name="home_section_pixivision">特輯</string>
     <string name="pixivision_title">特輯</string>
     <string name="pixivision_works_empty">暫無特輯作品</string>
+    <string name="pixivision_toc">目錄</string>
+    <string name="pixivision_watch_video">在 %1$s 觀看影片</string>
     <string name="author_followed">已關注</string>
     <string name="home_pull_refresh">下拉重新整理</string>
     <string name="home_release_refresh">放開立即重新整理</string>
@@ -347,9 +350,9 @@
     <string name="welcome_heading">歡迎使用</string>
     <string name="welcome_subtitle">提供純粹的 Pixiv 插畫、漫畫與小說瀏覽體驗</string>
     <string name="welcome_privacy_sec_network_title">網絡存取與資料同步</string>
-    <string name="welcome_privacy_sec_network_body">「繪光（Hikari）」是面向 Pixiv 社群的第三方瀏覽客戶端，提供插畫、漫畫與小說的瀏覽、搜尋及閱讀功能。同意本聲明後，應用程式將連接 Pixiv（pixiv.net、app-api.pixiv.net、oauth.secure.pixiv.net、pximg.net、embed.pixiv.net、pixiv.me）與 Pixivision 官方服務以載入內容，並同步您的關注與作品收藏狀態（標籤收藏僅儲存在本機，不會上傳或同步）。授權通知權限且保留開關開啟時，後台將按「設定 → 網絡與儲存 → 通知管理」定期輪詢已啟用通知，或透過不含用戶及裝置識別資訊的獨立客戶端向 GitHub 發起匿名唯讀更新檢查（造訪「關於」或點擊「檢查更新」時亦同）。</string>
+    <string name="welcome_privacy_sec_network_body">「繪光（Hikari）」是面向 Pixiv 社群的第三方瀏覽客戶端，提供插畫、漫畫與小說的瀏覽、搜尋及閱讀功能。同意本聲明後，應用程式將連接 Pixiv（pixiv.net、app-api.pixiv.net、oauth.secure.pixiv.net、pximg.net、embed.pixiv.net、pixiv.me）與 Pixivision 官方服務以載入內容，並同步您的關注與作品收藏狀態（標籤收藏僅儲存在本機，不會上傳或同步）。授權通知權限且保留開關開啟時，後台將按「設定 → 網絡與儲存 → 通知管理」定期輪詢已啟用通知，或透過不含用戶及裝置識別資訊的獨立客戶端向 GitHub 發起匿名唯讀更新檢查（造訪「關於」或點擊「檢查更新」時亦同；建立 HTTPS 連線時對端服務可見常規網絡中繼資料如裝置 IP 與 User-Agent）。</string>
     <string name="welcome_privacy_sec_storage_title">登入授權與本機儲存</string>
-    <string name="welcome_privacy_sec_storage_body">登入透過系統瀏覽器 / Chrome Custom Tabs 完成 Pixiv 官方 OAuth2 授權，僅於 Android Keystore 密鑰庫中加密儲存 OAuth2 權杖與帳號識別，絕不取得或儲存帳號密碼。儲存原圖或匯出小說文字檔案時，檔案預設寫入系統下載目錄下的 Hikari 資料夾（或您在「設定 → 網絡與儲存 → 下載功能 → 下載位置」中主動授權的自選目錄），並於本機私有目錄儲存下載紀錄與離線中繼資料。</string>
+    <string name="welcome_privacy_sec_storage_body">登入透過系統瀏覽器 / Chrome Custom Tabs 完成 Pixiv 官方 OAuth2 授權，絕不取得或儲存帳號密碼，僅於 Android Keystore 密鑰庫中加密儲存 OAuth2 權杖與多帳號清單（含帳號識別、用戶名、綁定電郵與會員/分級中繼資料），並於「帳號資訊」頁支援由您主動開啟防截屏查看並匯出 Refresh Token；登出單一帳號僅移除該帳號憑證，移除全部帳號後將清空本機加密憑證。儲存原圖或匯出小說文字檔案時，檔案預設寫入系統下載目錄下的 Hikari 資料夾（或您在「設定 → 網絡與儲存 → 下載功能 → 下載位置」中主動授權的自選目錄），並於本機私有目錄儲存下載紀錄與離線中繼資料。</string>
     <string name="welcome_privacy_sec_privacy_title">私隱承諾</string>
     <string name="welcome_privacy_sec_privacy_body">我們不設自有後端伺服器，不會收集、追蹤或向任何第三方上傳您的個人私隱資料。</string>
     <string name="welcome_agree">同意並使用</string>
@@ -386,9 +389,9 @@
     <string name="about_agreement_sec_service_title">服務性質</string>
     <string name="about_agreement_sec_service_body">「繪光」為非官方第三方 Pixiv 客戶端，僅供個人學習、技術研究與日常瀏覽使用。\n\n應用程式內展示的所有作品內容、排行榜、特輯與帳號資料均直接源自 Pixiv 官方網站，本應用程式不提供任何內容託管或分發服務。</string>
     <string name="about_agreement_sec_network_title">網絡連接與資料使用</string>
-    <string name="about_agreement_sec_network_body">本應用程式需使用網絡權限以存取 Pixiv（pixiv.net、app-api.pixiv.net、oauth.secure.pixiv.net、pximg.net、embed.pixiv.net）與 Pixivision（pixivision.net）官方服務，載入作品詳情、圖片資源、小說正文、標籤封面及搜尋結果；當您啟用外部連結跳轉並點擊 pixiv.me 短連結時，僅向 pixiv.me 發起不攜帶登入憑證的重定向解析請求。帳號授權階段透過您裝置上的系統瀏覽器 / Chrome Custom Tabs 造訪 Pixiv 官方 OAuth2 授權頁面完成驗證，應用程式本身不載入登入網頁或第三方人機驗證頁面。\n\n當您主動點擊「關注作者」或「收藏作品」時，客戶端將直接向 Pixiv 官方服務發起請求並同步狀態，不會將您的互動記錄轉發至任何第三方伺服器；「收藏標籤」僅儲存在本機，不會上傳或同步至任何伺服器。\n\n在您授予系統通知權限且保留對應開關開啟時，後台任務將按「設定 → 網絡與儲存 → 通知管理」中的開關設定定期向 Pixiv / Pixivision 檢查追更與關注動態，或透過不攜帶 Pixiv Referer、Cookie、語言偏好及任何用戶或裝置識別資訊的獨立純淨 HTTP 客戶端向 GitHub（api.github.com、github.com 與 *.githubusercontent.com）發起匿名唯讀請求以檢查應用程式新版本（您可於「通知管理」隨時關閉任意後台檢查）；當您造訪「關於」頁面或主動點擊「檢查更新」時，亦使用同一獨立純淨客戶端取得開發者公開資料、版本資訊或下載您確認安裝的安裝包。「關於」頁面中的專案倉庫、Telegram 群組與頻道、Discord 社群及第三方開源專案主頁僅在您主動點擊後透過系統瀏覽器或對應應用程式開啟或複製連結。</string>
+    <string name="about_agreement_sec_network_body">本應用程式需使用網絡權限以存取 Pixiv（pixiv.net、app-api.pixiv.net、oauth.secure.pixiv.net、pximg.net、embed.pixiv.net）與 Pixivision（pixivision.net）官方服務，載入作品詳情、圖片資源、小說正文、標籤封面及搜尋結果；當您啟用外部連結跳轉並點擊 pixiv.me 短連結時，僅向 pixiv.me 發起不攜帶登入憑證的重定向解析請求。帳號授權階段透過您裝置上的系統瀏覽器 / Chrome Custom Tabs 造訪 Pixiv 官方 OAuth2 授權頁面完成驗證，應用程式本身不載入登入網頁或第三方人機驗證頁面。\n\n當您主動點擊「關注作者」或「收藏作品」時，客戶端將直接向 Pixiv 官方服務發起請求並同步狀態，不會將您的互動記錄轉發至任何第三方伺服器；「收藏標籤」僅儲存在本機，不會上傳或同步至任何伺服器。\n\n在您授予系統通知權限且保留對應開關開啟時，後台任務將按「設定 → 網絡與儲存 → 通知管理」中的開關與 Wi-Fi / 夜間靜默設定定期向 Pixiv / Pixivision 檢查追更與關注動態，或透過不攜帶 Pixiv Referer、Cookie、語言偏好及任何用戶或裝置識別資訊的獨立純淨 HTTP 客戶端向 GitHub（api.github.com、github.com 與 *.githubusercontent.com）發起匿名唯讀請求以檢查應用程式新版本（您可於「通知管理」隨時關閉任意後台檢查）；當您造訪「關於」頁面或主動點擊「檢查更新」時，亦使用同一獨立純淨客戶端取得開發者公開資料、版本資訊或下載您確認安裝的安裝包。建立 HTTPS 連線期間，GitHub 與您確認開啟的外部網站伺服器可正常獲知發起連線所需的常規網絡中繼資料（裝置 IP 位址及應用程式 User-Agent）。「關於」頁面中的專案倉庫、Telegram 群組與頻道、Discord 社群及第三方開源專案主頁僅在您主動點擊後透過系統瀏覽器或對應應用程式開啟或複製連結。</string>
     <string name="about_agreement_sec_storage_title">本機儲存與登入憑證</string>
-    <string name="about_agreement_sec_storage_body">登入過程透過系統瀏覽器 / Chrome Custom Tabs 中的 Pixiv 官方 OAuth2 授權頁面完成（亦支援手動貼上授權回呼連結或 Refresh Token），本應用程式絕不取得、讀取或儲存您的帳號密碼，僅在本機使用系統密鑰庫 AES-256-GCM 加密儲存 OAuth2 存取權杖與重新整理權杖、相容工作階段憑證（session_cookie）、臨時 PKCE 驗證狀態及帳號識別資訊；權杖過期時間戳記與本機設定保留於應用程式私有儲存空間。登出時會同步清除本機加密登入憑證、本機收藏與關注快取、帳號相關快取以及圖片與更新快取。\n\n當您儲存原圖或匯出小說 TXT 檔案時，檔案預設寫入系統公開 Download 目錄下的 Hikari 子目錄（預設依自訂資料夾規則歸檔）；若您在「設定 → 網絡與儲存 → 下載功能 → 下載位置」中透過系統檔案選擇器授權了自訂資料夾，則寫入您所選擇的目錄並可隨時恢復預設路徑（切換目錄時同步釋放原目錄持久化授權）。\n\n瀏覽歷史、下載紀錄、已下載作品的離線中繼資料與本機檔案 URI 快照（用於離線查看已儲存作品）、收藏標籤、自訂分享格式、閱讀排版、書籤進度以及內容過濾、畫質偏好、外連整合與互動設定等本機應用程式偏好在登出後仍僅保留於本機應用程式私有儲存空間中（瀏覽歷史與下載紀錄可於對應頁面手動清空）；以上本機資料與已跳過的更新版本號、首頁離線快取、圖片磁碟快取及點擊檢查更新後臨時下載的 APK 安裝包快取均已禁止系統備份與裝置間遷移。</string>
+    <string name="about_agreement_sec_storage_body">登入過程透過系統瀏覽器 / Chrome Custom Tabs 中的 Pixiv 官方 OAuth2 授權頁面完成（亦支援手動貼上授權回呼連結或 Refresh Token），本應用程式絕不取得、讀取或儲存您的帳號密碼，僅在本機使用系統密鑰庫 AES-256-GCM 加密儲存多帳號清單及其 OAuth2 存取權杖與重新整理權杖、相容工作階段憑證（session_cookie）、臨時 PKCE 驗證狀態以及帳號識別與資料中繼資料（含用戶名、UID、綁定電郵、電郵驗證狀態與會員/分級旗標）；權杖過期時間戳記與本機設定保留於應用程式私有儲存空間。您可於「帳號資訊」頁開啟防截屏保護後查看或按敏感剪貼簿方式複製 Refresh Token 與綁定電郵。於多帳號情境下登出當前帳號僅移除該帳號的加密憑證並切換或保留其餘已登入帳號；當全部帳號登出時，會同步清除本機全部加密登入憑證、本機收藏與關注快取、帳號相關快取以及圖片與更新快取。\n\n當您儲存原圖或匯出小說 TXT 檔案時，檔案預設寫入系統公開 Download 目錄下的 Hikari 子目錄（預設依自訂資料夾規則歸檔）；若您在「設定 → 網絡與儲存 → 下載功能 → 下載位置」中透過系統檔案選擇器授權了自訂資料夾，則寫入您所選擇的目錄並可隨時恢復預設路徑（切換目錄時同步釋放原目錄持久化授權）。\n\n瀏覽歷史、下載紀錄、已下載作品的離線中繼資料與本機檔案 URI 快照（用於離線查看已儲存作品）、收藏標籤、自訂分享格式、閱讀排版、書籤進度以及內容過濾、畫質偏好、外連整合與互動設定等本機應用程式偏好在登出後仍僅保留於本機應用程式私有儲存空間中（瀏覽歷史與下載紀錄可於對應頁面手動清空）；以上本機資料與已跳過的更新版本號、首頁離線快取、圖片磁碟快取及點擊檢查更新後臨時下載的 APK 安裝包快取均已禁止系統備份與裝置間遷移。</string>
     <string name="about_agreement_sec_privacy_title">私隱承諾與合規使用</string>
     <string name="about_agreement_sec_privacy_body">我們不設自有後端伺服器，不採集、分析或上傳任何用戶行為資料、裝置識別碼或個人身份資訊。\n\n請合理控制請求頻率並遵守 Pixiv 社群服務條款，使用第三方客戶端所產生的帳號風控與合規風險由用戶自行承擔。</string>
     <string name="about_copyright_sec_works_title">作品與商標版權</string>
@@ -404,7 +407,7 @@
     <string name="license_field_notes">附加說明</string>
     <string name="license_notes_expand">展開</string>
     <string name="license_notes_collapse">收起</string>
-    <string name="license_hikari_notes">Hikari 自有原始碼依據 Mozilla Public License 2.0（MPL-2.0）開源發佈於 GitHub（silorny/Hikari-Pixiv）。應用程式啟動圖示（含 ic_launcher_foreground_art.png）及專案專屬美術素材版權歸專案作者（silorny）所有，保留全部權利，不適用程式碼區的 MPL-2.0 再分發授權。</string>
+    <string name="license_hikari_notes">Hikari 自有原始碼依據 Mozilla Public License 2.0（MPL-2.0）開源發佈於 GitHub（silorny/Hikari-Pixiv，Copyright (c) 2026 silorny and Hikari Contributors）。應用程式啟動圖示（含 ic_launcher_foreground_art.png）及專案專屬美術素材版權歸專案作者（Copyright (c) 2026 silorny）所有，保留全部權利，不適用程式碼區的 MPL-2.0 再分發授權。</string>
     <string name="license_coui_notes">COUI-Kit（coui 與 coui-icons 17.0.1-alpha1）自有原始碼適用 Mozilla Public License 2.0（MPL-2.0），依據 MPL-2.0 第 3.2(a) 條可透過上述 GitHub 倉庫取得對應版本原始碼。其內部包含的部分 Skia 陰影幾何演算法適用 BSD-3-Clause 許可，AndroidX 搜尋向量圖示（Copyright 2025 The Android Open Source Project）適用 Apache License 2.0；其餘參考系統向量與圖像素材保留 OPPO / HeyTap / Android 原權利人權利，不因 MPL-2.0 而改變其原有許可歸屬。</string>
     <string name="license_view_bsd_text">查看 Skia BSD-3-Clause 原文</string>
     <string name="license_view_coui_notice">查看 COUI-Kit NOTICE 原文</string>
@@ -590,7 +593,7 @@
     <string name="dev_mock_tag_sky">青空</string>
     <string name="dev_mock_tag_fantasy">幻想</string>
     <string name="dev_mock_tag_light">光影練習</string>
-    <string name="update_current_release_notes">繪光 v0.3.1 更新說明\n✨ 新增功能\n• 非公開收藏與悄悄關注：於插畫、漫畫、小說與作者詳情頁支援選擇「公開 / 非公開收藏」與「公開 / 悄悄關注」，長按收藏或關注按鈕及右上角選單均可快速切換。\n• 首頁推薦篩選：於「設定 → 內容過濾」新增「首頁推薦品質篩選」（關閉 / 標準 / 嚴格）與「隱藏推薦中已收藏作品」開關，已登入及未登入首頁均可自動過濾低品質或重複洗版內容。\n• 標籤管理與封鎖功能：新增「標籤管理」頁面（可由「我的 → 收藏標籤」或「設定 → 內容 → 標籤封鎖」進入），支援查看及左滑取消收藏或封鎖標籤；動態與搜尋將隱藏已封鎖標籤作品，歷史與收藏清單保留項目並作模糊及橙色「已封鎖」標示提醒。\n• 長按快捷封鎖與狀態提示：於作品及小說詳情頁長按任意標籤可快速封鎖或取消封鎖並彈出提示；已封鎖標籤於詳情頁以橙色顯示，進入該標籤詳情頁後原「收藏標籤」位置顯示橙色「已封鎖」按鈕（點擊即可取消封鎖）。\n• 背景通知省電策略：於「設定 → 網路與儲存 → 通知管理」新增「背景省電策略」，預設檢查頻率調整為每 2 小時（可選 30 分鐘 / 1 小時 / 2 小時 / 4 小時），並支援「僅在 Wi-Fi 下檢查更新」與「夜間靜默時段（23:00–07:00）」。\n\n🔧 優化與修復\n• 標籤詳情頁修復：修復作品總數無法載入及預設封面縮圖缺失問題，優化「收藏標籤」按鈕與卡片圓角對齊，並於右上角選單新增收藏/封鎖標籤選項。\n• 特輯、細節與我的頁面：修復 Pixivision 特輯橫圖留白過大問題，記錄特輯瀏覽歷史，統一作品詳情與特輯頁關注按鈕樣式，並將「我的 → 收藏」更名為「收藏作品」。\n• 介面框架升級與效能優化：同步上游 COUI-Kit 至 17.0.1-alpha1，並進一步優化介面繪製與清單捲動的流暢度及效能表現。</string>
+    <string name="update_current_release_notes">繪光 v0.3.2 更新說明\n✨ 新功能\n• 多帳號管理與帳號資訊：新增「帳號管理」與「帳號資訊」頁面，支援登入並儲存多個 Pixiv 帳號、一鍵切換或單獨移除帳號；可於「帳號資訊」查看帳號名、UID、遮罩電郵、會員狀態與瀏覽限制，重新整理同步資訊，並於防截圖保護下查看或匯出 Refresh Token。\n• 首頁四分區與摺疊頂欄：首頁擴展為「推薦 / 排行 / 動態 / 收藏」四個分區，支援於「收藏」分區切換公開/非公開收藏及作品類型；將 Pixivision 特輯整合至「推薦」頁頂部，上滑收起頂欄時標題順滑移出，保持頂部空間簡潔俐落。\n• 搜尋頁體驗升級：搜尋詞歷史與作品瀏覽歷史徹底分離，支援展開/收起、點擊重搜、長按刪除單條及一鍵清空；新增附帶作品封面的「推薦標籤」網格，支援手動重新整理、點擊搜尋標籤與長按預覽封面作品。\n• 瀑布流卡片快捷收藏：插畫、漫畫與小說卡片右下角新增質感心形收藏按鈕，文字排版自動避讓按鈕以免遮擋標題與作者名；於「收藏」頁與首頁「收藏」分區取消收藏時暫時保留條目，方便誤觸後即時點回，離開頁面後自動清理。\n• Pixivision 專訪閱讀優化：專訪文章新增可點擊跳轉的目錄導覽、受訪作者資料卡（支援直接關注與彩色外連跳轉）、對齊清晰的問答排版、圖註說明及影片外連確認入口。\n\n🔧 優化與修復\n• 系列連讀與排序修復：修復插畫、漫畫與小說系列於詳情頁的上一話/下一話跳轉異常、章節順序顛倒及跨分頁載入遺漏問題。\n• 首頁與作者頁流暢度提升：修復冷啟動進入首頁時推薦流 Pixivision 特輯偶發未載入的問題；優化直向「作者詳情」整體捲動銜接，並於切換作品分類時保留各自捲動位置。\n• 「我的」頁面改版：已登入帳號卡片升級為統一封面卡片樣式，顯示 @帳號名 · UID（支援點擊複製 UID）與右側「管理」膠囊入口；「歷史」更名為「瀏覽歷史」，並移除與設定重複的「內容過濾」入口。\n• 啟動引導、私隱與合規加固：首次啟動歡迎頁改版為更清晰的三大說明區塊；查看或複製敏感權杖、完整電郵及手動登入輸入時啟用防截圖與敏感剪貼簿保護；精簡更新失敗提示文案；背景更新檢查同步遵循「僅限 Wi-Fi」與「夜間靜默時段」設定；特輯影片不再請求第三方縮圖網域；同步完善開源組件版權聲明。\n• 網路與繪製穩定性：減少快速瀏覽與連續操作時的重複網路請求並提升限流恢復穩定性，進一步優化瀑布流清單捲動流暢度。\n\n🙏 特別鳴謝\n• 感謝 @WindSakura 提交 PR #5，貢獻了首頁單分類佈局、多帳號管理、搜尋／收藏／瀏覽紀錄升級及請求頻率防護等改進。</string>
     <string name="process_text_open_with_huiguang">用繪光開啟</string>
     <string name="external_link_resolving">正在解析連結…</string>
     <string name="external_link_unsupported">未識別到支援的 Pixiv 連結或 ID</string>

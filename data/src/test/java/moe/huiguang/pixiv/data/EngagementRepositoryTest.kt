@@ -243,4 +243,24 @@ class EngagementRepositoryTest {
         assertEquals(true, r.bookmarkPrivacyOf("777", novel = false))
         assertTrue(lastEditRestrictBody.contains("\"private\""))
     }
+
+    @Test
+    fun `toggleBookmark with fallbackBookmarked true unbookmarks uncached listing items`() = runBlocking {
+        val r = repo()
+        val entry = FavoriteEntry(
+            id = "888",
+            title = "Already Bookmarked",
+            thumbUrl = "thumb",
+            userName = "Artist",
+            userId = "42",
+            kind = "illust",
+            savedAt = 1L,
+        )
+        val ev = async { r.events.first() }
+        r.toggleBookmark(entry, fallbackBookmarked = true)
+        assertFalse(r.isBookmarked("888", novel = false))
+        val event = ev.await()
+        assertTrue(event is EngagementEvent.Succeeded && !event.active)
+        assertFalse(r.isBookmarked("888", novel = false))
+    }
 }

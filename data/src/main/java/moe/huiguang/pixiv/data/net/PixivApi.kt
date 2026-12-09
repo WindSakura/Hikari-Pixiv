@@ -694,6 +694,9 @@ class PixivApi(
             extractTrendingTagItems(ranked, limit = limit, includeAdult = includeAdult)
         }
 
+    /** Refreshes the active OAuth2 session under the App API single-flight lock. */
+    suspend fun refreshOAuthSession(refreshTokenOverride: String? = null): OAuthTokenResponse? =
+        appApi.refreshOAuthSession(refreshTokenOverride)
     /** Fetches the latest Pixivision editorial features in the active app language. */
     suspend fun pixivisionList(): List<PixivisionSummary> = withContext(Dispatchers.IO) {
         val lang = pixivisionLang()
@@ -1291,6 +1294,11 @@ class PixivApi(
 
     fun clearCsrfCache() {
         cachedCsrfEntry = null
+        appApi.clearSessionCaches()
+    }
+
+    /** Clears App API pagination cursors and overflow caches when switching accounts. */
+    fun clearPaginationCaches() {
         appApi.clearSessionCaches()
     }
 
@@ -2682,6 +2690,25 @@ class PixivApi(
         )
     }
 
+    /** Loads all episodes of a novel series cleanly across pagination boundaries. */
+    suspend fun novelSeriesAllEpisodes(seriesId: String): List<SeriesLink> = withContext(Dispatchers.IO) {
+        if (!isValidPathId(seriesId)) return@withContext emptyList()
+        if (useAppApi()) return@withContext appApi.novelSeriesAllEpisodes(seriesId)
+
+        val collected = ArrayList<SeriesLink>()
+        val seenIds = HashSet<String>()
+        var lastOrder = 0
+        repeat(15) {
+            val page = novelSeriesContent(seriesId = seriesId, limit = 30, lastOrder = lastOrder) ?: return@repeat
+            val fresh = page.episodes.filter { seenIds.add(it.id) }
+            if (fresh.isEmpty()) return@withContext collected.sortedBy { it.order }
+            collected.addAll(fresh)
+            if (page.episodes.size < 30) return@withContext collected.sortedBy { it.order }
+            lastOrder = collected.maxOf { it.order }
+        }
+        collected.sortedBy { it.order }
+    }
+
     suspend fun seriesEpisodes(
         seriesId: String,
         startId: String,
@@ -3192,7 +3219,6 @@ private data class Quadruple<A, B, C, D>(
     val third: C,
     val fourth: D,
 )
-
 /** OkHttp `enqueue` bridged to coroutines so cancelled lookups abort the call. */
 internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation { cancel() }
@@ -3209,16 +3235,16 @@ internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont
     })
 }
 
-/**
- * Reads an OkHttp call's HTTP code and full body text on OkHttp's background dispatcher
- * thread, preventing synchronous socket/gzip/UTF-8 blocking on Main without extra coroutine hops.
- */
 internal data class HttpTextResponse(
     val code: Int,
     val body: String,
     val retryAfterSeconds: Long? = null,
 )
 
+/**
+ * Reads an OkHttp call's HTTP code, Retry-After header, and full body text on OkHttp's
+ * background dispatcher thread without blocking Main.
+ */
 internal suspend fun Call.awaitHttpTextResponse(): HttpTextResponse =
     suspendCancellableCoroutine { cont ->
         cont.invokeOnCancellation { cancel() }

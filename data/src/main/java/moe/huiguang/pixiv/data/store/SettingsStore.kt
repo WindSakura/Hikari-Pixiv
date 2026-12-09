@@ -326,6 +326,9 @@ class SettingsStore(private val store: KeyValueStore) {
 
     val current: SettingsState get() = _state.value
 
+    @Volatile
+    var onSessionInvalidated: (() -> Unit)? = null
+
     init {
         publishSession(_state.value.session)
         SessionHolder.onTokensRefreshed = null
@@ -540,18 +543,26 @@ class SettingsStore(private val store: KeyValueStore) {
 
     /**
      * Called when the active OAuth2 refresh token is rejected with `invalid_grant`.
-     * Only drops the affected active account without erasing other saved accounts.
+     * Drops only the expired active account and falls back to guest mode without
+     * silently switching to another saved account, then triggers [onSessionInvalidated].
      */
     fun invalidateActiveSession() {
         val activeUid = _state.value.session?.userId
-        if (activeUid != null && _state.value.accounts.any { it.userId == activeUid }) {
-            removeAccount(activeUid)
+        val nextAccounts = if (activeUid != null) {
+            _state.value.accounts.filterNot { it.userId == activeUid }
         } else {
-            clearActiveSessionKeys()
-            clearNotificationBaselines()
-            publishSession(null)
-            _state.value = _state.value.copy(session = null, sessionUserName = "")
+            _state.value.accounts
         }
+        persistAccounts(nextAccounts)
+        clearActiveSessionKeys()
+        clearNotificationBaselines()
+        publishSession(null)
+        _state.value = _state.value.copy(
+            session = null,
+            sessionUserName = "",
+            accounts = nextAccounts,
+        )
+        onSessionInvalidated?.invoke()
     }
 
     /** Clears all stored accounts and active session credentials. */
@@ -1304,14 +1315,15 @@ class SettingsStore(private val store: KeyValueStore) {
             )
             else -> emptyList()
         }
-        val activeAccount = when {
-            legacySession != null -> accounts.firstOrNull { it.userId == legacySession.userId }
-            else -> null
+        val activeAccount = if (legacySession != null) {
+            accounts.firstOrNull { it.userId == legacySession.userId }
+        } else {
+            null
         }
         val session = activeAccount?.toSession() ?: legacySession
         val resolvedUserName = when {
             session == null -> ""
-            !activeAccount?.name.isNullOrBlank() -> activeAccount!!.name
+            !activeAccount?.name.isNullOrBlank() -> activeAccount.name
             else -> savedUserName
         }
         val legacyRevealR18 = store.getBoolean(KEY_REVEAL_R18, true)

@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -111,6 +112,7 @@ import moe.huiguang.pixiv.data.model.SearchSortOrder
 import moe.huiguang.pixiv.data.model.TagMetadata
 import moe.huiguang.pixiv.data.model.UserSearchItem
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.repo.EngagementRepository
 import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
@@ -118,12 +120,11 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.WindowWidthTier
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
+import moe.huiguang.pixiv.design.components.resolveCardLiked
+import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.rememberWindowWidthTier
-import moe.huiguang.pixiv.data.repo.EngagementRepository
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
-import moe.huiguang.pixiv.design.components.resolveCardLikeState
-import moe.huiguang.pixiv.design.components.toFavoriteEntry
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingSegmentedControl
 import moe.huiguang.pixiv.design.components.GlowChip
@@ -176,18 +177,11 @@ fun SearchResultsScreen(
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val settingsState by settings.state.collectAsState()
-    val bookmarkedIllusts by engagement?.bookmarkedIllusts?.collectAsState() ?: remember { mutableStateOf(emptyMap()) }
-    val bookmarkedNovels by engagement?.bookmarkedNovels?.collectAsState() ?: remember { mutableStateOf(emptyMap()) }
-    val toggleCardLike: (SearchItem) -> Unit = { item ->
-        if (settingsState.session == null || engagement == null) {
-            onLogin()
-        } else {
-            engagement.toggleBookmark(
-                entry = item.toFavoriteEntry(),
-                fallbackBookmarked = item.isBookmarked,
-            )
-        }
-    }
+    val sessionId = settingsState.session?.userId
+    val bookmarkedIllusts by engagement?.bookmarkedIllusts?.collectAsState()
+        ?: remember { mutableStateOf(emptyMap()) }
+    val bookmarkedNovels by engagement?.bookmarkedNovels?.collectAsState()
+        ?: remember { mutableStateOf(emptyMap()) }
     val overscroll = rememberCouiOverscrollEffect()
     val scope = rememberCoroutineScope()
     var sortOrder by rememberSaveable { mutableStateOf(settingsState.searchSortOrder) }
@@ -577,11 +571,20 @@ fun SearchResultsScreen(
                             titleStyle = cardTitleStyle,
                             summaryStyle = cardSummaryStyle,
                             accentSummaryStyle = cardAccentSummaryStyle,
-                            onLoadNextPage = { reset -> triggerLoadNextPage(resetError = reset) },
-                            onOpenWork = onOpenWork,
                             bookmarkedIllusts = bookmarkedIllusts,
                             bookmarkedNovels = bookmarkedNovels,
-                            onToggleLike = toggleCardLike,
+                            onToggleLike = { item ->
+                                if (sessionId == null || engagement == null) {
+                                    onLogin()
+                                } else {
+                                    engagement.toggleBookmark(
+                                        entry = item.toFavoriteEntry(),
+                                        fallbackBookmarked = item.isBookmarked,
+                                    )
+                                }
+                            },
+                            onLoadNextPage = { reset -> triggerLoadNextPage(resetError = reset) },
+                            onOpenWork = onOpenWork,
                         )
                     }
                 }
@@ -651,11 +654,20 @@ fun SearchResultsScreen(
                             titleStyle = cardTitleStyle,
                             summaryStyle = cardSummaryStyle,
                             accentSummaryStyle = cardAccentSummaryStyle,
-                            onLoadNextPage = { reset -> triggerLoadNextPage(resetError = reset) },
-                            onOpenWork = onOpenWork,
                             bookmarkedIllusts = bookmarkedIllusts,
                             bookmarkedNovels = bookmarkedNovels,
-                            onToggleLike = toggleCardLike,
+                            onToggleLike = { item ->
+                                if (sessionId == null || engagement == null) {
+                                    onLogin()
+                                } else {
+                                    engagement.toggleBookmark(
+                                        entry = item.toFavoriteEntry(),
+                                        fallbackBookmarked = item.isBookmarked,
+                                    )
+                                }
+                            },
+                            onLoadNextPage = { reset -> triggerLoadNextPage(resetError = reset) },
+                            onOpenWork = onOpenWork,
                             headerContent = {
                                 TagHeaderCard(
                                     tag = query,
@@ -1081,14 +1093,15 @@ private fun SearchWorkGridPage(
     titleStyle: TextStyle,
     summaryStyle: TextStyle,
     accentSummaryStyle: TextStyle,
+    bookmarkedIllusts: Map<String, Boolean>,
+    bookmarkedNovels: Map<String, Boolean>,
+    onToggleLike: (SearchItem) -> Unit,
     onLoadNextPage: (resetError: Boolean) -> Unit,
     onOpenWork: (SearchItem) -> Unit,
-    bookmarkedIllusts: Map<String, Boolean> = emptyMap(),
-    bookmarkedNovels: Map<String, Boolean> = emptyMap(),
-    onToggleLike: ((SearchItem) -> Unit)? = null,
     headerContent: (@Composable () -> Unit)? = null,
 ) {
     val appContext = LocalContext.current
+    val cardTextMeasurer = rememberTextMeasurer(cacheSize = 64)
     val phase = when {
         allItemsCount == 0 && loading -> 0
         allItemsCount == 0 && error != null -> 1
@@ -1215,11 +1228,7 @@ private fun SearchWorkGridPage(
                         key = { "${it.category}-${it.id}" },
                         contentType = { if (it.category == SearchCategory.NOVEL) "novel" else "artwork" },
                     ) { item ->
-                        val (liked, likeCount) = resolveCardLikeState(
-                            item = item,
-                            bookmarkedIllusts = bookmarkedIllusts,
-                            bookmarkedNovels = bookmarkedNovels,
-                        )
+                        val liked = resolveCardLiked(item, bookmarkedIllusts, bookmarkedNovels)
                         ArtworkCard(
                             item = item,
                             contentFilter = contentFilter,
@@ -1230,9 +1239,10 @@ private fun SearchWorkGridPage(
                             titleStyle = titleStyle,
                             summaryStyle = summaryStyle,
                             accentSummaryStyle = accentSummaryStyle,
+                            backdrop = surfaceBackdrop,
                             isLiked = liked,
-                            likeCount = likeCount,
-                            onToggleLike = onToggleLike?.let { toggle -> { toggle(item) } },
+                            textMeasurer = cardTextMeasurer,
+                            onToggleLike = { onToggleLike(item) },
                             onClick = { onOpenWork(item) },
                         )
                     }

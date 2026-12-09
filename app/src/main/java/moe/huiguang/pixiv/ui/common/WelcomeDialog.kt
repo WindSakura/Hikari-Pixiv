@@ -72,7 +72,7 @@ import moe.huiguang.pixiv.R
 
 /**
  * First-launch welcome & privacy consent sheet styled with COUI-Kit shapes,
- * 凝光 contour glow, spotlight, and spring touch/press feedback.
+ * 凝光 contour glow, and official COUI [Button] actions.
  */
 @Composable
 fun WelcomeConsentDialog(
@@ -292,6 +292,7 @@ fun WelcomeConsentDialog(
         }
     }
 }
+
 @Composable
 private fun WelcomeHeroHeader(
     iconSize: Dp,

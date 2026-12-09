@@ -353,6 +353,7 @@ private fun MockHomeScreen(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val columns = rememberAdaptiveGridColumns()
+    var likedIds by remember { mutableStateOf(emptySet<String>()) }
 
     val sectionLabels = listOf(
         stringResource(R.string.home_section_recommend),
@@ -460,6 +461,11 @@ private fun MockHomeScreen(
                             item = item,
                             contentFilter = contentFilter,
                             imageQuality = quality,
+                            backdrop = staticBackdrop,
+                            isLiked = item.id in likedIds,
+                            onToggleLike = {
+                                likedIds = if (item.id in likedIds) likedIds - item.id else likedIds + item.id
+                            },
                             onClick = onOpenDetail,
                         )
                     }
@@ -927,6 +933,7 @@ private fun MockAuthorScreen(
 
     val profile = remember(resources, appName) { buildMockAuthorProfile(resources, appName) }
     var isFollowed by remember { mutableStateOf(true) }
+    var likedIds by remember { mutableStateOf(emptySet<String>()) }
     val tabLabels = listOf(
         stringResource(R.string.filter_illust),
         stringResource(R.string.filter_manga),
@@ -995,6 +1002,11 @@ private fun MockAuthorScreen(
                             showAuthor = false,
                             contentFilter = contentFilter,
                             imageQuality = waterfallQuality,
+                            backdrop = staticBackdrop,
+                            isLiked = work.id in likedIds,
+                            onToggleLike = {
+                                likedIds = if (work.id in likedIds) likedIds - work.id else likedIds + work.id
+                            },
                             onClick = onOpenWork,
                         )
                     }
@@ -1103,6 +1115,7 @@ private fun MockDetailScreen(
         }
     }
     var favorited by remember { mutableStateOf(false) }
+    var likedRelatedIds by remember { mutableStateOf(emptySet<String>()) }
 
     Box(Modifier.fillMaxSize().background(colors.background)) {
         Box(
@@ -1276,6 +1289,11 @@ private fun MockDetailScreen(
                         item = w,
                         contentFilter = contentFilter,
                         imageQuality = waterfallQuality,
+                        backdrop = staticBackdrop,
+                        isLiked = w.id in likedRelatedIds,
+                        onToggleLike = {
+                            likedRelatedIds = if (w.id in likedRelatedIds) likedRelatedIds - w.id else likedRelatedIds + w.id
+                        },
                         onClick = onOfflineNotice,
                     )
                 }
@@ -1350,6 +1368,7 @@ private fun MockTabbedCollectionScreen(
 ) {
     val colors = CouiPageDefaults.themeColors()
     val effectDark = isDarkBackdrop(colors.background)
+    val staticBackdrop = rememberCouiBackdrop()
     val backdrop = rememberCouiBackdrop()
     val overscroll = rememberCouiOverscrollEffect()
     val scope = rememberCoroutineScope()
@@ -1358,6 +1377,7 @@ private fun MockTabbedCollectionScreen(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var isWaterfall by remember { mutableStateOf(true) }
+    var likedIds by remember { mutableStateOf(emptySet<String>()) }
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabLabels.size })
     val gridStates = List(tabLabels.size) { rememberLazyStaggeredGridState() }
@@ -1374,6 +1394,12 @@ private fun MockTabbedCollectionScreen(
     }
 
     Box(Modifier.fillMaxSize().background(colors.background)) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .couiBackdrop(staticBackdrop)
+                .background(colors.background),
+        )
         Box(
             Modifier
                 .fillMaxSize()
@@ -1450,6 +1476,11 @@ private fun MockTabbedCollectionScreen(
                                     item = work,
                                     contentFilter = contentFilter,
                                     imageQuality = waterfallQuality,
+                                    backdrop = staticBackdrop,
+                                    isLiked = work.id in likedIds,
+                                    onToggleLike = {
+                                        likedIds = if (work.id in likedIds) likedIds - work.id else likedIds + work.id
+                                    },
                                     onClick = onOpenWork,
                                 )
                             }
