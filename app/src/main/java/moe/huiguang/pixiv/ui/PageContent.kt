@@ -8,6 +8,7 @@ import androidx.compose.ui.res.stringResource
 import moe.huiguang.pixiv.AppContainer
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.IllustPage
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.SearchMode
@@ -44,6 +45,7 @@ import moe.huiguang.pixiv.ui.settings.QualitySettingsScreen
 import moe.huiguang.pixiv.ui.settings.SettingsScreen
 import moe.huiguang.pixiv.ui.settings.ShareFormatScreen
 import moe.huiguang.pixiv.ui.tags.TagManagerScreen
+import moe.huiguang.pixiv.ui.viewer.ImageViewerContent
 import moe.huiguang.pixiv.ui.viewer.ViewerScreen
 
 /**
@@ -69,6 +71,7 @@ fun PageContent(
                 onBack = onBack,
                 onOpenWork = { item -> onOpen(Route.Detail(kindOf(item), item.id)) },
                 onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
+                onOpenRoute = onOpen,
                 onLogin = { onOpen(Route.Login) },
             )
 
@@ -142,6 +145,16 @@ fun PageContent(
                 onBack = onBack,
             )
 
+            is Route.MediaPreview -> ImageViewerContent(
+                pages = listOf(IllustPage(route.imageUrl, route.imageUrl, 0, 0)),
+                initialPage = 0,
+                loading = false,
+                workId = route.tag,
+                downloads = container.downloads,
+                settings = container.settings,
+                onBack = onBack,
+            )
+
             is Route.Reader -> ReaderScreen(
                 novelId = route.novelId,
                 api = container.api,
@@ -184,6 +197,7 @@ fun PageContent(
                 onOpenWork = { kind, id -> onOpen(Route.Detail(kind, id)) },
                 onOpenProfileList = { uid, kind -> onOpen(Route.ProfileList(uid, kind)) },
                 onOpenBookmarks = { uid -> onOpen(Route.UserBookmarks(uid)) },
+                onOpenImagePreview = { imageUrl, tag -> onOpen(Route.MediaPreview(imageUrl, tag)) },
                 settings = container.settings,
                 onLogin = { onOpen(Route.Login) },
             )

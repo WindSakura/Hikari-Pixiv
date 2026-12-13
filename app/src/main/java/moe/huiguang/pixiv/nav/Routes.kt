@@ -1,5 +1,8 @@
 package moe.huiguang.pixiv.nav
 
+import moe.huiguang.pixiv.data.model.SearchMode
+import moe.huiguang.pixiv.data.search.SearchIntent
+
 /**
  * Every page the app can show. Kept as a sealed hierarchy so the tab bar and
  * the page host never deal with string keys and `when` blocks stay exhaustive.
@@ -43,6 +46,7 @@ sealed interface Route {
     data class Series(val kind: String, val seriesId: String, val startId: String) : Route
     data class Reader(val novelId: String) : Route
     data class Viewer(val illustId: String, val page: Int) : Route
+    data class MediaPreview(val imageUrl: String, val tag: String) : Route
     data class Pixivision(val id: String) : Route
     data class ProfileList(val uid: String, val kind: String) : Route
     data class UserBookmarks(val uid: String) : Route
@@ -96,6 +100,7 @@ object RouteCodec {
             "series|${encodeComponent(route.kind)}|${encodeComponent(route.seriesId)}|${encodeComponent(route.startId)}"
         is Route.Reader -> "reader|${encodeComponent(route.novelId)}"
         is Route.Viewer -> "viewer|${encodeComponent(route.illustId)}|${route.page}"
+        is Route.MediaPreview -> "mediapreview|${encodeComponent(route.imageUrl)}|${encodeComponent(route.tag)}"
         is Route.Pixivision -> "pixivision|${encodeComponent(route.id)}"
         is Route.ProfileList -> "profilelist|${encodeComponent(route.uid)}|${encodeComponent(route.kind)}"
         is Route.UserBookmarks -> "userbookmarks|${encodeComponent(route.uid)}"
@@ -192,6 +197,16 @@ object RouteCodec {
             } else {
                 null
             }
+            "mediapreview" -> if (parts.size == 3) {
+                val url = decodeComponent(parts[1])
+                val tag = decodeComponent(parts[2])
+                val validUrl = url.startsWith("https://") || url.startsWith("http://")
+                val validTag = tag.isNotEmpty() && tag.length <= 80 &&
+                    tag.all { it.isLetterOrDigit() || it == '_' || it == '-' }
+                if (validUrl && validTag) Route.MediaPreview(url, tag) else null
+            } else {
+                null
+            }
             "pixivision" -> if (parts.size == 2) {
                 val id = decodeComponent(parts[1])
                 if (isNumericId(id)) Route.Pixivision(id) else null
@@ -234,4 +249,30 @@ object RouteCodec {
 
     private fun decodeComponent(value: String): String =
         runCatching { java.net.URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+}
+
+/** Maps a parsed [SearchIntent] to its destination [Route], recording text/tag searches when [recordHistory] is provided. */
+internal fun SearchIntent.toRoute(
+    mode: SearchMode,
+    recordHistory: ((String, SearchMode) -> Unit)? = null,
+): Route = when (this) {
+    is SearchIntent.Direct -> when (kind) {
+        SearchIntent.Kind.NOVEL -> Route.Detail("novel", id)
+        SearchIntent.Kind.AUTHOR -> Route.Author(id)
+        else -> Route.Detail("illust", id)
+    }
+
+    is SearchIntent.Tag -> {
+        recordHistory?.invoke(tag, SearchMode.TAG)
+        Route.SearchResults(tag, "tag")
+    }
+
+    is SearchIntent.Series -> Route.Series(kind, seriesId, "")
+
+    is SearchIntent.Pixivision -> Route.Pixivision(id)
+
+    is SearchIntent.Text -> {
+        recordHistory?.invoke(query, mode)
+        Route.SearchResults(query, if (mode == SearchMode.TAG) "tag" else "keyword")
+    }
 }

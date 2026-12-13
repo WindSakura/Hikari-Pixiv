@@ -1,7 +1,15 @@
 package moe.huiguang.pixiv.ui.search
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -65,8 +73,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -98,21 +109,25 @@ import com.itos.coui.menu.Menu
 import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.search.CouiSearchBarDefaults
-import com.itos.coui.search.SearchBar
-import com.itos.coui.search.rememberCouiSearchBarState
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.text.rememberCouiTextStyle
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBarSurface
+import kotlin.math.PI
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchHistoryEntry
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.model.TrendingTagItem
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.search.MultiTagQuery
 import moe.huiguang.pixiv.data.store.ContentFilter
+import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
@@ -123,20 +138,24 @@ import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.design.components.formatThrowableMarker
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.components.listMaxDecodeSizePx
 import moe.huiguang.pixiv.design.components.rememberCardPressIndication
+import moe.huiguang.pixiv.design.components.resolveListThumbUrl
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
 
 private const val COLLAPSED_SEARCH_HISTORY_COUNT = 12
+private val SEARCH_PAGE_STIFFNESS = ((2.0 * PI / 0.35) * (2.0 * PI / 0.35)).toFloat()
 private val TrendingTagCardShape = CachedCouiShape(14.dp, 3f)
 
 @Stable
 class SearchTabState internal constructor(
     val scrollState: LazyListState,
-    private val queryState: MutableState<String>,
+    internal val tokenizedState: TokenizedSearchState,
     private val searchingState: MutableState<Boolean>,
     private val modeKeyState: MutableState<String>,
+    private val focusPendingState: MutableState<Boolean>,
     private val confirmClearState: MutableState<Boolean>,
     private val refreshTickState: MutableIntState,
     private val trendingTagsState: MutableState<List<TrendingTagItem>>,
@@ -144,15 +163,15 @@ class SearchTabState internal constructor(
     private val trendingErrorState: MutableState<String?>,
     private val trendingLoadedKeyState: MutableState<String?>,
 ) {
-    var query: String
-        get() = queryState.value
-        set(value) { queryState.value = value }
     var searching: Boolean
         get() = searchingState.value
         set(value) { searchingState.value = value }
     var modeKey: String
         get() = modeKeyState.value
         set(value) { modeKeyState.value = value }
+    var focusPending: Boolean
+        get() = focusPendingState.value
+        set(value) { focusPendingState.value = value }
     var confirmClear: Boolean
         get() = confirmClearState.value
         set(value) { confirmClearState.value = value }
@@ -176,9 +195,10 @@ class SearchTabState internal constructor(
 @Composable
 fun rememberSearchTabState(): SearchTabState {
     val scrollState = rememberLazyListState()
-    val queryState = rememberSaveable { mutableStateOf("") }
+    val tokenizedState = rememberSaveable(saver = TokenizedSearchState.Saver) { TokenizedSearchState() }
     val searchingState = rememberSaveable { mutableStateOf(false) }
     val modeKeyState = rememberSaveable { mutableStateOf("keyword") }
+    val focusPendingState = remember { mutableStateOf(false) }
     val confirmClearState = remember { mutableStateOf(false) }
     val refreshTickState = remember { mutableIntStateOf(0) }
     val trendingTagsState = remember { mutableStateOf<List<TrendingTagItem>>(emptyList()) }
@@ -188,9 +208,10 @@ fun rememberSearchTabState(): SearchTabState {
     return remember(scrollState) {
         SearchTabState(
             scrollState = scrollState,
-            queryState = queryState,
+            tokenizedState = tokenizedState,
             searchingState = searchingState,
             modeKeyState = modeKeyState,
+            focusPendingState = focusPendingState,
             confirmClearState = confirmClearState,
             refreshTickState = refreshTickState,
             trendingTagsState = trendingTagsState,
@@ -232,11 +253,21 @@ fun SearchTopBar(
     )
     val searchActiveProgress by animateFloatAsState(
         targetValue = if (tabState.searching) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 1f, stiffness = SEARCH_PAGE_STIFFNESS),
         label = "searchActiveState",
     )
-    val search = rememberCouiSearchBarState(tabState.searching)
     val mode = if (tabState.modeKey == "tag") SearchMode.TAG else SearchMode.KEYWORD
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val closeSearch = {
+        tabState.searching = false
+        tabState.focusPending = false
+        tabState.tokenizedState.clearAll()
+        keyboard?.hide()
+        focusManager.clearFocus(force = true)
+        Unit
+    }
+    BackHandler(enabled = tabState.searching, onBack = closeSearch)
 
     val riseProgress = maxOf(scrollProgress, searchActiveProgress).coerceIn(0f, 1f)
     val shrinkProgress = (scrollProgress * (1f - searchActiveProgress)).coerceIn(0f, 1f)
@@ -283,9 +314,9 @@ fun SearchTopBar(
         TopAppBarSurface(
             modifier = Modifier.fillMaxWidth(),
             backdrop = backdrop,
-            fadeHeight = 112.dp,
-            referenceBlurRadius = 16.dp,
-            bottomExtension = 40.dp,
+            fadeHeight = 76.dp,
+            referenceBlurRadius = 8.dp,
+            bottomExtension = 6.dp,
             backgroundAlpha = riseProgress,
             gradientColor = colors.background,
             dark = dark,
@@ -324,7 +355,9 @@ fun SearchTopBar(
                     )
                     Spacer(Modifier.weight(1f))
                     val actionOutsets = remember { LayerOutsets(all = 48.dp) }
-                    val actionAlpha = (1f - searchActiveProgress * 3.5f).coerceIn(0f, 1f)
+                    val actionAlpha = (1f - searchActiveProgress).coerceIn(0f, 1f).let {
+                        if (tabState.searching) it.pow(3) else it
+                    }
                     val actionScale = 0.85f + 0.15f * actionAlpha
                     if (actionAlpha > 0.01f) {
                         Box(
@@ -375,18 +408,15 @@ fun SearchTopBar(
                     }
                 }
 
-                SearchBar(
-                    state = search,
-                    query = tabState.query,
-                    onQueryChange = { tabState.query = it },
+                TokenizedSearchBar(
+                    state = tabState.tokenizedState,
+                    expanded = tabState.searching,
                     onExpandedChange = { expanded ->
-                        tabState.searching = expanded
-                        if (!expanded) tabState.query = ""
-                    },
-                    onSearch = {
-                        val text = tabState.query.trim()
-                        if (text.isNotEmpty()) {
-                            onSubmit(text, mode)
+                        if (expanded) {
+                            tabState.searching = true
+                            tabState.focusPending = true
+                        } else {
+                            closeSearch()
                         }
                     },
                     placeholder = stringResource(R.string.search_placeholder),
@@ -394,6 +424,17 @@ fun SearchTopBar(
                     clearDescription = stringResource(R.string.search_clear),
                     backdrop = searchBackdrop,
                     dark = dark,
+                    commitOnSpace = mode == SearchMode.TAG || tabState.tokenizedState.tokens.isNotEmpty(),
+                    focusPending = tabState.focusPending,
+                    onFocused = { tabState.focusPending = false },
+                    onSearch = {
+                        val snapshot = tabState.tokenizedState.snapshot
+                        val combined = snapshot.combinedQuery()
+                        if (combined.isNotEmpty()) {
+                            val resolvedMode = if (snapshot.tokens.isNotEmpty()) SearchMode.TAG else mode
+                            onSubmit(combined, resolvedMode)
+                        }
+                    },
                     shadowProgress = 1f,
                 )
             },
@@ -440,6 +481,8 @@ fun SearchTab(
     onScrollToTopFinished: () -> Unit = {},
     onSubmitSearch: (String, SearchMode) -> Unit,
     onOpenWork: (kind: String, id: String) -> Unit = { _, _ -> },
+    onOpenAuthor: (uid: String) -> Unit = {},
+    onLogin: () -> Unit = {},
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
@@ -494,17 +537,51 @@ fun SearchTab(
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val activeTopMin = statusTop + 64.dp
+    val activeTopMin = statusTop + 6.dp + CouiSearchBarDefaults.height + 6.dp
     val defaultTop = statusTop + 64.dp + 6.dp + CouiSearchBarDefaults.height + 4.dp
     val activeProgress by animateFloatAsState(
         targetValue = if (tabState.searching) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 1f, stiffness = SEARCH_PAGE_STIFFNESS),
         label = "searchListTop",
     )
     val listTopPadding = defaultTop - (defaultTop - activeTopMin) * activeProgress
     val imePadding = if (LocalWindowInfo.current.isWindowFocused) Modifier.imePadding() else Modifier
 
-    val activeFilterQuery = tabState.query.trim()
+    val draftText = tabState.tokenizedState.draftText
+    val committedTokens = tabState.tokenizedState.tokens
+    val showFloatingTray = tabState.searching && committedTokens.size >= 2
+    var floatingTrayHeightPx by remember { mutableIntStateOf(0) }
+    val targetTrayExtraDp = if (showFloatingTray && floatingTrayHeightPx > 0) {
+        with(density) { floatingTrayHeightPx.toDp() } + 4.dp
+    } else {
+        0.dp
+    }
+    val trayExtraDp by animateDpAsState(
+        targetValue = targetTrayExtraDp,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+        label = "floatingTagTrayPadding",
+    )
+    val activeFilterQuery = draftText.trim()
+    val activeMode = if (tabState.modeKey == "tag" || committedTokens.isNotEmpty()) {
+        SearchMode.TAG
+    } else {
+        SearchMode.KEYWORD
+    }
+    val autocomplete = rememberSearchAutocompleteController(
+        draftInput = draftText,
+        committedTokens = committedTokens,
+        mode = activeMode,
+        enabled = tabState.searching,
+        api = api,
+        settingsState = state,
+        trendingTags = tabState.trendingTags,
+    )
+    val hasAutocompleteContent = autocomplete.suggestions.isNotEmpty() ||
+        autocomplete.remoteLoading ||
+        autocomplete.keywordEntityLoading ||
+        autocomplete.authorSuggestions.isNotEmpty() ||
+        autocomplete.authorsRequireLogin ||
+        autocomplete.workSuggestions.isNotEmpty()
     val filteredSearchHistory = remember(state.searchHistory, activeFilterQuery) {
         if (activeFilterQuery.isEmpty()) {
             state.searchHistory
@@ -547,33 +624,96 @@ fun SearchTab(
                 .then(imePadding)
                 .overscroll(overscroll),
             contentPadding = PaddingValues(
-                top = listTopPadding,
+                top = listTopPadding + trayExtraDp,
                 bottom = navBottom + 96.dp,
             ),
         ) {
             item(key = "modes") {
-                CenteredReadableBox {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        GlowChip(
-                            text = stringResource(R.string.search_mode_keyword),
-                            onClick = { tabState.modeKey = "keyword" },
-                            selected = tabState.modeKey == "keyword",
-                            backdrop = staticBackdrop,
-                            dark = effectDark,
-                        )
-                        GlowChip(
-                            text = stringResource(R.string.search_mode_tag),
-                            onClick = { tabState.modeKey = "tag" },
-                            selected = tabState.modeKey == "tag",
-                            backdrop = staticBackdrop,
-                            dark = effectDark,
-                        )
+                AnimatedVisibility(
+                    visible = !showFloatingTray,
+                    enter = expandVertically(
+                        expandFrom = Alignment.Top,
+                        clip = false,
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+                    ) + fadeIn(),
+                    exit = shrinkVertically(
+                        shrinkTowards = Alignment.Top,
+                        clip = false,
+                        animationSpec = spring(dampingRatio = 0.9f, stiffness = 500f),
+                    ) + fadeOut(),
+                ) {
+                    CenteredReadableBox {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            GlowChip(
+                                text = stringResource(R.string.search_mode_keyword),
+                                onClick = { tabState.modeKey = "keyword" },
+                                selected = tabState.modeKey == "keyword",
+                                backdrop = staticBackdrop,
+                                dark = effectDark,
+                            )
+                            GlowChip(
+                                text = stringResource(R.string.search_mode_tag),
+                                onClick = { tabState.modeKey = "tag" },
+                                selected = tabState.modeKey == "tag",
+                                backdrop = staticBackdrop,
+                                dark = effectDark,
+                            )
+                        }
                     }
+                }
+            }
+
+            if (tabState.searching && hasAutocompleteContent) {
+                item(key = "autocomplete-suggestions") {
+                    SearchAutocompleteColumnContent(
+                        state = autocomplete,
+                        backdrop = staticBackdrop,
+                        contentFilter = state.contentFilter,
+                        listQuality = state.listQuality,
+                        dark = dark,
+                        colors = colors,
+                        onSelectSuggestion = { suggestion ->
+                            when {
+                                suggestion.kind == SearchSuggestionKind.DIRECT -> {
+                                    onSubmitSearch(suggestion.text, activeMode)
+                                }
+                                committedTokens.isNotEmpty() -> {
+                                    val combined = MultiTagQuery.combineQuery(committedTokens, suggestion.text)
+                                    if (combined.isNotEmpty()) {
+                                        tabState.modeKey = "tag"
+                                        onSubmitSearch(combined, SearchMode.TAG)
+                                    }
+                                }
+                                else -> {
+                                    val resolvedMode = when (suggestion.kind) {
+                                        SearchSuggestionKind.HISTORY -> suggestion.historyMode ?: activeMode
+                                        SearchSuggestionKind.FAVORITE,
+                                        SearchSuggestionKind.TRENDING,
+                                        SearchSuggestionKind.REMOTE -> SearchMode.TAG
+                                        SearchSuggestionKind.DIRECT -> activeMode
+                                    }
+                                    onSubmitSearch(suggestion.text, resolvedMode)
+                                }
+                            }
+                        },
+                        onAppendSuggestion = { suggestion ->
+                            tabState.modeKey = "tag"
+                            tabState.tokenizedState.appendBubble(suggestion.text)
+                            tabState.focusPending = true
+                        },
+                        onOpenAuthor = onOpenAuthor,
+                        onOpenWork = { item ->
+                            val kind = if (item.category == SearchCategory.NOVEL) "novel" else "illust"
+                            onOpenWork(kind, item.id)
+                        },
+                        onLogin = onLogin,
+                    )
+                    Spacer(Modifier.height(8.dp))
                 }
             }
 
@@ -617,12 +757,22 @@ fun SearchTab(
                                     backdrop = staticBackdrop,
                                     dark = effectDark,
                                     onClick = {
-                                        val entryMode = if (entry.mode == "tag") {
-                                            SearchMode.TAG
+                                        if (tabState.searching && committedTokens.isNotEmpty() &&
+                                            !MultiTagQuery.isCompoundTagQuery(entry.query)
+                                        ) {
+                                            val combined = MultiTagQuery.combineQuery(committedTokens, entry.query)
+                                            if (combined.isNotEmpty()) {
+                                                tabState.modeKey = "tag"
+                                                onSubmitSearch(combined, SearchMode.TAG)
+                                            }
                                         } else {
-                                            SearchMode.KEYWORD
+                                            val entryMode = if (entry.mode == "tag") {
+                                                SearchMode.TAG
+                                            } else {
+                                                SearchMode.KEYWORD
+                                            }
+                                            onSubmitSearch(entry.query, entryMode)
                                         }
-                                        onSubmitSearch(entry.query, entryMode)
                                     },
                                     onLongClick = {
                                         pendingDeleteQuery = entry.query
@@ -676,7 +826,17 @@ fun SearchTab(
                             visibleFavoriteTags.forEach { tag ->
                                 TagButton(
                                     text = "#$tag",
-                                    onClick = { onSubmitSearch(tag, SearchMode.TAG) },
+                                    onClick = {
+                                        if (tabState.searching && committedTokens.isNotEmpty()) {
+                                            val combined = MultiTagQuery.combineQuery(committedTokens, tag)
+                                            if (combined.isNotEmpty()) {
+                                                tabState.modeKey = "tag"
+                                                onSubmitSearch(combined, SearchMode.TAG)
+                                            }
+                                        } else {
+                                            onSubmitSearch(tag, SearchMode.TAG)
+                                        }
+                                    },
                                     backdrop = staticBackdrop,
                                 )
                             }
@@ -685,106 +845,146 @@ fun SearchTab(
                 }
             }
 
-            item(key = "trending-header") {
-                CenteredReadableBox {
-                    SearchSectionHeader(
-                        title = stringResource(R.string.search_trending_tags_label),
-                        actionLabel = stringResource(R.string.search_refresh_trending_short),
-                        actionIcon = LucideThin.RotateCcw,
-                        onAction = { tabState.refreshTick++ },
-                        dark = dark,
-                        colors = colors,
-                    )
-                }
-            }
-
-            when {
-                tabState.trendingLoading && visibleTrendingTags.isEmpty() -> {
-                    items(count = 3, key = { "trend-skeleton-$it" }) {
-                        CenteredReadableBox {
-                            TrendingTagSkeletonRow(
-                                columns = gridColumns,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                            )
-                        }
+            val isDirectLookup = tabState.searching &&
+                autocomplete.suggestions.firstOrNull()?.kind == SearchSuggestionKind.DIRECT
+            if (!isDirectLookup) {
+                item(key = "trending-header") {
+                    CenteredReadableBox {
+                        SearchSectionHeader(
+                            title = stringResource(R.string.search_trending_tags_label),
+                            actionLabel = stringResource(R.string.search_refresh_trending_short),
+                            actionIcon = LucideThin.RotateCcw,
+                            onAction = { tabState.refreshTick++ },
+                            dark = dark,
+                            colors = colors,
+                        )
                     }
                 }
 
-                tabState.trendingError != null && visibleTrendingTags.isEmpty() -> {
-                    item(key = "trend-error") {
-                        CenteredReadableBox {
-                            RetryErrorState(
-                                error = tabState.trendingError,
-                                onRetry = { tabState.refreshTick++ },
-                                backdrop = staticBackdrop,
-                                fillScreen = false,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
-                            )
-                        }
-                    }
-                }
-
-                trendingRows.isEmpty() -> {
-                    item(key = "trend-empty") {
-                        CenteredReadableBox {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp, vertical = 28.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (activeFilterQuery.isNotEmpty()) {
-                                            R.string.search_no_matching_tags
-                                        } else {
-                                            R.string.search_tip
-                                        },
-                                    ),
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = colors.summary,
+                when {
+                    tabState.trendingLoading && visibleTrendingTags.isEmpty() -> {
+                        items(count = 3, key = { "trend-skeleton-$it" }) {
+                            CenteredReadableBox {
+                                TrendingTagSkeletonRow(
+                                    columns = gridColumns,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
                                 )
                             }
                         }
                     }
-                }
 
-                else -> {
-                    itemsIndexed(
-                        items = trendingRows,
-                        key = { index, row -> "trend-row-$index-${row.firstOrNull()?.tag.orEmpty()}" },
-                        contentType = { _, _ -> "trendingTagRow" },
-                    ) { _, row ->
-                        CenteredReadableBox {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                row.forEach { item ->
-                                    TrendingTagCard(
-                                        item = item,
-                                        dark = dark,
-                                        contentFilter = state.contentFilter,
-                                        onClick = { onSubmitSearch(item.tag, SearchMode.TAG) },
-                                        onLongClick = {
-                                            if (item.illustId.isNotBlank()) {
-                                                onOpenWork("illust", item.illustId)
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
+                    tabState.trendingError != null && visibleTrendingTags.isEmpty() -> {
+                        item(key = "trend-error") {
+                            CenteredReadableBox {
+                                RetryErrorState(
+                                    error = tabState.trendingError,
+                                    onRetry = { tabState.refreshTick++ },
+                                    backdrop = staticBackdrop,
+                                    fillScreen = false,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    trendingRows.isEmpty() -> {
+                        item(key = "trend-empty") {
+                            CenteredReadableBox {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (activeFilterQuery.isNotEmpty()) {
+                                                R.string.search_no_matching_tags
+                                            } else {
+                                                R.string.search_tip
+                                            },
+                                        ),
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = colors.summary,
                                     )
                                 }
-                                repeat(gridColumns - row.size) {
-                                    Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    else -> {
+                        itemsIndexed(
+                            items = trendingRows,
+                            key = { index, row -> "trend-row-$index-${row.firstOrNull()?.tag.orEmpty()}" },
+                            contentType = { _, _ -> "trendingTagRow" },
+                        ) { _, row ->
+                            CenteredReadableBox {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    row.forEach { item ->
+                                        TrendingTagCard(
+                                            item = item,
+                                            dark = dark,
+                                            contentFilter = state.contentFilter,
+                                            listQuality = state.listQuality,
+                                            onClick = {
+                                                if (tabState.searching && committedTokens.isNotEmpty()) {
+                                                    val combined = MultiTagQuery.combineQuery(committedTokens, item.tag)
+                                                    if (combined.isNotEmpty()) {
+                                                        tabState.modeKey = "tag"
+                                                        onSubmitSearch(combined, SearchMode.TAG)
+                                                    }
+                                                } else {
+                                                    onSubmitSearch(item.tag, SearchMode.TAG)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                if (item.illustId.isNotBlank()) {
+                                                    onOpenWork("illust", item.illustId)
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    repeat(gridColumns - row.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = showFloatingTray,
+            enter = expandVertically(
+                expandFrom = Alignment.Top,
+                clip = false,
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+            ) + fadeIn(tween(180)),
+            exit = shrinkVertically(
+                shrinkTowards = Alignment.Top,
+                clip = false,
+                animationSpec = spring(dampingRatio = 0.9f, stiffness = 500f),
+            ) + fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = activeTopMin),
+        ) {
+            FloatingMultiTagBubbleBar(
+                state = tabState.tokenizedState,
+                active = showFloatingTray,
+                backdrop = staticBackdrop,
+                dark = effectDark,
+                modifier = Modifier.onSizeChanged { floatingTrayHeightPx = it.height },
+            )
         }
     }
 
@@ -919,6 +1119,7 @@ private fun TrendingTagCard(
     item: TrendingTagItem,
     dark: Boolean,
     contentFilter: ContentFilter,
+    listQuality: ImageQuality = ImageQuality.MEDIUM,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -951,11 +1152,18 @@ private fun TrendingTagCard(
             ),
     ) {
         if (item.thumbUrl.isNotBlank()) {
+            val resolvedThumbUrl = remember(item.thumbUrl, listQuality) {
+                resolveListThumbUrl(item.thumbUrl, listQuality)
+            }
             RetryableImage(
-                url = item.thumbUrl,
+                url = resolvedThumbUrl,
                 contentDescription = item.tag,
                 contentScale = ContentScale.Crop,
-                allowRgb565 = true,
+                allowRgb565 = listQuality != ImageQuality.ORIGINAL,
+                maxDecodeSizePx = listMaxDecodeSizePx(listQuality),
+                showLoadingSpinner = !shouldBlur,
+                spinnerColor = colors.accent.copy(alpha = 0.82f),
+                spinnerSize = 20.dp,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (shouldBlur) Modifier.blur(18.dp) else Modifier),

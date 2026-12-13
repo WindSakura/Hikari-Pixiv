@@ -355,10 +355,9 @@ class AppContainer(context: Context) {
         if (!settings.removeAccount(userId)) return false
         if (wasActive) {
             onAccountSessionChanged()
-            if (settings.current.session == null) {
-                oauthCallbackRelay.consume()
-                clearLegacyWebViewStorage()
-            }
+        }
+        if (settings.current.session == null) {
+            clearDeviceSessionCaches()
         }
         return true
     }
@@ -372,13 +371,17 @@ class AppContainer(context: Context) {
         api.clearCsrfCache()
         api.clearSeriesCache()
         api.clearPaginationCaches()
-        oauthCallbackRelay.consume()
         selfProfileCache.clear()
         bookmarksCache.clear()
         artworkCache.clear()
         novelCache.clear()
         searchCache.clear()
         homeFeedCache.clear()
+        clearDeviceSessionCaches()
+    }
+
+    private fun clearDeviceSessionCaches() {
+        oauthCallbackRelay.consume()
         imageLoader.memoryCache?.clear()
         imageLoader.diskCache?.clear()
         runCatching { app.cacheDir.resolve("updates").deleteRecursively() }

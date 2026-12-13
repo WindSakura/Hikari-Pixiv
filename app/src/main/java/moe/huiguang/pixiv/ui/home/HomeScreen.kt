@@ -48,7 +48,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -419,8 +418,8 @@ fun HomeScreen(
     val bookmarkedNovels by engagement?.bookmarkedNovels?.collectAsState()
         ?: remember { mutableStateOf(emptyMap()) }
     val addRevision by engagement?.bookmarkAddRevision?.collectAsState()
-        ?: remember { mutableLongStateOf(0L) }
-    var lastBookmarkAddRevision by rememberSaveable { mutableLongStateOf(0L) }
+        ?: remember { mutableStateOf(0L) }
+    var lastBookmarkAddRevision by rememberSaveable { mutableStateOf(0L) }
     LaunchedEffect(addRevision, sessionId) {
         if (sessionId != null && addRevision > lastBookmarkAddRevision) {
             lastBookmarkAddRevision = addRevision

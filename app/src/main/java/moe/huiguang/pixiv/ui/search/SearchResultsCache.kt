@@ -2,39 +2,87 @@ package moe.huiguang.pixiv.ui.search
 
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.TagMetadata
+import moe.huiguang.pixiv.data.model.UserSearchItem
 
 /**
- * Process-level cache for search result pages.
+ * Process-level LRU cache for search result streams, author results, and tag metadata.
  *
- * `remember` inside the results screen meant a rotation (or coming back from
- * the viewer) refetched page 1 and dropped every appended page. This keeps the
- * last few queries so the screen re-renders instantly; the LRU bound stops a
- * long session from holding every result forever.
+ * Each work stream (artwork/illust/manga/novel), author query, and tag metadata is
+ * stored independently so configuration changes, tab switches, or navigating back from
+ * detail pages restore immediately without invalidating unrelated streams.
  */
-class SearchResultsCache(private val capacity: Int = 8) {
+class SearchResultsCache(
+    private val streamCapacity: Int = 24,
+    private val userCapacity: Int = 8,
+    private val metadataCapacity: Int = 12,
+) {
 
-    data class Entry(
+    data class StreamEntry(
         val items: List<SearchItem>,
         val nextPage: Int,
         val endReached: Boolean,
-        val tagMetadata: TagMetadata? = null,
     )
 
-    private val entries = object : LinkedHashMap<String, Entry>(capacity, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean =
-            size > capacity
+    data class UserEntry(
+        val users: List<UserSearchItem>,
+        val nextPage: Int,
+        val endReached: Boolean,
+        val requiresLogin: Boolean = false,
+    )
+
+    private val streamEntries = object : LinkedHashMap<String, StreamEntry>(streamCapacity, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, StreamEntry>?): Boolean =
+            size > streamCapacity
+    }
+
+    private val userEntries = object : LinkedHashMap<String, UserEntry>(userCapacity, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, UserEntry>?): Boolean =
+            size > userCapacity
+    }
+
+    private val metadataEntries = object : LinkedHashMap<String, TagMetadata>(metadataCapacity, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TagMetadata>?): Boolean =
+            size > metadataCapacity
     }
 
     @Synchronized
-    fun get(key: String): Entry? = entries[key]
+    fun getStream(key: String): StreamEntry? = streamEntries[key]
 
     @Synchronized
-    fun put(key: String, entry: Entry) {
-        entries[key] = entry
+    fun putStream(key: String, entry: StreamEntry) {
+        streamEntries[key] = entry
+    }
+
+    @Synchronized
+    fun removeStream(key: String) {
+        streamEntries.remove(key)
+    }
+
+    @Synchronized
+    fun getUsers(key: String): UserEntry? = userEntries[key]
+
+    @Synchronized
+    fun putUsers(key: String, entry: UserEntry) {
+        userEntries[key] = entry
+    }
+
+    @Synchronized
+    fun removeUsers(key: String) {
+        userEntries.remove(key)
+    }
+
+    @Synchronized
+    fun getTagMetadata(key: String): TagMetadata? = metadataEntries[key]
+
+    @Synchronized
+    fun putTagMetadata(key: String, metadata: TagMetadata) {
+        metadataEntries[key] = metadata
     }
 
     @Synchronized
     fun clear() {
-        entries.clear()
+        streamEntries.clear()
+        userEntries.clear()
+        metadataEntries.clear()
     }
 }

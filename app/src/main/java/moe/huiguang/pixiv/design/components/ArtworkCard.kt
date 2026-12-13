@@ -269,6 +269,9 @@ fun ArtworkCard(
                 placeholderColor = colors.background.copy(alpha = 0.5f),
                 allowRgb565 = imageQuality != ImageQuality.ORIGINAL,
                 maxDecodeSizePx = if (maskBlur) 64 else waterfallMaxDecodeSizePx(imageQuality),
+                showLoadingSpinner = !maskBlur,
+                spinnerColor = colors.accent.copy(alpha = 0.72f),
+                spinnerSize = 24.dp,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (maskBlur) Modifier.blur(8.dp) else Modifier),

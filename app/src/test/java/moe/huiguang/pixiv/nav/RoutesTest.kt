@@ -26,6 +26,7 @@ class RouteCodecTest {
             Route.Series("illust", "900", "776"),
             Route.Reader("29404946"),
             Route.Viewer("150930584", 3),
+            Route.MediaPreview("https://i.pximg.net/user-profile/img/avatar.jpg", "user_avatar_1001"),
             Route.UserBookmarks("92806916"),
         )
         routes.forEach { route ->
@@ -48,6 +49,9 @@ class RouteCodecTest {
         assertNull(RouteCodec.decode("author|12|34"))
         assertNull(RouteCodec.decode("aboutdoc|../secret"))
         assertNull(RouteCodec.decode("viewer|150930584|-1"))
+        assertNull(RouteCodec.decode("mediapreview|onlyone"))
+        assertNull(RouteCodec.decode("mediapreview|ftp://example.com/a.jpg|tag"))
+        assertNull(RouteCodec.decode("mediapreview|https://example.com/a.jpg|bad/tag"))
         assertNull(RouteCodec.decode("userbookmarks|../secret"))
         assertNull(RouteCodec.decode("userbookmarks|1|2"))
         assertNull(RouteCodec.decode("tagbookmarks|2"))
@@ -72,7 +76,8 @@ class RouteTest {
             Route.History, Route.Bookmarks, Route.TagBookmarks(0), Route.About, Route.AboutDoc("ack"),
             Route.DeveloperOptions, Route.DevMockPage("author"),
             Route.Detail("illust", "1"), Route.Author("2"), Route.Series("illust", "3", "4"),
-            Route.Reader("5"), Route.Viewer("6", 0), Route.SearchResults("q", "tag"),
+            Route.Reader("5"), Route.Viewer("6", 0), Route.MediaPreview("https://example.com/a.jpg", "avatar"),
+            Route.SearchResults("q", "tag"),
             Route.UserBookmarks("7"),
         )
         pages.forEach { assertTrue(Route.isPage(it)); assertFalse(Route.isTab(it)) }
