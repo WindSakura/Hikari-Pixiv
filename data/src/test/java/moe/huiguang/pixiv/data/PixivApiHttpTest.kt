@@ -1061,20 +1061,18 @@ class PixivApiHttpTest {
 
             // Novel series fallback when webview omits seriesNavigation: paginates /v1/novel/series and populates prev/next.
             val novelFallback = api.novel("702")
-            val fallbackSeries = novelFallback?.series
-            assertNotNull(fallbackSeries)
-            assertEquals(2, fallbackSeries!!.order)
-            assertEquals("701", fallbackSeries.prev?.id)
-            assertEquals("703", fallbackSeries.next?.id)
+            assertNotNull(novelFallback?.series)
+            assertEquals(2, novelFallback!!.series!!.order)
+            assertEquals("701", novelFallback.series!!.prev?.id)
+            assertEquals("703", novelFallback.series!!.next?.id)
             assertEquals(listOf("701", "702", "703"), api.novelSeriesAllEpisodes("800").map { it.id })
 
             // Novel webview swapped prev/next normalization: ensures prev has order < current < next.
             val novelSwapped = api.novel("704")
-            val swappedSeries = novelSwapped?.series
-            assertNotNull(swappedSeries)
-            assertEquals(4, swappedSeries!!.order)
-            assertEquals("703", swappedSeries.prev?.id)
-            assertEquals("705", swappedSeries.next?.id)
+            assertNotNull(novelSwapped?.series)
+            assertEquals(4, novelSwapped!!.series!!.order)
+            assertEquals("703", novelSwapped.series!!.prev?.id)
+            assertEquals("705", novelSwapped.series!!.next?.id)
         } finally {
             SessionHolder.accessToken = null
             SessionHolder.refreshToken = null
@@ -1364,6 +1362,30 @@ class PixivApiHttpTest {
             appServer.stop(0)
             appPool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `cookie host allowlist permits only canonical pixiv web hosts while embed pixiv net remains allowed without cookies`() {
+        val client = PixivApi(baseUrl = "https://www.pixiv.net")
+        val wwwReq = Request.Builder().url("https://www.pixiv.net/artworks/1").build()
+        val touchReq = Request.Builder().url("https://touch.pixiv.net/artworks/1").build()
+        val apexReq = Request.Builder().url("https://pixiv.net/artworks/1").build()
+        val cleartextReq = Request.Builder().url("http://www.pixiv.net/artworks/1").build()
+        val embedReq = Request.Builder().url("https://embed.pixiv.net/pixivision/zh/a/1/ogimage.jpg").build()
+        val pximgReq = Request.Builder().url("https://i.pximg.net/img-original/1.jpg").build()
+        val evilReq = Request.Builder().url("https://evil.example/steal").build()
+
+        assertTrue(client.isCookieAllowed(wwwReq))
+        assertTrue(client.isCookieAllowed(touchReq))
+        assertTrue(client.isCookieAllowed(apexReq))
+        assertFalse(client.isCookieAllowed(cleartextReq))
+        assertFalse(client.isCookieAllowed(embedReq))
+        assertFalse(client.isCookieAllowed(pximgReq))
+        assertFalse(client.isCookieAllowed(evilReq))
+
+        assertTrue(client.isAllowedPixivHost(embedReq))
+        assertTrue(client.isAllowedPixivHost(pximgReq))
+        assertFalse(client.isAllowedPixivHost(evilReq))
     }
 
     private companion object {

@@ -61,9 +61,9 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
-import com.itos.coui.progressbar.ConicGlowProgressBar
-import com.itos.coui.progressbar.CouiConicProgressDefaults
 import com.itos.coui.progressbar.CouiConicProgressRenderer
+import com.itos.coui.progressbar.CouiProgressBarDefaults
+import com.itos.coui.progressbar.ProgressBar
 import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
@@ -372,8 +372,8 @@ private fun CurrentDownloadCard(
 ) {
     val colors = CouiPageDefaults.themeColors()
     val accent = CouiTheme.colorSchemeFor(dark).controlAccent
-    val progressTrackColor = CouiConicProgressDefaults.trackColor(dark = dark)
-    val progressTextColor = CouiConicProgressDefaults.textColor(dark = dark)
+    val progressTrackColor = CouiProgressBarDefaults.trackColor(dark = dark)
+    val progressTextColor = CouiProgressBarDefaults.textColor(dark = dark)
     val renderer = remember { runCatching { CouiConicProgressRenderer() }.getOrNull() }
     val status = task?.status
     val isDownloading = status == DownloadTaskStatus.DOWNLOADING
@@ -492,17 +492,20 @@ private fun CurrentDownloadCard(
 
         // Direct theme-aware progress bar: conic light cone only displays in dark mode
         if (renderer != null) {
-            ConicGlowProgressBar(
+            ProgressBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(26.dp),
                 progress = progress,
                 playing = isDownloading && dark,
                 onSeek = null,
+                showConicLight = isDownloading && dark,
+                expandBackgroundOnPress = false,
                 renderer = renderer,
+                dark = dark,
                 color = accent,
                 trackColor = progressTrackColor,
-                textStyle = CouiConicProgressDefaults.textStyle(progressTextColor),
+                textStyle = CouiProgressBarDefaults.textStyle(progressTextColor),
                 elapsedText = { countText },
                 durationText = speedText,
             )

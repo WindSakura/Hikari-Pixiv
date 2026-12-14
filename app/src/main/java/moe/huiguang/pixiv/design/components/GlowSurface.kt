@@ -2,6 +2,8 @@ package moe.huiguang.pixiv.design.components
 
 import android.graphics.BlendMode
 import android.util.LruCache
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.chip.CouiChipTabDefaults
 import com.itos.coui.effect.CouiFloatingRenderer
@@ -113,6 +116,8 @@ fun GlowSurface(
     colored: Color? = null,
     /** Optional tinted border / caustic accent for light pastel surfaces (avoids white rim on pastel fills). */
     contourColor: Color? = null,
+    /** Disables outer elevation/caustic drop shadows while preserving surface material and contour. */
+    disableShadow: Boolean = false,
     /** Uses COUI's unselected ChipTab shadow preset (no outer shadow) for dense tag groups. */
     chipTabShadow: Boolean = false,
     interactive: Boolean = true,
@@ -147,6 +152,7 @@ fun GlowSurface(
             toolbarMaterial = toolbarMaterial,
             segmentMaterial = segmentMaterial,
             chipTabShadow = chipTabShadow,
+            disableShadow = disableShadow,
             coloredArgb = colored?.toArgb() ?: 0,
             hasColored = colored != null,
             contourColorArgb = contourColor?.toArgb() ?: 0,
@@ -165,6 +171,61 @@ fun GlowSurface(
     }
     var capturedChrome by remember(staticKey) {
         mutableStateOf(staticKey?.let { StaticGlowChromeCache.get(it) })
+    }
+    // Crossfade cached glass+caustic chrome bitmaps when a staticSurface chip changes visual
+    // state (e.g., unselected -> selected/followed) so full COUI glow and rims never vanish.
+    val visualSignature = if (staticSurface) {
+        remember(
+            dark,
+            whiteMaterial,
+            toolbarMaterial,
+            segmentMaterial,
+            chipTabShadow,
+            disableShadow,
+            colored,
+            contourColor,
+        ) {
+            listOf(
+                dark,
+                whiteMaterial,
+                toolbarMaterial,
+                segmentMaterial,
+                chipTabShadow,
+                disableShadow,
+                colored?.toArgb(),
+                contourColor?.toArgb(),
+            )
+        }
+    } else {
+        null
+    }
+    var lastSettledChrome by remember { mutableStateOf<CachedStaticGlowChrome?>(null) }
+    var lastSettledSignature by remember { mutableStateOf(visualSignature) }
+    var outgoingChrome by remember { mutableStateOf<CachedStaticGlowChrome?>(null) }
+    val chromeTransition = remember { Animatable(1f) }
+    if (staticSurface && visualSignature != lastSettledSignature) {
+        outgoingChrome = lastSettledChrome
+        lastSettledSignature = visualSignature
+    }
+    if (staticSurface && capturedChrome != null) {
+        lastSettledChrome = capturedChrome
+    }
+    if (staticSurface) {
+        LaunchedEffect(visualSignature) {
+            if (outgoingChrome != null) {
+                chromeTransition.snapTo(0f)
+                chromeTransition.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 1f,
+                        stiffness = ((2.0 * PI / 0.2) * (2.0 * PI / 0.2)).toFloat(),
+                    ),
+                )
+                outgoingChrome = null
+            } else {
+                chromeTransition.snapTo(1f)
+            }
+        }
     }
 
     val motion = rememberCouiTouchMotion(interactive)
@@ -217,6 +278,27 @@ fun GlowSurface(
     // Fast path for static chrome cache hits: skip material/shadow allocations and scroll-frame coordinate walks.
     val cachedEntry = if (staticSurface) capturedChrome else null
     if (staticSurface && cachedEntry != null) {
+        val activeOutgoing = outgoingChrome
+        val transitionT = chromeTransition.value.coerceIn(0f, 1f)
+        val chromeDrawModifier = Modifier.drawBehind {
+            if (activeOutgoing != null && transitionT < 1f) {
+                val outAlpha = ((1f - transitionT) * 1.4f).coerceIn(0f, 1f)
+                if (outAlpha > 0f) {
+                    drawImage(
+                        activeOutgoing.bitmap,
+                        dstOffset = IntOffset(-activeOutgoing.padH, -activeOutgoing.padTop),
+                        alpha = outAlpha,
+                    )
+                }
+                drawImage(
+                    cachedEntry.bitmap,
+                    dstOffset = IntOffset(-cachedEntry.padH, -cachedEntry.padTop),
+                    alpha = transitionT,
+                )
+            } else {
+                drawImage(cachedEntry.bitmap, dstOffset = IntOffset(-cachedEntry.padH, -cachedEntry.padTop))
+            }
+        }
         if (fixedSizePx != null) {
             Box(modifier) {
                 GlowInteractiveBox(
@@ -233,9 +315,7 @@ fun GlowSurface(
                     drawSpotlight = drawSpotlight,
                     feedback = feedback,
                     clickModifier = clickModifier,
-                    chromeModifier = Modifier.drawBehind {
-                        drawImage(cachedEntry.bitmap, dstOffset = IntOffset(-cachedEntry.padH, -cachedEntry.padTop))
-                    },
+                    chromeModifier = chromeDrawModifier,
                     contentAlignment = contentAlignment,
                     content = content,
                 )
@@ -256,9 +336,7 @@ fun GlowSurface(
                     drawSpotlight = drawSpotlight,
                     feedback = feedback,
                     clickModifier = clickModifier,
-                    chromeModifier = Modifier.drawBehind {
-                        drawImage(cachedEntry.bitmap, dstOffset = IntOffset(-cachedEntry.padH, -cachedEntry.padTop))
-                    },
+                    chromeModifier = chromeDrawModifier,
                     contentAlignment = contentAlignment,
                     content = content,
                 )
@@ -339,8 +417,15 @@ fun GlowSurface(
             }
         }
     }
-    val shadow = remember(dark, capsule, search, colored, contourColor, chipTabShadow, density, contour, toolbarMaterial, toolbarStyle, actionGlassStyle) {
-        if (toolbarStyle != null) {
+    val shadow = remember(dark, capsule, search, colored, contourColor, chipTabShadow, disableShadow, density, contour, toolbarMaterial, toolbarStyle, actionGlassStyle) {
+        if (disableShadow) {
+            CouiChipTabDefaults.shadow(
+                dark = dark,
+                density = density.density,
+                checkedFraction = 0f,
+                caustic = false,
+            )
+        } else if (toolbarStyle != null) {
             if (capsule) toolbarStyle.shadow else checkNotNull(actionGlassStyle).shadow
         } else if (colored != null) {
             CouiFabDefaults.shadow(contourColor ?: colored, density.density, contour)
@@ -412,13 +497,34 @@ fun GlowSurface(
                 val capHeightDp = with(density) { capH.toDp() }
                 val boxWidthDp = with(density) { bounds.width.toDp() }
                 val boxHeightDp = with(density) { bounds.height.toDp() }
+                val activeOutgoing = outgoingChrome
+                val transitionT = chromeTransition.value.coerceIn(0f, 1f)
                 Layout(
                     modifier = Modifier
+                        .then(
+                            if (activeOutgoing != null && transitionT < 1f) {
+                                Modifier.drawBehind {
+                                    val outAlpha = ((1f - transitionT) * 1.4f).coerceIn(0f, 1f)
+                                    if (outAlpha > 0f) {
+                                        drawImage(
+                                            activeOutgoing.bitmap,
+                                            dstOffset = IntOffset(-activeOutgoing.padH, -activeOutgoing.padTop),
+                                            alpha = outAlpha,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
                         .graphicsLayer {
                             translationX = motion.translationX.value
                             translationY = motion.translationY.value
                             scaleX = motion.scaleX.value + press.scale.value - 1f
                             scaleY = motion.scaleY.value + press.scale.value - 1f
+                            if (activeOutgoing != null && transitionT < 1f) {
+                                alpha = transitionT.coerceAtLeast(0.01f)
+                            }
                         },
                     content = {
                         Box(
@@ -488,6 +594,7 @@ fun GlowSurface(
                     Modifier
                         .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
                         .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
+                        .clip(shape)
                         .then(borderModifier)
                         .then(clickModifier),
                     contentAlignment = contentAlignment,
@@ -625,6 +732,7 @@ private data class StaticGlowKey(
     val toolbarMaterial: Boolean,
     val segmentMaterial: Boolean,
     val chipTabShadow: Boolean,
+    val disableShadow: Boolean,
     val coloredArgb: Int,
     val hasColored: Boolean,
     val contourColorArgb: Int,

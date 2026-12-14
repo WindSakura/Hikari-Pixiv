@@ -10,7 +10,9 @@ import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.RankingMode
 import moe.huiguang.pixiv.data.model.RecommendFilterConfig
 import moe.huiguang.pixiv.data.model.RecommendQualityLevel
+import moe.huiguang.pixiv.data.model.SearchAiFilter
 import moe.huiguang.pixiv.data.model.SearchCategory
+import moe.huiguang.pixiv.data.model.SearchDateRange
 import moe.huiguang.pixiv.data.model.SearchHistoryEntry
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.model.SearchRatingFilter
@@ -284,6 +286,9 @@ data class SettingsState(
     val homeNovelLayout: HomeDisplayLayout = HomeDisplayLayout.WATERFALL,
     val searchSortOrder: SearchSortOrder = SearchSortOrder.NEWEST,
     val searchRatingFilter: SearchRatingFilter = SearchRatingFilter.ALL,
+    val searchDateRange: SearchDateRange = SearchDateRange.ALL,
+    val searchAiFilter: SearchAiFilter = SearchAiFilter.ALL,
+    val searchMinBookmarks: Int = 0,
     val searchHistoryFilter: Int = 0,
     val historyFilter: Int = 0,
     val downloadHistoryFilter: Int = 0,
@@ -878,6 +883,22 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(searchRatingFilter = rating)
     }
 
+    fun setSearchDateRange(range: SearchDateRange) {
+        store.putString(KEY_SEARCH_DATE_RANGE, range.name)
+        _state.value = _state.value.copy(searchDateRange = range)
+    }
+
+    fun setSearchAiFilter(filter: SearchAiFilter) {
+        store.putString(KEY_SEARCH_AI_FILTER, filter.name)
+        _state.value = _state.value.copy(searchAiFilter = filter)
+    }
+
+    fun setSearchMinBookmarks(minBookmarks: Int) {
+        val safe = minBookmarks.coerceAtLeast(0)
+        store.putString(KEY_SEARCH_MIN_BOOKMARKS, safe.toString())
+        _state.value = _state.value.copy(searchMinBookmarks = safe)
+    }
+
     fun setSearchHistoryFilter(filter: Int) {
         val safe = filter.coerceIn(0, 3)
         store.putString(KEY_SEARCH_HISTORY_FILTER, safe.toString())
@@ -1422,6 +1443,13 @@ class SettingsStore(private val store: KeyValueStore) {
             searchRatingFilter = store.getString(KEY_SEARCH_RATING_FILTER)
                 ?.let { raw -> SearchRatingFilter.entries.firstOrNull { it.name == raw } }
                 ?: SearchRatingFilter.ALL,
+            searchDateRange = store.getString(KEY_SEARCH_DATE_RANGE)
+                ?.let { raw -> SearchDateRange.entries.firstOrNull { it.name == raw } }
+                ?: SearchDateRange.ALL,
+            searchAiFilter = store.getString(KEY_SEARCH_AI_FILTER)
+                ?.let { raw -> SearchAiFilter.entries.firstOrNull { it.name == raw } }
+                ?: SearchAiFilter.ALL,
+            searchMinBookmarks = readInt(KEY_SEARCH_MIN_BOOKMARKS, 0).coerceAtLeast(0),
             searchHistoryFilter = readInt(KEY_SEARCH_HISTORY_FILTER, 0).coerceIn(0, 3),
             historyFilter = readInt(KEY_HISTORY_FILTER, 0).coerceIn(0, 3),
             downloadHistoryFilter = readInt(KEY_DOWNLOAD_HISTORY_FILTER, 0).coerceIn(0, 2),
@@ -1799,6 +1827,9 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_HOME_NOVEL_LAYOUT = "home_novel_layout"
         private const val KEY_SEARCH_SORT_ORDER = "search_sort_order"
         private const val KEY_SEARCH_RATING_FILTER = "search_rating_filter"
+        private const val KEY_SEARCH_DATE_RANGE = "search_date_range"
+        private const val KEY_SEARCH_AI_FILTER = "search_ai_filter"
+        private const val KEY_SEARCH_MIN_BOOKMARKS = "search_min_bookmarks"
         private const val KEY_SEARCH_HISTORY_FILTER = "search_history_filter"
         private const val KEY_HISTORY_FILTER = "history_filter"
         private const val KEY_DOWNLOAD_HISTORY_FILTER = "download_history_filter"

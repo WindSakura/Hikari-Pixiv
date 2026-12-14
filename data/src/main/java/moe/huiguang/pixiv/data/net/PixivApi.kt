@@ -38,24 +38,28 @@ import moe.huiguang.pixiv.data.model.PixivisionDetail
 import moe.huiguang.pixiv.data.model.PixivisionSummary
 import moe.huiguang.pixiv.data.model.RankingMode
 import moe.huiguang.pixiv.data.model.RelatedIllustsPage
+import moe.huiguang.pixiv.data.model.SearchAiFilter
 import moe.huiguang.pixiv.data.model.SearchCategory
+import moe.huiguang.pixiv.data.model.SearchDateRange
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.model.SearchPageResult
 import moe.huiguang.pixiv.data.model.SearchRatingFilter
 import moe.huiguang.pixiv.data.model.SearchSortOrder
+import moe.huiguang.pixiv.data.model.SearchStreamPage
 import moe.huiguang.pixiv.data.model.SeriesContent
 import moe.huiguang.pixiv.data.model.SeriesLink
 import moe.huiguang.pixiv.data.model.SeriesNav
 import moe.huiguang.pixiv.data.model.TagMetadata
+import moe.huiguang.pixiv.data.model.TagSuggestion
 import moe.huiguang.pixiv.data.model.TrendingTagItem
 import moe.huiguang.pixiv.data.model.UserProfile
 import moe.huiguang.pixiv.data.model.WatchedSeriesUpdate
 import moe.huiguang.pixiv.data.model.UserSearchItem
 import moe.huiguang.pixiv.data.model.UserSearchResult
-import moe.huiguang.pixiv.data.model.uncropThumb
 import moe.huiguang.pixiv.data.model.parseSeriesNav
 import moe.huiguang.pixiv.data.model.uncropThumb
+import moe.huiguang.pixiv.data.search.MultiTagQuery
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -147,6 +151,10 @@ class PixivApi(
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
         private const val SERIES_CACHE_MAX = 12
+        private const val AUTOCOMPLETE_CACHE_MAX = 64
+        private const val AUTOCOMPLETE_CACHE_TTL_MS = 60_000L
+        private const val TAG_COVER_CACHE_MAX = 128
+        private const val TAG_COVER_CACHE_TTL_MS = 600_000L
         private const val RETRY_DELAY_MS = 700L
     }
 
@@ -176,14 +184,14 @@ class PixivApi(
         return allowAppApiLoopback && appApiBaseHost != null && host == appApiBaseHost
     }
 
-    private fun isPixivCookieHost(host: String): Boolean =
-        !isAppApiOrOAuthHostName(host) &&
-            (host == "pixiv.net" || host.endsWith(".pixiv.net"))
+    internal fun isPixivCookieHost(host: String): Boolean =
+        host == "pixiv.net" || host == "www.pixiv.net" || host == "touch.pixiv.net"
 
-    private fun isAllowedPixivHost(request: Request): Boolean {
+    internal fun isAllowedPixivHost(request: Request): Boolean {
         val host = request.url.host.lowercase()
         if (isAppApiOrOAuthHostName(host)) return false
         if (isPixivCookieHost(host) ||
+            host == "embed.pixiv.net" ||
             host == "pximg.net" || host.endsWith(".pximg.net") ||
             host == "pixivision.net" || host.endsWith(".pixivision.net")
         ) {
@@ -208,7 +216,7 @@ class PixivApi(
         return isConfiguredLoopbackHost(request)
     }
 
-    private fun isCookieAllowed(request: Request): Boolean {
+    internal fun isCookieAllowed(request: Request): Boolean {
         if (isAppApiHost(request)) return false
         val host = request.url.host.lowercase()
         if (isPixivCookieHost(host)) {
@@ -2301,6 +2309,9 @@ class PixivApi(
         limit: Int = 30,
         order: SearchSortOrder = SearchSortOrder.NEWEST,
         rating: SearchRatingFilter = SearchRatingFilter.ALL,
+        dateRange: SearchDateRange = SearchDateRange.ALL,
+        aiFilter: SearchAiFilter = SearchAiFilter.ALL,
+        minBookmarks: Int = 0,
     ): List<SearchItem> = searchPage(
         word = word,
         mode = mode,
@@ -2308,7 +2319,211 @@ class PixivApi(
         limit = limit,
         order = order,
         rating = rating,
+        dateRange = dateRange,
+        aiFilter = aiFilter,
+        minBookmarks = minBookmarks,
     ).items
+
+    /**
+     * Searches artworks (illustrations and/or manga) as an independent stream.
+     * [SearchStreamPage.hasMore] tracks upstream page availability regardless of
+     * client-side rating or content filtering.
+     */
+    suspend fun searchArtworksPage(
+        word: String,
+        mode: SearchMode,
+        page: Int = 1,
+        limit: Int = 60,
+        order: SearchSortOrder = SearchSortOrder.NEWEST,
+        rating: SearchRatingFilter = SearchRatingFilter.ALL,
+        dateRange: SearchDateRange = SearchDateRange.ALL,
+        category: SearchCategory? = null,
+        aiFilter: SearchAiFilter = SearchAiFilter.ALL,
+        minBookmarks: Int = 0,
+    ): SearchStreamPage = withContext(Dispatchers.IO) {
+        if (word.isBlank()) return@withContext SearchStreamPage(emptyList(), hasMore = false, nextPage = page)
+        if (useAppApi()) {
+            return@withContext appApi.searchArtworksPage(
+                word = word,
+                mode = mode,
+                page = page,
+                limit = limit,
+                order = order,
+                rating = rating,
+                dateRange = dateRange,
+                category = category,
+                aiFilter = aiFilter,
+                minBookmarks = minBookmarks,
+            )
+        }
+        val (endpointSection, sectionKey, typeParam) = when (category) {
+            SearchCategory.ILLUST -> Triple("illustrations", "illust", "illust")
+            SearchCategory.MANGA -> Triple("manga", "manga", "manga")
+            else -> Triple("artworks", "illustManga", "all")
+        }
+        val queryWord = if (mode == SearchMode.TAG && minBookmarks > 0) {
+            MultiTagQuery.appendBookmarkTierTag(word, minBookmarks)
+        } else {
+            word
+        }
+        val (code, body) = getJson(
+            url = buildWebSearchUrl(
+                section = endpointSection,
+                word = queryWord,
+                mode = mode,
+                page = page,
+                order = order,
+                rating = rating,
+                dateRange = dateRange,
+                extraQuery = "&type=$typeParam",
+                aiFilter = aiFilter,
+            ),
+            userAgent = DESKTOP_UA,
+        )
+        if (code == 429) throw PixivException("HTTP 429", 429)
+        if ((code == 400 || code == 403) && order == SearchSortOrder.POPULAR) {
+            if (page > 1) return@withContext SearchStreamPage(emptyList(), hasMore = false, nextPage = page + 1)
+            val (fbCode, fbBody) = getJson(
+                url = buildWebSearchUrl(
+                    section = endpointSection,
+                    word = queryWord,
+                    mode = mode,
+                    page = 1,
+                    order = SearchSortOrder.NEWEST,
+                    rating = rating,
+                    dateRange = dateRange,
+                    extraQuery = "&type=$typeParam",
+                    aiFilter = aiFilter,
+                ),
+                userAgent = DESKTOP_UA,
+            )
+            if (fbCode == 429) throw PixivException("HTTP 429", 429)
+            if (fbCode != 200) throw PixivException("HTTP $fbCode", fbCode)
+            val (items, _) = parseWebSearchStream(
+                body = fbBody,
+                sectionKey = sectionKey,
+                fallbackSectionKey = "illustManga",
+                page = 1,
+                limit = limit,
+                novel = false,
+            )
+            val filtered = filterWebSearchItems(
+                items = items.filter {
+                    when (category) {
+                        SearchCategory.ILLUST -> it.category == SearchCategory.ILLUST
+                        SearchCategory.MANGA -> it.category == SearchCategory.MANGA
+                        else -> true
+                    }
+                },
+                aiFilter = aiFilter,
+                minBookmarks = minBookmarks,
+            )
+            return@withContext SearchStreamPage(
+                items = filtered,
+                hasMore = false,
+                nextPage = 2,
+                rawCount = items.size,
+            )
+        }
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val (items, hasMore) = parseWebSearchStream(
+            body = body,
+            sectionKey = sectionKey,
+            fallbackSectionKey = "illustManga",
+            page = page,
+            limit = limit,
+            novel = false,
+        )
+        val byCategory = when (category) {
+            SearchCategory.ILLUST -> items.filter { it.category == SearchCategory.ILLUST }
+            SearchCategory.MANGA -> items.filter { it.category == SearchCategory.MANGA }
+            else -> items
+        }
+        val filtered = filterWebSearchItems(byCategory, aiFilter, minBookmarks)
+        SearchStreamPage(items = filtered, hasMore = hasMore, nextPage = page + 1, rawCount = items.size)
+    }
+
+    /**
+     * Searches novels as an independent stream.
+     */
+    suspend fun searchNovelsPage(
+        word: String,
+        mode: SearchMode,
+        page: Int = 1,
+        limit: Int = 60,
+        order: SearchSortOrder = SearchSortOrder.NEWEST,
+        rating: SearchRatingFilter = SearchRatingFilter.ALL,
+        dateRange: SearchDateRange = SearchDateRange.ALL,
+        aiFilter: SearchAiFilter = SearchAiFilter.ALL,
+        minBookmarks: Int = 0,
+    ): SearchStreamPage = withContext(Dispatchers.IO) {
+        if (word.isBlank()) return@withContext SearchStreamPage(emptyList(), hasMore = false, nextPage = page)
+        if (useAppApi()) {
+            return@withContext appApi.searchNovelsPage(
+                word = word,
+                mode = mode,
+                page = page,
+                limit = limit,
+                order = order,
+                rating = rating,
+                dateRange = dateRange,
+                aiFilter = aiFilter,
+                minBookmarks = minBookmarks,
+            )
+        }
+        val queryWord = if (mode == SearchMode.TAG && minBookmarks > 0) {
+            MultiTagQuery.appendBookmarkTierTag(word, minBookmarks)
+        } else {
+            word
+        }
+        val (code, body) = getJson(
+            url = buildWebSearchUrl(
+                section = "novels",
+                word = queryWord,
+                mode = mode,
+                page = page,
+                order = order,
+                rating = rating,
+                dateRange = dateRange,
+                aiFilter = aiFilter,
+            ),
+            userAgent = DESKTOP_UA,
+        )
+        if (code == 429) throw PixivException("HTTP 429", 429)
+        if ((code == 400 || code == 403) && order == SearchSortOrder.POPULAR) {
+            if (page > 1) return@withContext SearchStreamPage(emptyList(), hasMore = false, nextPage = page + 1)
+            val (fbCode, fbBody) = getJson(
+                url = buildWebSearchUrl(
+                    section = "novels",
+                    word = queryWord,
+                    mode = mode,
+                    page = 1,
+                    order = SearchSortOrder.NEWEST,
+                    rating = rating,
+                    dateRange = dateRange,
+                    aiFilter = aiFilter,
+                ),
+                userAgent = DESKTOP_UA,
+            )
+            if (fbCode == 429) throw PixivException("HTTP 429", 429)
+            if (fbCode != 200) throw PixivException("HTTP $fbCode", fbCode)
+            val (items, _) = parseWebSearchStream(fbBody, sectionKey = "novel", page = 1, limit = limit, novel = true)
+            return@withContext SearchStreamPage(
+                items = filterWebSearchItems(items, aiFilter, minBookmarks),
+                hasMore = false,
+                nextPage = 2,
+                rawCount = items.size,
+            )
+        }
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val (items, hasMore) = parseWebSearchStream(body, sectionKey = "novel", page = page, limit = limit, novel = true)
+        SearchStreamPage(
+            items = filterWebSearchItems(items, aiFilter, minBookmarks),
+            hasMore = hasMore,
+            nextPage = page + 1,
+            rawCount = items.size,
+        )
+    }
 
     suspend fun searchPage(
         word: String,
@@ -2317,36 +2532,55 @@ class PixivApi(
         limit: Int = 30,
         order: SearchSortOrder = SearchSortOrder.NEWEST,
         rating: SearchRatingFilter = SearchRatingFilter.ALL,
+        dateRange: SearchDateRange = SearchDateRange.ALL,
+        aiFilter: SearchAiFilter = SearchAiFilter.ALL,
+        minBookmarks: Int = 0,
     ): SearchPageResult = withContext(Dispatchers.IO) {
         if (word.isBlank()) return@withContext SearchPageResult(emptyList())
         if (useAppApi()) {
             return@withContext if (mode == SearchMode.TAG && page == 1) {
                 coroutineScope {
-                    val itemsJob = async { appApi.searchPage(word, mode, page, limit, order, rating) }
+                    val itemsJob = async { appApi.searchPage(word, mode, page, limit, order, rating, dateRange, aiFilter, minBookmarks) }
                     val metaJob = async { runCatching { fetchWebTagMetadata(word, rating) }.getOrNull() }
                     val appResult = itemsJob.await()
                     appResult.copy(tagMetadata = metaJob.await())
                 }
             } else {
-                appApi.searchPage(word, mode, page, limit, order, rating)
+                appApi.searchPage(word, mode, page, limit, order, rating, dateRange, aiFilter, minBookmarks)
             }
         }
         val enc = URLEncoder.encode(word, "UTF-8")
         val pathEnc = enc.replace("+", "%20")
-        val sm = mode.sMode
-        val ord = order.apiOrder
-        val rMode = rating.apiMode
 
         val (artPair, novelPair, tagPair) = coroutineScope {
             val art = async {
                 getJson(
-                    url = "$baseUrl/ajax/search/artworks/$pathEnc?word=$enc&order=$ord&mode=$rMode&p=$page&s_mode=$sm&type=all&lang=en",
+                    url = buildWebSearchUrl(
+                        section = "artworks",
+                        word = word,
+                        mode = mode,
+                        page = page,
+                        order = order,
+                        rating = rating,
+                        dateRange = dateRange,
+                        extraQuery = "&type=all",
+                        aiFilter = aiFilter,
+                    ),
                     userAgent = DESKTOP_UA,
                 )
             }
             val novel = async {
                 getJson(
-                    url = "$baseUrl/ajax/search/novels/$pathEnc?word=$enc&order=$ord&mode=$rMode&p=$page&s_mode=$sm&lang=en",
+                    url = buildWebSearchUrl(
+                        section = "novels",
+                        word = word,
+                        mode = mode,
+                        page = page,
+                        order = order,
+                        rating = rating,
+                        dateRange = dateRange,
+                        aiFilter = aiFilter,
+                    ),
                     userAgent = DESKTOP_UA,
                 )
             }
@@ -2384,7 +2618,312 @@ class PixivApi(
         } else {
             null
         }
-        SearchPageResult(items = items, tagMetadata = tagMeta)
+        SearchPageResult(
+            items = filterWebSearchItems(items, aiFilter, minBookmarks),
+            tagMetadata = tagMeta,
+        )
+    }
+
+    /**
+     * Fetches tag autocomplete candidates for [word], skipping numeric PIDs and URLs
+     * and memoizing recent queries for 60s to prevent rate-limit bursts while typing.
+     */
+    suspend fun searchTagAutocomplete(
+        word: String,
+        limit: Int = 10,
+    ): List<TagSuggestion> = withContext(Dispatchers.IO) {
+        val trimmed = word.trim()
+        if (trimmed.isEmpty() || limit <= 0 || shouldSkipAutocomplete(trimmed)) {
+            return@withContext emptyList()
+        }
+        val usingApp = useAppApi()
+        val cacheKey = "${if (usingApp) "app" else "web"}|${trimmed.lowercase()}|$limit"
+        val now = clockMillis()
+        synchronized(autocompleteCache) {
+            autocompleteCache[cacheKey]?.takeIf { now < it.expiresAtMs }?.let {
+                return@withContext it.items
+            }
+        }
+        val items = if (usingApp) {
+            appApi.searchTagAutocomplete(trimmed, limit)
+        } else {
+            fetchWebTagAutocomplete(trimmed, limit)
+        }
+        synchronized(autocompleteCache) {
+            autocompleteCache[cacheKey] = CachedAutocompleteEntry(
+                items = items,
+                expiresAtMs = clockMillis() + AUTOCOMPLETE_CACHE_TTL_MS,
+            )
+        }
+        items
+    }
+
+    /**
+     * Fetches tag preview metadata for smart-autocomplete cards:
+     * resolves Pixiv's official preset tag cover (`pixpedia.image` / `popular`) first,
+     * falling back to the first safe artwork thumbnail when absent, plus total work counts.
+     */
+    suspend fun tagSuggestionPreview(
+        word: String,
+        rating: SearchRatingFilter = SearchRatingFilter.SAFE,
+    ): TagMetadata? = withContext(Dispatchers.IO) {
+        val trimmed = word.trim().trimStart('#')
+        if (trimmed.isEmpty() || shouldSkipAutocomplete(trimmed)) return@withContext null
+        val cacheKey = "${if (useAppApi()) "app" else "web"}|${rating.apiMode}|${trimmed.lowercase()}"
+        val now = clockMillis()
+        synchronized(tagSuggestionCache) {
+            tagSuggestionCache[cacheKey]?.takeIf { now < it.expiresAtMs }?.let { cached ->
+                return@withContext cached.metadata
+            }
+        }
+        val metadata = coroutineScope {
+            val enc = URLEncoder.encode(trimmed, "UTF-8")
+            val pathEnc = enc.replace("+", "%20")
+            val webRating = if (cookieProvider().isNullOrBlank()) "all" else rating.apiMode
+            val artJob = async {
+                runCatching {
+                    getJson(
+                        url = "$baseUrl/ajax/search/artworks/$pathEnc?word=$enc&order=date_d&mode=$webRating&p=1&s_mode=s_tag&type=all&lang=en",
+                        userAgent = DESKTOP_UA,
+                    )
+                }.getOrNull()
+            }
+            val novelJob = async {
+                runCatching {
+                    getJson(
+                        url = "$baseUrl/ajax/search/novels/$pathEnc?word=$enc&order=date_d&mode=$webRating&p=1&s_mode=s_tag&lang=en",
+                        userAgent = DESKTOP_UA,
+                    )
+                }.getOrNull()
+            }
+            val tagJob = async {
+                runCatching {
+                    getJson(
+                        url = "$baseUrl/ajax/search/tags/$pathEnc",
+                        userAgent = DESKTOP_UA,
+                    )
+                }.getOrNull()
+            }
+            val (artCode, artBody) = artJob.await() ?: (-1 to "")
+            val (novelCode, novelBody) = novelJob.await() ?: (-1 to "")
+            val tagPair = tagJob.await()
+            if (artCode == 429 || novelCode == 429 || tagPair?.first == 429) {
+                throw PixivException("HTTP 429", 429)
+            }
+            val webMeta = if (artCode == 200 || novelCode == 200 || tagPair?.first == 200) {
+                parseWebTagMetadata(
+                    word = trimmed,
+                    artCode = artCode,
+                    artBody = artBody,
+                    novelCode = novelCode,
+                    novelBody = novelBody,
+                    tagPair = tagPair,
+                    throwOnTagRateLimit = false,
+                )
+            } else {
+                null
+            }
+            val officialCover = webMeta?.officialCoverUrl?.takeIf { it.isNotBlank() }
+            val fallbackWorkCover = if (officialCover == null) {
+                val webFirst = if (artCode == 200) {
+                    parseArtworkSearch(artBody, limit = 1, sectionKey = "illustManga")
+                        .ifEmpty { parseArtworkSearch(artBody, limit = 1, sectionKey = "illust") }
+                        .firstOrNull { it.xRestrict == 0 && it.thumbUrl.isNotBlank() }
+                        ?.thumbUrl
+                } else {
+                    null
+                }
+                webFirst ?: if (useAppApi()) {
+                    appApi.searchArtworksPage(
+                        word = trimmed,
+                        mode = SearchMode.TAG,
+                        page = 1,
+                        limit = 1,
+                        order = SearchSortOrder.NEWEST,
+                        rating = SearchRatingFilter.SAFE,
+                        category = SearchCategory.ILLUST,
+                    ).items.firstOrNull { it.xRestrict == 0 && it.thumbUrl.isNotBlank() }?.thumbUrl
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+            val resolvedCover = officialCover ?: fallbackWorkCover
+            if (webMeta != null) {
+                webMeta.copy(officialCoverUrl = resolvedCover)
+            } else if (resolvedCover != null) {
+                TagMetadata(tag = trimmed, officialCoverUrl = resolvedCover)
+            } else {
+                null
+            }
+        }
+        synchronized(tagSuggestionCache) {
+            tagSuggestionCache[cacheKey] = CachedTagSuggestionEntry(
+                metadata = metadata,
+                expiresAtMs = clockMillis() + TAG_COVER_CACHE_TTL_MS,
+            )
+        }
+        metadata
+    }
+
+    /**
+     * Fetches a safe representative cover thumbnail URL for [word], caching hits
+     * and misses in memory to avoid repeating requests during typing.
+     */
+    suspend fun tagCoverPreview(word: String): String? = withContext(Dispatchers.IO) {
+        val trimmed = word.trim().trimStart('#')
+        if (trimmed.isEmpty() || shouldSkipAutocomplete(trimmed)) return@withContext null
+        val usingApp = useAppApi()
+        val cacheKey = "${if (usingApp) "app" else "web"}|${trimmed.lowercase()}"
+        val now = clockMillis()
+        synchronized(tagCoverCache) {
+            tagCoverCache[cacheKey]?.takeIf { now < it.expiresAtMs }?.let { cached ->
+                return@withContext cached.url.takeIf { it.isNotEmpty() }
+            }
+        }
+        val cover = if (usingApp) {
+            appApi.searchArtworksPage(
+                word = trimmed,
+                mode = SearchMode.TAG,
+                page = 1,
+                limit = 1,
+                order = SearchSortOrder.NEWEST,
+                rating = SearchRatingFilter.SAFE,
+                category = SearchCategory.ILLUST,
+            ).items.firstOrNull { it.xRestrict == 0 && it.thumbUrl.isNotBlank() }?.thumbUrl
+        } else {
+            val enc = URLEncoder.encode(trimmed, "UTF-8")
+            val pathEnc = enc.replace("+", "%20")
+            val (code, body) = getJson(
+                url = "$baseUrl/ajax/search/illustrations/$pathEnc?word=$enc&order=date_d&mode=safe&p=1&s_mode=s_tag&type=illust&lang=en",
+                userAgent = DESKTOP_UA,
+            )
+            if (code == 429) throw PixivException("HTTP 429", 429)
+            if (code == 200) {
+                parseTagOfficialCover(tagBody = null, artBody = body)
+                    ?: parseArtworkSearch(body, limit = 1, sectionKey = "illust")
+                        .ifEmpty { parseArtworkSearch(body, limit = 1, sectionKey = "illustManga") }
+                        .firstOrNull { it.xRestrict == 0 && it.thumbUrl.isNotBlank() }?.thumbUrl
+            } else {
+                null
+            }
+        }
+        synchronized(tagCoverCache) {
+            tagCoverCache[cacheKey] = CachedTagCoverEntry(
+                url = cover.orEmpty(),
+                expiresAtMs = clockMillis() + TAG_COVER_CACHE_TTL_MS,
+            )
+        }
+        cover
+    }
+
+    private fun shouldSkipAutocomplete(trimmed: String): Boolean {
+        if (trimmed.all { it in '0'..'9' }) return true
+        val lower = trimmed.lowercase()
+        return lower.startsWith("http://") ||
+            lower.startsWith("https://") ||
+            lower.startsWith("pixiv://") ||
+            lower.contains("pixiv.net") ||
+            lower.contains("pixiv.me") ||
+            lower.contains("pixivision.net")
+    }
+
+    private suspend fun fetchWebTagAutocomplete(word: String, limit: Int): List<TagSuggestion> {
+        val enc = URLEncoder.encode(word, "UTF-8")
+        val (code, body) = getJson(
+            url = "$baseUrl/rpc/cps.php?keyword=$enc&lang=zh",
+            userAgent = DESKTOP_UA,
+        )
+        if (code == 429) throw PixivException("HTTP 429", 429)
+        if (code != 200) return emptyList()
+        val candidates = runCatching { JSONObject(body).optJSONArray("candidates") }.getOrNull()
+            ?: return emptyList()
+        return buildList {
+            val seen = HashSet<String>()
+            for (i in 0 until candidates.length()) {
+                if (size >= limit) break
+                val obj = candidates.optJSONObject(i) ?: continue
+                val tag = obj.optString("tag_name").ifEmpty { obj.optString("name") }.trim()
+                if (tag.isEmpty() || !seen.add(tag.lowercase())) continue
+                val translation = obj.optString("tag_translation")
+                    .ifEmpty { obj.optString("translated_name") }
+                    .trim()
+                    .takeUnless { it.equals("null", ignoreCase = true) || it.equals(tag, ignoreCase = true) }
+                    .orEmpty()
+                add(TagSuggestion(tag = tag, translatedName = translation))
+            }
+        }
+    }
+
+    private fun buildWebSearchUrl(
+        section: String,
+        word: String,
+        mode: SearchMode,
+        page: Int,
+        order: SearchSortOrder,
+        rating: SearchRatingFilter,
+        dateRange: SearchDateRange,
+        extraQuery: String = "",
+        aiFilter: SearchAiFilter = SearchAiFilter.ALL,
+    ): String {
+        val enc = URLEncoder.encode(word, "UTF-8")
+        val pathEnc = enc.replace("+", "%20")
+        val (startDate, endDate) = dateRange.resolveDateBounds(clockMillis())
+        val dateParams = if (startDate != null && endDate != null) {
+            "&scd=$startDate&ecd=$endDate"
+        } else {
+            ""
+        }
+        val aiParam = if (aiFilter == SearchAiFilter.HIDE_AI) "&ai_type=1" else ""
+        return "$baseUrl/ajax/search/$section/$pathEnc?word=$enc&order=${order.apiOrder}" +
+            "&mode=${rating.apiMode}&p=$page&s_mode=${mode.sMode}$extraQuery&lang=en$dateParams$aiParam"
+    }
+
+    private fun filterWebSearchItems(
+        items: List<SearchItem>,
+        aiFilter: SearchAiFilter,
+        minBookmarks: Int,
+    ): List<SearchItem> {
+        if (aiFilter == SearchAiFilter.ALL && minBookmarks <= 0) return items
+        return items.filter { item ->
+            val aiOk = when (aiFilter) {
+                SearchAiFilter.ALL -> true
+                SearchAiFilter.ONLY_AI -> item.aiType == 2
+                SearchAiFilter.HIDE_AI -> item.aiType != 2
+            }
+            val bmkOk = minBookmarks <= 0 || item.bookmarkCount >= minBookmarks
+            aiOk && bmkOk
+        }
+    }
+
+    private fun parseWebSearchStream(
+        body: String,
+        sectionKey: String,
+        page: Int,
+        limit: Int,
+        novel: Boolean,
+        fallbackSectionKey: String? = null,
+    ): Pair<List<SearchItem>, Boolean> {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList<SearchItem>() to false
+        if (json.optBoolean("error")) return emptyList<SearchItem>() to false
+        val bodyObj = json.optJSONObject("body") ?: return emptyList<SearchItem>() to false
+        val resolvedKey = when {
+            bodyObj.optJSONObject(sectionKey) != null -> sectionKey
+            fallbackSectionKey != null && bodyObj.optJSONObject(fallbackSectionKey) != null -> fallbackSectionKey
+            else -> return emptyList<SearchItem>() to false
+        }
+        val sectionObj = bodyObj.optJSONObject(resolvedKey) ?: return emptyList<SearchItem>() to false
+        val data = sectionObj.optJSONArray("data")
+        val rawCount = data?.length() ?: 0
+        val total = sectionObj.optInt("total", 0)
+        val hasMore = when {
+            rawCount <= 0 -> false
+            total > 0 -> page * rawCount < total
+            else -> rawCount >= 30
+        }
+        val items = if (novel) parseNovelSearch(body, limit) else parseArtworkSearch(body, limit, resolvedKey)
+        return items to hasMore
     }
 
     /**
@@ -2542,6 +3081,36 @@ class PixivApi(
      * `prev`/`next`, which is sequential and therefore slow. Caching turns
      * re-entering a series from several seconds into instant.
      */
+    private data class CachedAutocompleteEntry(
+        val items: List<TagSuggestion>,
+        val expiresAtMs: Long,
+    )
+
+    private val autocompleteCache = object : LinkedHashMap<String, CachedAutocompleteEntry>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedAutocompleteEntry>?): Boolean =
+            size > AUTOCOMPLETE_CACHE_MAX
+    }
+
+    private data class CachedTagCoverEntry(
+        val url: String,
+        val expiresAtMs: Long,
+    )
+
+    private val tagCoverCache = object : LinkedHashMap<String, CachedTagCoverEntry>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedTagCoverEntry>?): Boolean =
+            size > TAG_COVER_CACHE_MAX
+    }
+
+    private data class CachedTagSuggestionEntry(
+        val metadata: TagMetadata?,
+        val expiresAtMs: Long,
+    )
+
+    private val tagSuggestionCache = object : LinkedHashMap<String, CachedTagSuggestionEntry>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedTagSuggestionEntry>?): Boolean =
+            size > TAG_COVER_CACHE_MAX
+    }
+
     private val seriesCache = LinkedHashMap<String, List<SeriesLink>>()
     private val seriesMetaCache = HashMap<String, NovelSeries>()
 
@@ -2860,14 +3429,21 @@ class PixivApi(
     fun clearSeriesCache() {
         synchronized(seriesCache) { seriesCache.clear() }
         synchronized(seriesMetaCache) { seriesMetaCache.clear() }
+        synchronized(autocompleteCache) { autocompleteCache.clear() }
+        synchronized(tagCoverCache) { tagCoverCache.clear() }
+        synchronized(tagSuggestionCache) { tagSuggestionCache.clear() }
         appApi.clearSessionCaches()
     }
 
-    private fun parseArtworkSearch(body: String, limit: Int): List<SearchItem> {
+    private fun parseArtworkSearch(
+        body: String,
+        limit: Int,
+        sectionKey: String = "illustManga",
+    ): List<SearchItem> {
         val json = JSONObject(body)
         if (json.optBoolean("error")) return emptyList()
         val data = json.optJSONObject("body")
-            ?.optJSONObject("illustManga")
+            ?.optJSONObject(sectionKey)
             ?.optJSONArray("data") ?: return emptyList()
 
         return buildList {
@@ -2905,6 +3481,7 @@ class PixivApi(
                         },
                         isBookmarked = !o.isNull("bookmarkData") || o.optBoolean("is_bookmarked", false),
                         createDate = o.optString("createDate"),
+                        userAvatarUrl = o.optString("profileImageUrl"),
                     ),
                 )
             }

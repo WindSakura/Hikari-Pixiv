@@ -9,13 +9,8 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -148,6 +143,8 @@ import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.net.isTimeoutThrowable
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
+import moe.huiguang.pixiv.design.components.FloatingArcLoadingSpinner
+import moe.huiguang.pixiv.design.components.computeArcSpinnerAngles
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
@@ -1319,76 +1316,19 @@ private fun ViewerLoadingSpinner(
     dark: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val description = stringResource(R.string.viewer_loading_original)
-    val transition = rememberInfiniteTransition(label = "viewerSpinner")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 1332, easing = LinearEasing)),
-        label = "spinnerPhase",
-    )
-    val strokeColor = if (dark) Color.White.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.85f)
-
-    GlowSurface(
+    FloatingArcLoadingSpinner(
         backdrop = backdrop,
         dark = dark,
-        modifier = modifier
-            .size(44.dp)
-            .semantics {
-                contentDescription = description
-                progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
-            },
-        shape = CouiTopAppBarButtonDefaults.circleShape,
-        cornerWeight = 2f,
-        preset = SpotlightPreset.OpaqueSmall2,
-        blurRadius = 20f,
-        whiteMaterial = !dark,
-        toolbarMaterial = dark,
-        interactive = false,
-        foregroundComposition = true,
-    ) {
-        Canvas(Modifier.size(26.dp)) {
-            val (startAngle, sweepAngle) = viewerSpinnerArc(phase)
-            val strokePx = 2.2.dp.toPx()
-            val inset = strokePx / 2f
-            drawArc(
-                color = strokeColor,
-                startAngle = startAngle,
-                sweepAngle = sweepAngle,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = Size(size.width - strokePx, size.height - strokePx),
-                style = Stroke(width = strokePx, cap = StrokeCap.Round),
-            )
-        }
-    }
+        contentDescription = stringResource(R.string.viewer_loading_original),
+        modifier = modifier,
+    )
 }
-
-private val SpinnerEasing = CubicBezierEasing(0.35f, 0f, 0.25f, 1f)
 
 /**
  * Computes (startAngle, sweepAngle) over a normalized [0f, 1f] cycle so that both
  * angle (modulo 360) and arc length wrap smoothly with zero end-of-cycle jump.
  */
-internal fun viewerSpinnerArc(phase: Float): Pair<Float, Float> {
-    val p = phase.coerceIn(0f, 1f)
-    val minSweep = 48f
-    val sweepDelta = 216f
-    val headAdvance: Float
-    val tailAdvance: Float
-    if (p < 0.5f) {
-        headAdvance = SpinnerEasing.transform(p * 2f) * sweepDelta
-        tailAdvance = 0f
-    } else {
-        headAdvance = sweepDelta
-        tailAdvance = SpinnerEasing.transform((p - 0.5f) * 2f) * sweepDelta
-    }
-    // 720 - sweepDelta ensures total start-angle travel across one full cycle is exact 720 deg.
-    val baseRotation = p * (720f - sweepDelta)
-    val startAngle = -90f + baseRotation + tailAdvance
-    val sweepAngle = minSweep + (headAdvance - tailAdvance)
-    return startAngle to sweepAngle
-}
+internal fun viewerSpinnerArc(phase: Float): Pair<Float, Float> = computeArcSpinnerAngles(phase)
 
 internal data class VerticalJumpTarget(val index: Int, val scrollOffsetPx: Int)
 

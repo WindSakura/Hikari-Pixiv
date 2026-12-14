@@ -153,6 +153,7 @@ fun AuthorScreen(
     onOpenWork: (String, String) -> Unit,
     onOpenProfileList: (String, String) -> Unit,
     onOpenBookmarks: (String) -> Unit,
+    onOpenImagePreview: (String, String) -> Unit = { _, _ -> },
     settings: SettingsStore,
     onLogin: () -> Unit = {},
 ) {
@@ -421,6 +422,7 @@ fun AuthorScreen(
                                 pendingExternalLink = link
                                 linkDialogVisible = true
                             },
+                            onOpenImagePreview = onOpenImagePreview,
                         )
                     }
                     HorizontalPager(
@@ -532,6 +534,7 @@ fun AuthorScreen(
                                             pendingExternalLink = link
                                             linkDialogVisible = true
                                         },
+                                        onOpenImagePreview = onOpenImagePreview,
                                     )
                                 }
                                 Text(

@@ -480,7 +480,6 @@ fun UpdateBottomSheet(
                             Spacer(Modifier.height(6.dp))
                             Button(
                                 modifier = Modifier.fillMaxWidth(),
-                                text = stringResource(R.string.update_skip_version),
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSkipVersion(s.release.tagName)
@@ -489,7 +488,14 @@ fun UpdateBottomSheet(
                                 dark = dark,
                                 style = CouiButtonStyle.Transparent,
                                 colors = transparentActionColors,
-                            )
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.update_skip_version),
+                                    kind = CouiTextKind.Button,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
 
@@ -512,7 +518,6 @@ fun UpdateBottomSheet(
                         Spacer(Modifier.height(6.dp))
                         Button(
                             modifier = Modifier.fillMaxWidth(),
-                            text = stringResource(R.string.action_close),
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 visible.value = false
@@ -520,7 +525,14 @@ fun UpdateBottomSheet(
                             dark = dark,
                             style = CouiButtonStyle.Transparent,
                             colors = transparentActionColors,
-                        )
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_close),
+                                kind = CouiTextKind.Button,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
 
                     UpdateUiState.Checking -> {

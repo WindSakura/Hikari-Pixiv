@@ -70,7 +70,6 @@ import moe.huiguang.pixiv.AppContainer
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.store.HomeDisplayLayout
-import moe.huiguang.pixiv.data.search.SearchIntent
 import moe.huiguang.pixiv.data.search.SearchIntentParser
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.design.icons.LucideThin
@@ -78,6 +77,7 @@ import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.nav.PageActivity
 import moe.huiguang.pixiv.nav.Route
+import moe.huiguang.pixiv.nav.toRoute
 import moe.huiguang.pixiv.notifications.AppUpdateCheckWorker
 import moe.huiguang.pixiv.notifications.PixivNotificationPollWorker
 import moe.huiguang.pixiv.ui.common.WelcomeConsentDialog
@@ -201,26 +201,10 @@ fun AppRoot(container: AppContainer) {
     val open: (Route) -> Unit = { route -> PageActivity.open(context, route) }
     fun submitSearch(rawQuery: String, mode: SearchMode) {
         val intent = SearchIntentParser.parse(rawQuery) ?: return
-        when (intent) {
-            is SearchIntent.Direct -> {
-                val route = when (intent.kind) {
-                    SearchIntent.Kind.NOVEL -> Route.Detail("novel", intent.id)
-                    SearchIntent.Kind.AUTHOR -> Route.Author(intent.id)
-                    else -> Route.Detail("illust", intent.id)
-                }
-                open(route)
-            }
-
-            is SearchIntent.Text -> {
-                container.settings.addSearchHistory(intent.query, mode)
-                open(
-                    Route.SearchResults(
-                        intent.query,
-                        if (mode == SearchMode.TAG) "tag" else "keyword",
-                    ),
-                )
-            }
+        val route = intent.toRoute(mode) { text, resolvedMode ->
+            container.settings.addSearchHistory(text, resolvedMode)
         }
+        open(route)
     }
 
     LaunchedEffect(page) {
@@ -230,7 +214,8 @@ fun AppRoot(container: AppContainer) {
     }
     BackHandler(page == 1 && searchTabState.searching) {
         searchTabState.searching = false
-        searchTabState.query = ""
+        searchTabState.focusPending = false
+        searchTabState.tokenizedState.clearAll()
     }
 
     val items = listOf(
@@ -358,6 +343,8 @@ fun AppRoot(container: AppContainer) {
                         onScrollToTopFinished = { searchAutoScrollingToTop = false },
                         onSubmitSearch = ::submitSearch,
                         onOpenWork = { kind, id -> open(Route.Detail(kind, id)) },
+                        onOpenAuthor = { uid -> open(Route.Author(uid)) },
+                        onLogin = { open(Route.Login) },
                     )
 
                     else -> ProfileTab(
@@ -376,6 +363,7 @@ fun AppRoot(container: AppContainer) {
                         onOpenTagBookmarks = { open(Route.TagBookmarks(initialTab = 0)) },
                         onOpenContentFilter = { open(Route.ContentFilter) },
                         onOpenProfileList = { uid, kind -> open(Route.ProfileList(uid, kind)) },
+                        onOpenImagePreview = { url, tag -> open(Route.MediaPreview(url, tag)) },
                     )
                 }
             }

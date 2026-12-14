@@ -157,6 +157,9 @@ internal fun WorkRowBody(
                     placeholderColor = colors.background.copy(alpha = 0.5f),
                     allowRgb565 = listQuality != ImageQuality.ORIGINAL,
                     maxDecodeSizePx = if (maskBlur) 64 else listMaxDecodeSizePx(listQuality),
+                    showLoadingSpinner = true,
+                    spinnerColor = colors.accent.copy(alpha = 0.78f),
+                    spinnerSize = 20.dp,
                     modifier = Modifier
                         .matchParentSize()
                         .then(if (maskBlur) Modifier.blur(6.dp) else Modifier),

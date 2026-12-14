@@ -20,12 +20,12 @@
 二、上游设计库与随附资源许可声明
 --------------------------------
 
-本应用用户界面基于开源项目 COUI-Kit（coui 与 coui-icons 17.0.1-alpha1）构建：
+本应用用户界面基于开源项目 COUI-Kit（coui 与 coui-icons 17.0.1）构建：
 - 项目主页：https://github.com/ItosEO/COUI-Kit
 - 自有源代码许可：Mozilla Public License 2.0（MPL-2.0）
   依据 MPL-2.0 第 3.2(a) 条，COUI-Kit 对应版本源代码可通过上述 GitHub 仓库获取。
 - 上游 NOTICE 原文镜像：app/src/main/assets/licenses/coui-notice.txt
-  （同时随构件保留 META-INF/coui-skia-LICENSE 与 META-INF/coui-androidx-LICENSE）
+  （同时随构件保留 META-INF/coui/coui-skia-LICENSE 与 META-INF/coui/coui-androidx-LICENSE）
 - 内部包含的第三方组件与资产说明：
   - Skia 阴影几何工具类适用 BSD-3-Clause 许可（原文：app/src/main/assets/licenses/bsd-3-clause.txt）
   - AndroidX 矢量搜索图标（Copyright 2025 The Android Open Source Project）适用 Apache License 2.0
@@ -66,7 +66,7 @@
    - 许可协议：Apache-2.0
    - 版权归属：The Android Open Source Project
    - 主页：https://developer.android.com/jetpack/compose
-   - 说明：含 Annotation、Activity、AppCompat、Arch Core、Autofill、Browser、Collection、Concurrent Futures、Core、CustomView、DynamicAnimation、Emoji2、ExifInterface、Graphics Path & Shapes、Interpolator、Lifecycle、ProfileInstaller、Room、SavedState、SQLite、Startup、Tracing、VectorDrawable、VersionedParcelable、Window、WorkManager 等支持库
+   - 说明：含 Annotation、Activity、AppCompat、Arch Core、Autofill、Browser、Collection、Concurrent Futures、Core、Core ViewTree、CustomView、DynamicAnimation、Emoji2、ExifInterface、Graphics Path & Shapes、Interpolator、Lifecycle、ProfileInstaller、Room、SavedState、SQLite、Startup、Tracing、VectorDrawable、VersionedParcelable、Window、WorkManager 等支持库
 
 7. AndroidX Navigation 3 & NavigationEvent
    - 许可协议：Apache-2.0

@@ -37,8 +37,8 @@ val signingValues = if (hasSigningEnvironment || signingPropertiesFile.isFile) {
     emptyMap()
 }
 
-val baseVersionCode = 28
-val baseVersionName = "0.3.2"
+val baseVersionCode = 29
+val baseVersionName = "0.3.3"
 val resolvedVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
     ?: providers.environmentVariable("CI_VERSION_CODE").orNull?.toIntOrNull()
     ?: baseVersionCode
@@ -80,6 +80,7 @@ android {
 
     buildTypes {
         debug {
+            applicationIdSuffix = ".debug"
             isMinifyEnabled = false
         }
         release {
@@ -137,7 +138,7 @@ dependencies {
     implementation(libs.coil.network.okhttp)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
-    implementation(libs.androidx.compose.ui.tooling.preview)
+    debugImplementation(libs.androidx.compose.ui.tooling.preview)
 
     testImplementation(libs.junit)
 }

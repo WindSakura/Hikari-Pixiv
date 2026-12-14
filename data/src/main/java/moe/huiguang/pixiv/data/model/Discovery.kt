@@ -126,6 +126,8 @@ data class SearchItem(
     val isMuted: Boolean = false,
     /** ISO-8601 creation timestamp if provided by the endpoint. */
     val createDate: String = "",
+    /** Author avatar URL when included in search payloads. */
+    val userAvatarUrl: String = "",
 ) {
     val isAdult: Boolean get() = xRestrict > 0
     val isAi: Boolean get() = aiType == 2
@@ -252,11 +254,22 @@ enum class FollowingRestrict(val apiValue: String) {
     }
 }
 
-/** Sort order supported by Pixiv artwork/novel search for all accounts. */
+/** Sort order supported by Pixiv artwork/novel search. */
 enum class SearchSortOrder(val apiOrder: String) {
     NEWEST("date_d"),
     OLDEST("date"),
+    POPULAR("popular_d"),
 }
+
+/** AI generation filter for Pixiv artwork/novel search. */
+enum class SearchAiFilter {
+    ALL,
+    ONLY_AI,
+    HIDE_AI,
+}
+
+/** Preset minimum bookmark thresholds for Pixiv search filtering (`0` disables filtering). */
+val SearchBookmarkPresets: List<Int> = listOf(100, 250, 500, 1000, 5000, 7500, 10000)
 
 /** Age rating filter supported by Pixiv search. */
 enum class SearchRatingFilter(val apiMode: String) {
@@ -264,6 +277,46 @@ enum class SearchRatingFilter(val apiMode: String) {
     SAFE("safe"),
     R18("r18"),
 }
+
+/** Relative date range filter for Pixiv artwork/novel search (free for all accounts). */
+enum class SearchDateRange {
+    ALL,
+    LAST_WEEK,
+    LAST_MONTH,
+    LAST_YEAR,
+    ;
+
+    /** Returns `(startDate, endDate)` in `yyyy-MM-dd` (JST), or `null to null` for [ALL]. */
+    fun resolveDateBounds(nowMillis: Long = System.currentTimeMillis()): Pair<String?, String?> {
+        if (this == ALL) return null to null
+        val today = java.time.Instant.ofEpochMilli(nowMillis)
+            .atZone(java.time.ZoneId.of("Asia/Tokyo"))
+            .toLocalDate()
+        val start = when (this) {
+            ALL -> null
+            LAST_WEEK -> today.minusWeeks(1)
+            LAST_MONTH -> today.minusMonths(1)
+            LAST_YEAR -> today.minusYears(1)
+        }
+        return start?.toString() to today.toString()
+    }
+}
+
+/** Result of a single independent search stream page (artworks or novels). */
+data class SearchStreamPage(
+    val items: List<SearchItem>,
+    /** True when upstream still has more pages regardless of client-side filtering. */
+    val hasMore: Boolean,
+    val nextPage: Int,
+    /** Raw item count returned by the endpoint before client-side category/rating/AI/bookmark filtering. */
+    val rawCount: Int = items.size,
+)
+
+/** Autocomplete tag candidate returned by Pixiv search suggestions. */
+data class TagSuggestion(
+    val tag: String,
+    val translatedName: String = "",
+)
 
 /** Aggregated metadata for a tag search query, extracted alongside page 1 results. */
 data class TagMetadata(

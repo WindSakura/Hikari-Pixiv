@@ -50,6 +50,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +68,8 @@ import com.itos.coui.effect.LocalCouiContourGlowEnabled
 import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.shape.CouiShape
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
 
@@ -265,7 +268,6 @@ fun WelcomeConsentDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp),
-                        text = stringResource(R.string.welcome_agree),
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onAgree()
@@ -273,20 +275,33 @@ fun WelcomeConsentDialog(
                         dark = dark,
                         style = CouiButtonStyle.Primary,
                         colors = CouiButtonDefaults.primaryColors(accent),
-                    )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.welcome_agree),
+                            kind = CouiTextKind.Button,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                     Button(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp),
-                        text = stringResource(R.string.welcome_disagree),
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onDisagree()
                         },
                         dark = dark,
                         style = CouiButtonStyle.Secondary,
-                    )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.welcome_disagree),
+                            kind = CouiTextKind.Button,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

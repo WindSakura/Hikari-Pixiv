@@ -84,4 +84,41 @@ class SearchIntentTest {
     fun `unrelated url stays text`() {
         assertTrue(SearchIntentParser.parse("https://example.com/foo") is SearchIntent.Text)
     }
+
+    @Test
+    fun `tag url resolves to tag search`() {
+        val intent = SearchIntentParser.parse("https://www.pixiv.net/tags/%E5%88%9D%E9%9F%B3%E3%83%9F%E3%82%AF/artworks")
+        assertTrue(intent is SearchIntent.Tag)
+        assertEquals("初音ミク", (intent as SearchIntent.Tag).tag)
+    }
+
+    @Test
+    fun `language-prefixed novel and series links resolve directly`() {
+        val novel = SearchIntentParser.parse("https://www.pixiv.net/n/29404946")
+        assertEquals(SearchIntent.Direct(SearchIntent.Kind.NOVEL, "29404946"), novel)
+
+        val novelSeries = SearchIntentParser.parse("https://www.pixiv.net/en/novel/series/991122")
+        assertEquals(SearchIntent.Series("novel", "991122"), novelSeries)
+
+        val illustSeries = SearchIntentParser.parse("https://www.pixiv.net/user/3215185/series/445566")
+        assertEquals(SearchIntent.Series("illust", "445566"), illustSeries)
+    }
+
+    @Test
+    fun `pixivision and explicit pid shorthand resolve directly`() {
+        val article = SearchIntentParser.parse("https://www.pixivision.net/zh/a/9876")
+        assertEquals(SearchIntent.Pixivision("9876"), article)
+
+        val pid = SearchIntentParser.parse("PID: 150930584")
+        assertEquals(SearchIntent.Direct(SearchIntent.Kind.AUTO, "150930584"), pid)
+    }
+
+    @Test
+    fun `pixiv custom scheme resolves work and tag`() {
+        val art = SearchIntentParser.parse("pixiv://illusts/150930584")
+        assertEquals(SearchIntent.Direct(SearchIntent.Kind.AUTO, "150930584"), art)
+
+        val tag = SearchIntentParser.parse("pixiv://tags/%E9%A2%A8%E6%99%AF")
+        assertEquals(SearchIntent.Tag("風景"), tag)
+    }
 }

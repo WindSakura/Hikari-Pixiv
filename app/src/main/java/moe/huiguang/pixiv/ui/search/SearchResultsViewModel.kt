@@ -1,0 +1,745 @@
+package moe.huiguang.pixiv.ui.search
+
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import moe.huiguang.pixiv.data.model.SearchAiFilter
+import moe.huiguang.pixiv.data.model.SearchCategory
+import moe.huiguang.pixiv.data.model.SearchDateRange
+import moe.huiguang.pixiv.data.model.SearchItem
+import moe.huiguang.pixiv.data.model.SearchMode
+import moe.huiguang.pixiv.data.model.SearchRatingFilter
+import moe.huiguang.pixiv.data.model.SearchSortOrder
+import moe.huiguang.pixiv.data.model.SearchStreamPage
+import moe.huiguang.pixiv.data.model.TagMetadata
+import moe.huiguang.pixiv.data.model.UserSearchItem
+import moe.huiguang.pixiv.data.model.UserSearchResult
+import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.search.MultiTagQuery
+import moe.huiguang.pixiv.data.store.ContentFilter
+import moe.huiguang.pixiv.design.components.formatThrowableMarker
+
+internal enum class SearchStreamSlot {
+    ILLUST,
+    MANGA,
+    NOVEL,
+    ;
+
+    fun artworkCategory(): SearchCategory? = when (this) {
+        ILLUST -> SearchCategory.ILLUST
+        MANGA -> SearchCategory.MANGA
+        NOVEL -> null
+    }
+}
+
+@Immutable
+internal data class WorkStreamState(
+    val items: List<SearchItem> = emptyList(),
+    val nextPage: Int = 1,
+    val endReached: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+@Immutable
+internal data class AuthorStreamState(
+    val users: List<UserSearchItem> = emptyList(),
+    val nextPage: Int = 1,
+    val endReached: Boolean = false,
+    val loading: Boolean = false,
+    val requiresLogin: Boolean = false,
+    val error: String? = null,
+)
+
+@Immutable
+internal data class SearchResultsUiState(
+    val query: String,
+    val mode: SearchMode,
+    val sortOrder: SearchSortOrder,
+    val ratingFilter: SearchRatingFilter,
+    val dateRange: SearchDateRange,
+    val aiFilter: SearchAiFilter = SearchAiFilter.ALL,
+    val minBookmarks: Int = 0,
+    val streams: Map<SearchStreamSlot, WorkStreamState>,
+    val users: AuthorStreamState,
+    val tagMetadata: TagMetadata? = null,
+    val metadataLoading: Boolean = false,
+)
+
+internal interface SearchDataSource {
+    suspend fun fetchStreamPage(
+        word: String,
+        mode: SearchMode,
+        slot: SearchStreamSlot,
+        page: Int,
+        order: SearchSortOrder,
+        rating: SearchRatingFilter,
+        dateRange: SearchDateRange,
+        aiFilter: SearchAiFilter = SearchAiFilter.ALL,
+        minBookmarks: Int = 0,
+    ): SearchStreamPage
+
+    suspend fun fetchTagMetadata(
+        word: String,
+        rating: SearchRatingFilter,
+    ): TagMetadata?
+
+    suspend fun fetchUsers(
+        nick: String,
+        page: Int,
+    ): UserSearchResult
+}
+
+private class PixivSearchDataSource(
+    private val api: PixivApi,
+) : SearchDataSource {
+    override suspend fun fetchStreamPage(
+        word: String,
+        mode: SearchMode,
+        slot: SearchStreamSlot,
+        page: Int,
+        order: SearchSortOrder,
+        rating: SearchRatingFilter,
+        dateRange: SearchDateRange,
+        aiFilter: SearchAiFilter,
+        minBookmarks: Int,
+    ): SearchStreamPage = if (slot == SearchStreamSlot.NOVEL) {
+        api.searchNovelsPage(
+            word = word,
+            mode = mode,
+            page = page,
+            order = order,
+            rating = rating,
+            dateRange = dateRange,
+            aiFilter = aiFilter,
+            minBookmarks = minBookmarks,
+        )
+    } else {
+        api.searchArtworksPage(
+            word = word,
+            mode = mode,
+            page = page,
+            order = order,
+            rating = rating,
+            dateRange = dateRange,
+            aiFilter = aiFilter,
+            minBookmarks = minBookmarks,
+            category = slot.artworkCategory(),
+        )
+    }
+
+    override suspend fun fetchTagMetadata(
+        word: String,
+        rating: SearchRatingFilter,
+    ): TagMetadata? = api.tagMetadata(word, rating)
+
+    override suspend fun fetchUsers(
+        nick: String,
+        page: Int,
+    ): UserSearchResult = api.searchUsers(nick, page)
+}
+
+/**
+ * Manages four independent search result streams (`ILLUST`, `MANGA`, `NOVEL`, and `USER`)
+ * across both [SearchMode.KEYWORD] and [SearchMode.TAG], along with tag metadata, bounded
+ * client-filter auto-fill, in-place query switching, coroutine cancellation, and
+ * [SearchResultsCache] persistence across configuration changes.
+ */
+internal class SearchResultsViewModel(
+    initialQuery: String,
+    initialMode: SearchMode,
+    private val dataSource: SearchDataSource,
+    private val cache: SearchResultsCache,
+    initialSortOrder: SearchSortOrder,
+    initialRatingFilter: SearchRatingFilter,
+    initialDateRange: SearchDateRange,
+    initialWorkFilter: ContentFilter,
+    initialAiFilter: SearchAiFilter = SearchAiFilter.ALL,
+    initialMinBookmarks: Int = 0,
+    coroutineScopeOverride: CoroutineScope? = null,
+) : ViewModel() {
+
+    constructor(
+        query: String,
+        mode: SearchMode,
+        api: PixivApi,
+        cache: SearchResultsCache,
+        initialSortOrder: SearchSortOrder,
+        initialRatingFilter: SearchRatingFilter,
+        initialDateRange: SearchDateRange,
+        initialWorkFilter: ContentFilter,
+        initialAiFilter: SearchAiFilter = SearchAiFilter.ALL,
+        initialMinBookmarks: Int = 0,
+    ) : this(
+        initialQuery = query,
+        initialMode = mode,
+        dataSource = PixivSearchDataSource(api),
+        cache = cache,
+        initialSortOrder = initialSortOrder,
+        initialRatingFilter = initialRatingFilter,
+        initialDateRange = initialDateRange,
+        initialWorkFilter = initialWorkFilter,
+        initialAiFilter = initialAiFilter,
+        initialMinBookmarks = initialMinBookmarks,
+    )
+
+    private val scope: CoroutineScope = coroutineScopeOverride ?: viewModelScope
+    private var activeWorkFilter: ContentFilter = initialWorkFilter
+    private var queryGeneration: Int = 0
+    private var filterGeneration: Int = 0
+
+    private val streamJobs = HashMap<SearchStreamSlot, Job>()
+    private var userJob: Job? = null
+    private var metadataJob: Job? = null
+
+    private val _uiState = MutableStateFlow(
+        buildInitialState(
+            query = initialQuery,
+            mode = initialMode,
+            sortOrder = initialSortOrder,
+            ratingFilter = initialRatingFilter,
+            dateRange = initialDateRange,
+            aiFilter = initialAiFilter,
+            minBookmarks = initialMinBookmarks,
+        ),
+    )
+    val uiState: StateFlow<SearchResultsUiState> = _uiState.asStateFlow()
+
+    init {
+        if (shouldLoadTagMetadata(initialQuery, initialMode)) {
+            loadTagMetadataIfNeeded(initialQuery, initialRatingFilter)
+        }
+    }
+
+    fun slotForTab(tab: Int): SearchStreamSlot? = when (tab) {
+        0 -> SearchStreamSlot.ILLUST
+        1 -> SearchStreamSlot.MANGA
+        2 -> SearchStreamSlot.NOVEL
+        else -> null
+    }
+
+    fun isUserTab(tab: Int): Boolean = tab == USER_TAB_INDEX
+
+    fun updateWorkFilter(filter: ContentFilter) {
+        activeWorkFilter = filter
+    }
+
+    fun ensureTabLoaded(tab: Int) {
+        if (isUserTab(tab)) {
+            val users = _uiState.value.users
+            if (users.users.isEmpty() && !users.loading && !users.endReached && !users.requiresLogin && users.error == null) {
+                loadNextUsers(resetError = false)
+            }
+            return
+        }
+        val slot = slotForTab(tab) ?: return
+        val stream = _uiState.value.streams[slot] ?: return
+        if (stream.items.isEmpty() && !stream.loading && !stream.endReached && stream.error == null) {
+            loadNextStreamPage(slot, resetError = false)
+        }
+    }
+
+    fun onUserSignedInOnTab(tab: Int) {
+        if (!isUserTab(tab)) return
+        val users = _uiState.value.users
+        if (users.requiresLogin) {
+            _uiState.update {
+                it.copy(
+                    users = it.users.copy(
+                        requiresLogin = false,
+                        endReached = false,
+                        error = null,
+                    ),
+                )
+            }
+            loadNextUsers(resetError = true)
+        }
+    }
+
+    /**
+     * Switches the active query/mode in place (used by the inline top-bar search),
+     * cancelling in-flight requests and restoring cached streams when available.
+     */
+    fun switchQuery(
+        newQuery: String,
+        newMode: SearchMode = _uiState.value.mode,
+        activeTab: Int,
+        updatedWorkFilter: ContentFilter? = null,
+    ) {
+        val trimmed = newQuery.trim()
+        if (trimmed.isEmpty()) return
+        if (updatedWorkFilter != null) {
+            activeWorkFilter = updatedWorkFilter
+        }
+        val current = _uiState.value
+        if (trimmed == current.query && newMode == current.mode) {
+            refreshTab(activeTab)
+            return
+        }
+        queryGeneration++
+        filterGeneration++
+        streamJobs.values.forEach { it.cancel() }
+        streamJobs.clear()
+        userJob?.cancel()
+        userJob = null
+        metadataJob?.cancel()
+        metadataJob = null
+
+        _uiState.value = buildInitialState(
+            query = trimmed,
+            mode = newMode,
+            sortOrder = current.sortOrder,
+            ratingFilter = current.ratingFilter,
+            dateRange = current.dateRange,
+            aiFilter = current.aiFilter,
+            minBookmarks = current.minBookmarks,
+        )
+        if (shouldLoadTagMetadata(trimmed, newMode)) {
+            loadTagMetadataIfNeeded(trimmed, current.ratingFilter)
+        }
+        ensureTabLoaded(activeTab)
+    }
+
+    fun updateFilters(
+        sortOrder: SearchSortOrder = _uiState.value.sortOrder,
+        ratingFilter: SearchRatingFilter = _uiState.value.ratingFilter,
+        dateRange: SearchDateRange = _uiState.value.dateRange,
+        aiFilter: SearchAiFilter = _uiState.value.aiFilter,
+        minBookmarks: Int = _uiState.value.minBookmarks,
+        activeTab: Int,
+    ) {
+        val current = _uiState.value
+        if (sortOrder == current.sortOrder &&
+            ratingFilter == current.ratingFilter &&
+            dateRange == current.dateRange &&
+            aiFilter == current.aiFilter &&
+            minBookmarks == current.minBookmarks
+        ) {
+            return
+        }
+        val ratingChanged = ratingFilter != current.ratingFilter
+        filterGeneration++
+        streamJobs.values.forEach { it.cancel() }
+        streamJobs.clear()
+
+        val nextStreams = SearchStreamSlot.entries.associateWith { slot ->
+            restoreStreamFromCache(
+                query = current.query,
+                mode = current.mode,
+                slot = slot,
+                sortOrder = sortOrder,
+                ratingFilter = ratingFilter,
+                dateRange = dateRange,
+                aiFilter = aiFilter,
+                minBookmarks = minBookmarks,
+            )
+        }
+        val wantMeta = shouldLoadTagMetadata(current.query, current.mode)
+        val cachedMeta = if (wantMeta) {
+            cache.getTagMetadata(metadataCacheKey(current.query, ratingFilter))
+        } else {
+            null
+        }
+        _uiState.update { state ->
+            state.copy(
+                sortOrder = sortOrder,
+                ratingFilter = ratingFilter,
+                dateRange = dateRange,
+                aiFilter = aiFilter,
+                minBookmarks = minBookmarks,
+                streams = nextStreams,
+                tagMetadata = if (wantMeta) cachedMeta ?: state.tagMetadata else null,
+                metadataLoading = wantMeta && cachedMeta == null && ratingChanged,
+            )
+        }
+        if (wantMeta && ratingChanged) {
+            loadTagMetadataIfNeeded(current.query, ratingFilter)
+        }
+        ensureTabLoaded(activeTab)
+    }
+
+    fun refreshTab(activeTab: Int) {
+        val state = _uiState.value
+        if (isUserTab(activeTab)) {
+            userJob?.cancel()
+            userJob = null
+            cache.removeUsers(userCacheKey(state.query))
+            _uiState.update {
+                it.copy(users = AuthorStreamState())
+            }
+            loadNextUsers(resetError = true)
+            return
+        }
+        val slot = slotForTab(activeTab) ?: return
+        filterGeneration++
+        streamJobs.remove(slot)?.cancel()
+        cache.removeStream(
+            streamCacheKey(
+                query = state.query,
+                mode = state.mode,
+                slot = slot,
+                sortOrder = state.sortOrder,
+                ratingFilter = state.ratingFilter,
+                dateRange = state.dateRange,
+                aiFilter = state.aiFilter,
+                minBookmarks = state.minBookmarks,
+            ),
+        )
+        updateStream(slot) { WorkStreamState() }
+        loadNextStreamPage(slot, resetError = true)
+    }
+
+    fun loadNextStreamPage(slot: SearchStreamSlot, resetError: Boolean = false) {
+        val snapshot = _uiState.value
+        val currentStream = snapshot.streams[slot] ?: return
+        if (currentStream.loading || currentStream.endReached) return
+        if (!resetError && currentStream.error != null) return
+
+        val queryAtStart = snapshot.query
+        val modeAtStart = snapshot.mode
+        val sortAtStart = snapshot.sortOrder
+        val ratingAtStart = snapshot.ratingFilter
+        val dateAtStart = snapshot.dateRange
+        val aiAtStart = snapshot.aiFilter
+        val minBookmarksAtStart = snapshot.minBookmarks
+        val genAtStart = filterGeneration
+        val queryGenAtStart = queryGeneration
+        val keyAtStart = streamCacheKey(
+            query = queryAtStart,
+            mode = modeAtStart,
+            slot = slot,
+            sortOrder = sortAtStart,
+            ratingFilter = ratingAtStart,
+            dateRange = dateAtStart,
+            aiFilter = aiAtStart,
+            minBookmarks = minBookmarksAtStart,
+        )
+
+        streamJobs.remove(slot)?.cancel()
+        updateStream(slot) { it.copy(loading = true, error = null) }
+
+        streamJobs[slot] = scope.launch {
+            try {
+                val existing = currentStream.items
+                val known = existing.mapTo(HashSet(existing.size)) { it.category to it.id }
+                val accumulated = ArrayList<SearchItem>()
+                var addedVisible = 0
+                var pageToLoad = currentStream.nextPage
+                var hasMore = true
+                var attempts = 0
+                val strictFilterActive = minBookmarksAtStart > 0 ||
+                    aiAtStart != SearchAiFilter.ALL ||
+                    ratingAtStart != SearchRatingFilter.ALL
+                val maxAttempts = if (strictFilterActive) MAX_NARROW_AUTO_FILL_PAGES else MAX_AUTO_FILL_PAGES
+                val minVisibleTarget = if (existing.isEmpty()) INITIAL_MIN_VISIBLE_ITEMS else PAGINATE_MIN_VISIBLE_ITEMS
+                var filteredAny = false
+
+                while (attempts < maxAttempts && hasMore) {
+                    val pageResult = dataSource.fetchStreamPage(
+                        word = queryAtStart,
+                        mode = modeAtStart,
+                        slot = slot,
+                        page = pageToLoad,
+                        order = sortAtStart,
+                        rating = ratingAtStart,
+                        dateRange = dateAtStart,
+                        aiFilter = aiAtStart,
+                        minBookmarks = minBookmarksAtStart,
+                    )
+                    if (filterGeneration != genAtStart || queryGeneration != queryGenAtStart) return@launch
+                    for (item in pageResult.items) {
+                        if (known.add(item.category to item.id)) {
+                            accumulated.add(item)
+                            if (!activeWorkFilter.shouldHide(item.xRestrict, item.aiType, item.tags)) {
+                                addedVisible++
+                            } else {
+                                filteredAny = true
+                            }
+                        }
+                    }
+                    if (pageResult.rawCount > pageResult.items.size) {
+                        filteredAny = true
+                    }
+                    pageToLoad = pageResult.nextPage
+                    hasMore = pageResult.hasMore
+                    attempts++
+                    val sufficientBatch = if (strictFilterActive || filteredAny) {
+                        addedVisible >= minVisibleTarget
+                    } else {
+                        addedVisible > 0
+                    }
+                    if (sufficientBatch) break
+                }
+
+                if (filterGeneration != genAtStart || queryGeneration != queryGenAtStart) return@launch
+                val merged = if (accumulated.isEmpty()) existing else existing + accumulated
+                val endReached = !hasMore
+                cache.putStream(
+                    keyAtStart,
+                    SearchResultsCache.StreamEntry(
+                        items = merged,
+                        nextPage = pageToLoad,
+                        endReached = endReached,
+                    ),
+                )
+                updateStream(slot) {
+                    it.copy(
+                        items = merged,
+                        nextPage = pageToLoad,
+                        endReached = endReached,
+                        loading = false,
+                        error = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (filterGeneration == genAtStart && queryGeneration == queryGenAtStart) {
+                    updateStream(slot) {
+                        it.copy(
+                            loading = false,
+                            error = formatThrowableMarker(e),
+                        )
+                    }
+                }
+            } finally {
+                if (filterGeneration == genAtStart && queryGeneration == queryGenAtStart) {
+                    streamJobs.remove(slot)
+                }
+            }
+        }
+    }
+
+    fun loadNextUsers(resetError: Boolean = false) {
+        val snapshot = _uiState.value
+        val currentUsers = snapshot.users
+        if (currentUsers.loading || currentUsers.endReached || currentUsers.requiresLogin) return
+        if (!resetError && currentUsers.error != null) return
+
+        val queryAtStart = snapshot.query
+        val queryGenAtStart = queryGeneration
+        val pageToLoad = currentUsers.nextPage
+        val key = userCacheKey(queryAtStart)
+        userJob?.cancel()
+        _uiState.update { it.copy(users = it.users.copy(loading = true, error = null)) }
+
+        userJob = scope.launch {
+            try {
+                val result = dataSource.fetchUsers(queryAtStart, pageToLoad)
+                if (queryGeneration != queryGenAtStart) return@launch
+                val latest = _uiState.value.users
+                if (result.requiresLogin) {
+                    val entry = SearchResultsCache.UserEntry(
+                        users = latest.users,
+                        nextPage = latest.nextPage,
+                        endReached = true,
+                        requiresLogin = true,
+                    )
+                    cache.putUsers(key, entry)
+                    _uiState.update {
+                        it.copy(
+                            users = it.users.copy(
+                                requiresLogin = true,
+                                endReached = true,
+                                loading = false,
+                                error = null,
+                            ),
+                        )
+                    }
+                } else {
+                    val known = latest.users.mapTo(HashSet(latest.users.size)) { it.userId }
+                    val fresh = result.users.filter { known.add(it.userId) }
+                    val merged = if (fresh.isEmpty()) latest.users else latest.users + fresh
+                    val ended = fresh.isEmpty()
+                    val nextPage = pageToLoad + 1
+                    cache.putUsers(
+                        key,
+                        SearchResultsCache.UserEntry(
+                            users = merged,
+                            nextPage = nextPage,
+                            endReached = ended,
+                            requiresLogin = false,
+                        ),
+                    )
+                    _uiState.update {
+                        it.copy(
+                            users = it.users.copy(
+                                users = merged,
+                                nextPage = nextPage,
+                                endReached = ended,
+                                loading = false,
+                                error = null,
+                            ),
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (queryGeneration == queryGenAtStart) {
+                    _uiState.update {
+                        it.copy(
+                            users = it.users.copy(
+                                loading = false,
+                                error = formatThrowableMarker(e),
+                            ),
+                        )
+                    }
+                }
+            } finally {
+                if (queryGeneration == queryGenAtStart) {
+                    userJob = null
+                }
+            }
+        }
+    }
+
+    private fun shouldLoadTagMetadata(query: String, mode: SearchMode): Boolean =
+        mode == SearchMode.TAG && !MultiTagQuery.isCompoundTagQuery(query)
+
+    private fun loadTagMetadataIfNeeded(query: String, ratingFilter: SearchRatingFilter) {
+        val metaKey = metadataCacheKey(query, ratingFilter)
+        val cached = cache.getTagMetadata(metaKey)
+        if (cached != null) {
+            _uiState.update { it.copy(tagMetadata = cached, metadataLoading = false) }
+            return
+        }
+        val queryGenAtStart = queryGeneration
+        metadataJob?.cancel()
+        _uiState.update { it.copy(metadataLoading = true) }
+        metadataJob = scope.launch {
+            try {
+                val recovered = runCatching { dataSource.fetchTagMetadata(query, ratingFilter) }.getOrNull()
+                if (recovered != null) {
+                    cache.putTagMetadata(metaKey, recovered)
+                }
+                val latest = _uiState.value
+                if (queryGeneration == queryGenAtStart && latest.ratingFilter == ratingFilter) {
+                    _uiState.update {
+                        it.copy(
+                            tagMetadata = recovered ?: it.tagMetadata,
+                            metadataLoading = false,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                val latest = _uiState.value
+                if (queryGeneration == queryGenAtStart && latest.ratingFilter == ratingFilter) {
+                    _uiState.update { it.copy(metadataLoading = false) }
+                }
+            }
+        }
+    }
+
+    private fun buildInitialState(
+        query: String,
+        mode: SearchMode,
+        sortOrder: SearchSortOrder,
+        ratingFilter: SearchRatingFilter,
+        dateRange: SearchDateRange,
+        aiFilter: SearchAiFilter,
+        minBookmarks: Int,
+    ): SearchResultsUiState {
+        val streams = SearchStreamSlot.entries.associateWith { slot ->
+            restoreStreamFromCache(query, mode, slot, sortOrder, ratingFilter, dateRange, aiFilter, minBookmarks)
+        }
+        val cachedUsers = cache.getUsers(userCacheKey(query))
+        val usersState = if (cachedUsers != null) {
+            AuthorStreamState(
+                users = cachedUsers.users,
+                nextPage = cachedUsers.nextPage,
+                endReached = cachedUsers.endReached,
+                requiresLogin = cachedUsers.requiresLogin,
+            )
+        } else {
+            AuthorStreamState()
+        }
+        val wantMeta = shouldLoadTagMetadata(query, mode)
+        val cachedMeta = if (wantMeta) {
+            cache.getTagMetadata(metadataCacheKey(query, ratingFilter))
+        } else {
+            null
+        }
+        return SearchResultsUiState(
+            query = query,
+            mode = mode,
+            sortOrder = sortOrder,
+            ratingFilter = ratingFilter,
+            dateRange = dateRange,
+            aiFilter = aiFilter,
+            minBookmarks = minBookmarks,
+            streams = streams,
+            users = usersState,
+            tagMetadata = cachedMeta,
+            metadataLoading = wantMeta && cachedMeta == null,
+        )
+    }
+
+    private fun restoreStreamFromCache(
+        query: String,
+        mode: SearchMode,
+        slot: SearchStreamSlot,
+        sortOrder: SearchSortOrder,
+        ratingFilter: SearchRatingFilter,
+        dateRange: SearchDateRange,
+        aiFilter: SearchAiFilter,
+        minBookmarks: Int,
+    ): WorkStreamState {
+        val cached = cache.getStream(
+            streamCacheKey(query, mode, slot, sortOrder, ratingFilter, dateRange, aiFilter, minBookmarks),
+        )
+        return if (cached != null) {
+            WorkStreamState(
+                items = cached.items,
+                nextPage = cached.nextPage,
+                endReached = cached.endReached,
+            )
+        } else {
+            WorkStreamState()
+        }
+    }
+
+    private fun updateStream(
+        slot: SearchStreamSlot,
+        transform: (WorkStreamState) -> WorkStreamState,
+    ) {
+        _uiState.update { state ->
+            val current = state.streams[slot] ?: return@update state
+            state.copy(streams = state.streams + (slot to transform(current)))
+        }
+    }
+
+    private fun streamCacheKey(
+        query: String,
+        mode: SearchMode,
+        slot: SearchStreamSlot,
+        sortOrder: SearchSortOrder,
+        ratingFilter: SearchRatingFilter,
+        dateRange: SearchDateRange,
+        aiFilter: SearchAiFilter,
+        minBookmarks: Int,
+    ): String = "${mode.name}|${slot.name}|${sortOrder.name}|${ratingFilter.name}|${dateRange.name}|${aiFilter.name}|$minBookmarks|$query"
+
+    private fun userCacheKey(query: String): String = "USER|$query"
+
+    private fun metadataCacheKey(query: String, ratingFilter: SearchRatingFilter): String =
+        "META|${ratingFilter.name}|$query"
+
+    private companion object {
+        const val USER_TAB_INDEX = 3
+        const val MAX_AUTO_FILL_PAGES = 4
+        const val MAX_NARROW_AUTO_FILL_PAGES = 10
+        const val INITIAL_MIN_VISIBLE_ITEMS = 12
+        const val PAGINATE_MIN_VISIBLE_ITEMS = 6
+    }
+}

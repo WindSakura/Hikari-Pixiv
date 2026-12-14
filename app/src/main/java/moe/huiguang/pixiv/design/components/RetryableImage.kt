@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
@@ -55,6 +56,10 @@ fun RetryableImage(
     constrainToBounds: Boolean = true,
     allowRgb565: Boolean = false,
     maxDecodeSizePx: Int = 0,
+    showLoadingSpinner: Boolean = false,
+    spinnerColor: Color? = null,
+    spinnerSize: Dp = 20.dp,
+    spinnerStrokeWidth: Dp = 2.dp,
     onIntrinsicAspectRatio: ((Float) -> Unit)? = null,
 ) {
     if (url == LOCAL_APP_ICON_URI) {
@@ -78,6 +83,7 @@ fun RetryableImage(
     }
     val context = LocalContext.current
     var attempt by remember(url) { mutableIntStateOf(0) }
+    var isLoading by remember(url, attempt) { mutableStateOf(false) }
     var isError by remember(url, attempt) { mutableStateOf(false) }
     var isTimedOut by remember(url, attempt) { mutableStateOf(false) }
     val sizeResolver = if (constrainToBounds && maxDecodeSizePx <= 0) rememberConstraintsSizeResolver() else null
@@ -110,7 +116,12 @@ fun RetryableImage(
         model = request,
         placeholder = placeholderPainter,
         contentScale = contentScale,
+        onLoading = {
+            if (!isLoading) isLoading = true
+            if (isError) isError = false
+        },
         onSuccess = { success ->
+            if (isLoading) isLoading = false
             if (isError) isError = false
             if (isTimedOut) isTimedOut = false
             val intrinsic = success.painter.intrinsicSize
@@ -121,6 +132,7 @@ fun RetryableImage(
             }
         },
         onError = { errState ->
+            if (isLoading) isLoading = false
             isTimedOut = isTimeoutThrowable(errState.result.throwable)
             if (!isError) isError = true
         },
@@ -134,6 +146,18 @@ fun RetryableImage(
             contentScale = contentScale,
             modifier = Modifier.fillMaxSize(),
         )
+        if (showLoadingSpinner && isLoading && !isError) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                ArcLoadingSpinner(
+                    color = spinnerColor ?: CouiPageDefaults.themeColors().accent.copy(alpha = 0.8f),
+                    size = spinnerSize,
+                    strokeWidth = spinnerStrokeWidth,
+                )
+            }
+        }
         if (isError) {
             Box(
                 Modifier

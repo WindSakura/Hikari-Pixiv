@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +104,7 @@ internal fun ProfileHeader(
     titleProgress: Float,
     onNameRowPositioned: (Float) -> Unit,
     onRequestExternalLink: (AuthorLink) -> Unit,
+    onOpenImagePreview: (imageUrl: String, tag: String) -> Unit = { _, _ -> },
 ) {
     val colors = CouiPageDefaults.themeColors()
     val context = LocalContext.current
@@ -141,7 +143,10 @@ internal fun ProfileHeader(
                             .fillMaxWidth()
                             .height(coverHeight)
                             .clip(AuthorCoverShape)
-                            .background(colors.card, AuthorCoverShape),
+                            .background(colors.card, AuthorCoverShape)
+                            .clickable(role = Role.Image) {
+                                onOpenImagePreview(coverUrl, "user_cover_$displayUid")
+                            },
                     ) {
                         RetryableImage(
                             url = coverUrl,
@@ -182,15 +187,27 @@ internal fun ProfileHeader(
                     )
                 }
 
+                val avatarUrl = profile?.avatarUrl.orEmpty()
                 AuthorAvatar(
-                    avatarUrl = profile?.avatarUrl.orEmpty(),
+                    avatarUrl = avatarUrl,
                     size = 72.dp,
                     ringWidth = 3.5.dp,
                     ringColor = colors.background,
                     placeholderColor = colors.card,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 12.dp),
+                        .padding(start = 12.dp)
+                        .then(
+                            if (avatarUrl.isNotBlank()) {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Image) {
+                                        onOpenImagePreview(avatarUrl, "user_avatar_$displayUid")
+                                    }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -255,12 +272,22 @@ internal fun ProfileHeader(
                         if (coords.isAttached) onNameRowPositioned(coords.positionInParent().y)
                     },
             ) {
+                val avatarUrl = profile?.avatarUrl.orEmpty()
                 AuthorAvatar(
-                    avatarUrl = profile?.avatarUrl.orEmpty(),
+                    avatarUrl = avatarUrl,
                     size = 64.dp,
                     ringWidth = 0.dp,
                     ringColor = colors.background,
                     placeholderColor = colors.card,
+                    modifier = if (avatarUrl.isNotBlank()) {
+                        Modifier
+                            .clip(CircleShape)
+                            .clickable(role = Role.Image) {
+                                onOpenImagePreview(avatarUrl, "user_avatar_$displayUid")
+                            }
+                    } else {
+                        Modifier
+                    },
                 )
                 Spacer(Modifier.width(14.dp))
                 BasicText(

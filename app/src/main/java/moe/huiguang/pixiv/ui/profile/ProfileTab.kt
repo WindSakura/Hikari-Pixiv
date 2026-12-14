@@ -122,6 +122,7 @@ fun ProfileTab(
     onOpenTagBookmarks: () -> Unit = {},
     onOpenContentFilter: () -> Unit = {},
     onOpenProfileList: (uid: String, kind: String) -> Unit = { _, _ -> },
+    onOpenImagePreview: (imageUrl: String, tag: String) -> Unit = { _, _ -> },
 ) {
     val colors = CouiPageDefaults.themeColors()
     val state by settings.state.collectAsState()
@@ -244,6 +245,7 @@ fun ProfileTab(
                     dark = CouiTheme.isDark,
                     colors = colors,
                     onClick = onOpenAccountManagement,
+                    onOpenImagePreview = onOpenImagePreview,
                 )
             } else {
                 Group {
@@ -257,6 +259,7 @@ fun ProfileTab(
                         dark = CouiTheme.isDark,
                         colors = colors,
                         onClick = onOpenAccountManagement,
+                        onOpenImagePreview = onOpenImagePreview,
                     )
                     AccountStatsRow(stats = stats, colors = colors)
                 }
@@ -333,6 +336,7 @@ private fun AccountCoverCard(
     dark: Boolean,
     colors: CouiPageColors,
     onClick: () -> Unit,
+    onOpenImagePreview: (imageUrl: String, tag: String) -> Unit,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -380,7 +384,10 @@ private fun AccountCoverCard(
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .height(coverHeight),
+                            .height(coverHeight)
+                            .clickable(role = Role.Image) {
+                                onOpenImagePreview(coverUrl, "user_cover_$uid")
+                            },
                     ) {
                         RetryableImage(
                             url = coverUrl,
@@ -410,7 +417,18 @@ private fun AccountCoverCard(
                     placeholderColor = colors.background,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 16.dp),
+                        .padding(start = 16.dp)
+                        .then(
+                            if (avatarUrl.isNotBlank()) {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Image) {
+                                        onOpenImagePreview(avatarUrl, "user_avatar_$uid")
+                                    }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
             }
 
@@ -549,6 +567,7 @@ private fun AccountHeader(
     dark: Boolean,
     colors: CouiPageColors,
     onClick: () -> Unit,
+    onOpenImagePreview: (imageUrl: String, tag: String) -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
     val avatarUrl = profile?.avatarUrl?.takeIf { it.isNotBlank() } ?: fallbackAvatarUrl
@@ -582,7 +601,10 @@ private fun AccountHeader(
                 modifier = Modifier
                     .size(64.dp)
                     .clip(CircleShape)
-                    .background(colors.background),
+                    .background(colors.background)
+                    .clickable(role = Role.Image) {
+                        onOpenImagePreview(avatarUrl, "user_avatar_$uid")
+                    },
             )
         } else {
             Box(
