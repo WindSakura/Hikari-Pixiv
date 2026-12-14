@@ -60,6 +60,7 @@ fun RetryableImage(
     spinnerColor: Color? = null,
     spinnerSize: Dp = 20.dp,
     spinnerStrokeWidth: Dp = 2.dp,
+    onReadyChanged: ((Boolean) -> Unit)? = null,
     onIntrinsicAspectRatio: ((Float) -> Unit)? = null,
 ) {
     if (url == LOCAL_APP_ICON_URI) {
@@ -117,10 +118,12 @@ fun RetryableImage(
         placeholder = placeholderPainter,
         contentScale = contentScale,
         onLoading = {
+            onReadyChanged?.invoke(false)
             if (!isLoading) isLoading = true
             if (isError) isError = false
         },
         onSuccess = { success ->
+            onReadyChanged?.invoke(true)
             if (isLoading) isLoading = false
             if (isError) isError = false
             if (isTimedOut) isTimedOut = false
@@ -132,6 +135,7 @@ fun RetryableImage(
             }
         },
         onError = { errState ->
+            onReadyChanged?.invoke(false)
             if (isLoading) isLoading = false
             isTimedOut = isTimeoutThrowable(errState.result.throwable)
             if (!isError) isError = true

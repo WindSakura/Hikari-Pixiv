@@ -72,7 +72,11 @@ import moe.huiguang.pixiv.design.components.FollowChip
 import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.GlowSurface
+import moe.huiguang.pixiv.design.components.ArtworkAnchor
 import moe.huiguang.pixiv.design.components.RetryableImage
+import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.StatValue
 import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.rememberTextHasOverflow
@@ -138,6 +142,8 @@ internal fun ProfileHeader(
                         .padding(bottom = 38.dp),
                 ) {
                     val coverHeight = (maxWidth / 1.9f).coerceAtMost(220.dp)
+                    val coverAnchor = rememberArtworkAnchor(displayUid to coverUrl, 20.dp)
+                    coverAnchor?.top = 0
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -145,14 +151,15 @@ internal fun ProfileHeader(
                             .clip(AuthorCoverShape)
                             .background(colors.card, AuthorCoverShape)
                             .clickable(role = Role.Image) {
-                                onOpenImagePreview(coverUrl, "user_cover_$displayUid")
+                                coverAnchor.withMotion { onOpenImagePreview(coverUrl, "user_cover_$displayUid") }
                             },
                     ) {
                         RetryableImage(
                             url = coverUrl,
                             contentDescription = profile?.name,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            onReadyChanged = coverAnchor?.let { a -> { a.ready = it } },
+                            modifier = Modifier.fillMaxSize().artworkSource(coverAnchor),
                         )
                         Box(
                             Modifier
@@ -188,7 +195,9 @@ internal fun ProfileHeader(
                 }
 
                 val avatarUrl = profile?.avatarUrl.orEmpty()
+                val avatarAnchor = rememberArtworkAnchor(displayUid to avatarUrl, 32.5.dp, avatarUrl.isNotBlank())
                 AuthorAvatar(
+                    anchor = avatarAnchor,
                     avatarUrl = avatarUrl,
                     size = 72.dp,
                     ringWidth = 3.5.dp,
@@ -202,7 +211,7 @@ internal fun ProfileHeader(
                                 Modifier
                                     .clip(CircleShape)
                                     .clickable(role = Role.Image) {
-                                        onOpenImagePreview(avatarUrl, "user_avatar_$displayUid")
+                                        avatarAnchor.withMotion { onOpenImagePreview(avatarUrl, "user_avatar_$displayUid") }
                                     }
                             } else {
                                 Modifier
@@ -273,7 +282,9 @@ internal fun ProfileHeader(
                     },
             ) {
                 val avatarUrl = profile?.avatarUrl.orEmpty()
+                val avatarAnchor = rememberArtworkAnchor(displayUid to avatarUrl, 32.dp, avatarUrl.isNotBlank())
                 AuthorAvatar(
+                    anchor = avatarAnchor,
                     avatarUrl = avatarUrl,
                     size = 64.dp,
                     ringWidth = 0.dp,
@@ -283,7 +294,7 @@ internal fun ProfileHeader(
                         Modifier
                             .clip(CircleShape)
                             .clickable(role = Role.Image) {
-                                onOpenImagePreview(avatarUrl, "user_avatar_$displayUid")
+                                avatarAnchor.withMotion { onOpenImagePreview(avatarUrl, "user_avatar_$displayUid") }
                             }
                     } else {
                         Modifier
@@ -374,6 +385,7 @@ internal fun AuthorAvatar(
     ringColor: Color,
     placeholderColor: Color,
     modifier: Modifier = Modifier,
+    anchor: ArtworkAnchor? = null,
 ) {
     Box(
         modifier = modifier
@@ -385,11 +397,13 @@ internal fun AuthorAvatar(
         if (avatarUrl.isNotBlank()) {
             RetryableImage(
                 url = avatarUrl,
+                onReadyChanged = anchor?.let { a -> { a.ready = it } },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
+                    .artworkSource(anchor)
                     .background(placeholderColor),
             )
         } else {

@@ -39,6 +39,11 @@ internal val LocalVolumeKeyHandler = staticCompositionLocalOf<MutableState<((Key
  */
 abstract class HikariActivity : ComponentActivity() {
 
+    internal val artworkMotion by lazy { moe.huiguang.pixiv.nav.ArtworkWindowTransition() }
+    internal val motionBars by lazy { mutableMapOf<Any, Pair<Boolean, androidx.compose.ui.layout.LayoutCoordinates>>() }
+    internal val motionEnabled get() = (application as App).container.settings.state.value.let {
+        it.welcomeAccepted && it.sharedViewEnabled
+    }
     private var configRevision by mutableIntStateOf(0)
     private val volumeKeyHandlerState = mutableStateOf<((KeyEvent) -> Boolean)?>(null)
 

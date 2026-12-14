@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,12 +48,14 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import moe.huiguang.pixiv.design.components.NavigationItem
 import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
+import moe.huiguang.pixiv.HikariActivity
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.media.DownloadManager
 import moe.huiguang.pixiv.data.media.DownloadTaskStatus
@@ -189,7 +192,9 @@ fun SettingsScreen(
                         )
                         else -> stringResource(R.string.settings_not_logged_in)
                     }
-                    Item(
+                    NavigationItem(
+                        identity = hasAccounts,
+                        radius = if (state.session == null) 24.dp else 0.dp,
                         onClick = if (hasAccounts) onOpenAccountManagement else onOpenLogin,
                         trailing = { NextChevron() },
                         summary = {
@@ -214,7 +219,7 @@ fun SettingsScreen(
                     }
                     if (state.session != null) {
                         Divider()
-                        Item(
+                        NavigationItem(
                             onClick = onOpenAccountInfo,
                             trailing = { NextChevron() },
                             summary = {
@@ -235,7 +240,7 @@ fun SettingsScreen(
                 }
 
                 Group(title = stringResource(R.string.profile_group_content)) {
-                    Item(
+                    NavigationItem(
                         onClick = onOpenContentFilter,
                         trailing = { NextChevron() },
                         summary = {
@@ -253,7 +258,7 @@ fun SettingsScreen(
                         )
                     }
                     Divider()
-                    Item(
+                    NavigationItem(
                         onClick = onOpenBlockedTags,
                         trailing = { NextChevron() },
                         summary = {
@@ -273,7 +278,8 @@ fun SettingsScreen(
                 }
 
                 Group(title = stringResource(R.string.settings_app_language_group)) {
-                    Item(
+                    NavigationItem(
+                        radius = 24.dp,
                         onClick = onOpenLanguageSettings,
                         trailing = { NextChevron() },
                         summary = {
@@ -321,6 +327,15 @@ fun SettingsScreen(
                         checked = state.contourGlow,
                         onCheckedChange = { settings.setContourGlow(it) },
                     )
+                    if ((LocalActivity.current as? HikariActivity)?.artworkMotion?.supported == true) {
+                        Divider()
+                        SwitchSettingItem(
+                            title = stringResource(R.string.settings_shared_view),
+                            summary = stringResource(R.string.settings_shared_view_summary),
+                            checked = state.sharedViewEnabled,
+                            onCheckedChange = { settings.setSharedViewEnabled(it) },
+                        )
+                    }
                 }
 
                 Group(title = stringResource(R.string.settings_interaction)) {
@@ -345,7 +360,7 @@ fun SettingsScreen(
                         onCheckedChange = { settings.setShowFollowingAuthorWorks(it) },
                     )
                     Divider()
-                    Item(
+                    NavigationItem(
                         onClick = onOpenAutomationSettings,
                         trailing = { NextChevron() },
                         summary = {
@@ -363,7 +378,7 @@ fun SettingsScreen(
                         )
                     }
                     Divider()
-                    Item(
+                    NavigationItem(
                         onClick = onOpenShareFormat,
                         trailing = { NextChevron() },
                         summary = {
@@ -467,7 +482,7 @@ fun SettingsScreen(
                 }
 
                 Group(title = stringResource(R.string.settings_storage)) {
-                    Item(
+                    NavigationItem(
                         onClick = onOpenQualitySettings,
                         trailing = { NextChevron() },
                         summary = {
@@ -493,7 +508,7 @@ fun SettingsScreen(
                         )
                         else -> stringResource(R.string.settings_download_feature_summary)
                     }
-                    Item(
+                    NavigationItem(
                         onClick = onOpenDownloadSettings,
                         trailing = { NextChevron() },
                         summary = {
@@ -511,7 +526,7 @@ fun SettingsScreen(
                         )
                     }
                     Divider()
-                    Item(
+                    NavigationItem(
                         onClick = onOpenNotificationSettings,
                         trailing = { NextChevron() },
                         summary = {
@@ -551,7 +566,8 @@ fun SettingsScreen(
                 }
 
                 Group {
-                    Item(
+                    NavigationItem(
+                        radius = 24.dp,
                         onClick = onOpenAbout,
                         trailing = { NextChevron() },
                     ) {

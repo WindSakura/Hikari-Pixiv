@@ -61,6 +61,7 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import moe.huiguang.pixiv.design.components.NavigationItem
 import com.itos.coui.progressbar.CouiConicProgressRenderer
 import com.itos.coui.progressbar.CouiProgressBarDefaults
 import com.itos.coui.progressbar.ProgressBar
@@ -205,7 +206,7 @@ fun DownloadSettingsScreen(
 
                     // 2. Download history entry
                     Group(title = stringResource(R.string.download_section_history)) {
-                        Item(
+                        NavigationItem(
                             onClick = onOpenHistory,
                             trailing = { NextChevron() },
                             summary = {
@@ -262,7 +263,7 @@ fun DownloadSettingsScreen(
                             userIdLabel = stringResource(R.string.share_var_user_id),
                             userNameLabel = stringResource(R.string.share_var_user_name),
                         )
-                        Item(
+                        NavigationItem(
                             onClick = onOpenNameFormat,
                             trailing = { NextChevron() },
                             summary = {
@@ -291,7 +292,7 @@ fun DownloadSettingsScreen(
                         )
                         if (state.downloadAutoFolder) {
                             Divider()
-                            Item(
+                            NavigationItem(
                                 onClick = onOpenFolderRule,
                                 trailing = { NextChevron() },
                                 summary = {

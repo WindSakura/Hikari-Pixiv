@@ -10,11 +10,54 @@ import moe.huiguang.pixiv.data.model.TrendingTagItem
 import moe.huiguang.pixiv.data.search.SearchIntent
 import moe.huiguang.pixiv.data.search.SearchTagToken
 import moe.huiguang.pixiv.data.store.ContentFilter
+import moe.huiguang.pixiv.data.store.ContentFilterPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchAutocompleteTest {
+
+    @Test
+    fun `recommendations count distinct cooccurrences and skip hidden or excluded works`() {
+        val work = SearchItem(
+            id = "1", category = SearchCategory.ILLUST, title = "", thumbUrl = "sky.jpg", fullUrl = "",
+            userId = "", userName = "", xRestrict = 0, width = 1, height = 1, pageCount = 1,
+            textCount = 0, tags = listOf("Sea", "Sky", "SKY", "Cloud"), seriesTitle = null,
+        )
+        val tags = recommendTags(
+            tokens = listOf(SearchTagToken("sea"), SearchTagToken("night", excluded = true)),
+            works = listOf(
+                work, work.copy(id = "2", tags = listOf("sea", "cloud")),
+                work.copy(id = "3", tags = listOf("Night", "Moon")),
+                work.copy(id = "4", tags = listOf("Muted"), isMuted = true),
+                work.copy(id = "5", tags = listOf("Blurred"), xRestrict = 1),
+                work.copy(id = "6", tags = listOf("Hidden"), aiType = 2),
+            ),
+            favorites = listOf("sky", "Night", "BLOCKED"),
+            history = listOf(SearchHistoryEntry("Sea Sand -Wind", "tag")),
+            trending = listOf(TrendingTagItem("Sun", "太阳", "sun.jpg"), TrendingTagItem("Fog", translatedName = "blocked")),
+            filter = ContentFilter(
+                blockedTags = setOf("blocked"), r18 = ContentFilterPolicy.BLUR, ai = ContentFilterPolicy.FILTER,
+            ),
+        )
+        assertEquals(listOf("Cloud", "SKY", "Sand", "Sun"), tags.map { it.text })
+        assertEquals("sky.jpg", tags.first().coverUrl)
+        assertEquals("sun.jpg", tags.last().coverUrl)
+        assertEquals("太阳", tags.last().secondaryText)
+    }
+
+    @Test
+    fun `cold recommendations prioritize related tag history and limit fallback candidates`() {
+        val tags = recommendTags(
+            tokens = listOf(SearchTagToken("Sea", anyOf = true)),
+            works = emptyList(),
+            favorites = listOf("Sky"),
+            history = listOf(SearchHistoryEntry("sea ~#Cloud -Night", "exact"), SearchHistoryEntry("keyword")),
+            trending = (1..20).map { TrendingTagItem("trend$it") },
+            filter = ContentFilter(),
+        )
+        assertEquals(listOf("Cloud", "Sky") + (1..4).map { "trend$it" }, tags.map { it.text })
+    }
 
     @Test
     fun `buildLocalSuggestions emits direct jump for numeric PID and URL`() {

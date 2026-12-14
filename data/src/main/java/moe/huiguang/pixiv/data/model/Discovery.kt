@@ -32,15 +32,30 @@ data class SeriesNav(
  * Pixiv distinguishes "title & caption" (`s_tc`) from an exact tag match
  * (`s_tag`); both are plain GETs against the same endpoint.
  */
-enum class SearchMode(val sMode: String) {
-    KEYWORD("s_tc"),
-    TAG("s_tag"),
+enum class SearchMode(val sMode: String, val appTarget: String) {
+    KEYWORD("s_tc", "title_and_caption"),
+    TAG("s_tag", "partial_match_for_tags"),
+    EXACT("s_tag_full", "exact_match_for_tags"),
+    TITLE("s_tc", "title_and_caption"),
+    ALL("s_tag_tc", "keyword");
+
+    val tagScope get() = this == TAG || this == EXACT
+    val key get() = name.lowercase()
+    fun webTarget(novel: Boolean) = when {
+        novel && this == TAG -> "s_tag_only"
+        novel && this == ALL -> "s_tag"
+        else -> sMode
+    }
+
+    companion object {
+        fun fromKey(key: String) = entries.firstOrNull { it.key == key } ?: KEYWORD
+    }
 }
 
 /** One searched keyword or tag stored independently from work browsing history. */
 data class SearchHistoryEntry(
     val query: String,
-    /** `"keyword"` or `"tag"`. */
+    /** Stable [SearchMode.key]. */
     val mode: String = "keyword",
     val at: Long = 0L,
 )

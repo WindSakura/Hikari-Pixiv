@@ -125,6 +125,9 @@ import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.formatUiError
+import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.ui.author.AuthorLink
@@ -892,16 +895,19 @@ private fun PixivisionProfileCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (profile.avatarUrl.isNotBlank()) {
+                    val avatar = rememberArtworkAnchor(authorId to profile.avatarUrl, 26.dp, !authorId.isNullOrEmpty())
                     RetryableImage(
                         url = profile.avatarUrl,
+                        onReadyChanged = avatar?.let { a -> { a.ready = it } },
                         contentDescription = profile.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(52.dp)
+                            .artworkSource(avatar)
                             .clip(CircleShape)
                             .background(colors.background)
                             .clickable(enabled = !authorId.isNullOrEmpty()) {
-                                if (!authorId.isNullOrEmpty()) onOpenAuthor(authorId)
+                                if (!authorId.isNullOrEmpty()) avatar.withMotion { onOpenAuthor(authorId) }
                             },
                     )
                     Spacer(Modifier.width(12.dp))
@@ -1284,23 +1290,26 @@ private fun PixivisionRelatedArticleCard(
 ) {
     val cardShape = CouiShape(20.dp, 3f)
     val accent = colors.accent
+    val cover = rememberArtworkAnchor(summary.id to summary.coverUrl, 12.dp, summary.coverUrl.isNotBlank())
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(cardShape)
             .background(colors.card, cardShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button) { cover.withMotion(onClick) }
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (summary.coverUrl.isNotBlank()) {
             RetryableImage(
                 url = summary.coverUrl,
+                onReadyChanged = cover?.let { a -> { a.ready = it } },
                 contentDescription = summary.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .width(108.dp)
                     .height(68.dp)
+                    .artworkSource(cover)
                     .clip(RoundedCornerShape(12.dp))
                     .background(colors.background),
             )
@@ -1459,6 +1468,13 @@ private fun PixivisionWorkCard(
     val cardShape = CouiShape(20.dp, 3f)
     val headerBackdrop = rememberCouiBackdrop()
     val imageBackdrop = rememberCouiBackdrop()
+    val image = rememberArtworkAnchor(work.workId to work.imageUrl, 20.dp, work.imageUrl.isNotBlank())
+    image?.allowCrop = true
+    val avatar = rememberArtworkAnchor(
+        work.authorId to work.authorAvatarUrl,
+        if (isTwoColumn) 18.dp else 20.dp,
+        work.authorId.isNotEmpty() && work.authorAvatarUrl.isNotBlank(),
+    )
     Column(
         Modifier
             .fillMaxWidth()
@@ -1475,7 +1491,7 @@ private fun PixivisionWorkCard(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenWork)
+                    .clickable { image.withMotion(onOpenWork) }
                     .padding(
                         horizontal = if (isTwoColumn) 12.dp else 14.dp,
                         vertical = if (isTwoColumn) 10.dp else 12.dp,
@@ -1484,12 +1500,14 @@ private fun PixivisionWorkCard(
             ) {
                 RetryableImage(
                     url = work.authorAvatarUrl,
+                    onReadyChanged = avatar?.let { a -> { a.ready = it } },
                     contentDescription = work.authorName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(if (isTwoColumn) 36.dp else 40.dp)
+                        .artworkSource(avatar)
                         .clip(CircleShape)
-                        .clickable(enabled = work.authorId.isNotEmpty(), onClick = onOpenAuthor),
+                        .clickable(enabled = work.authorId.isNotEmpty()) { avatar.withMotion(onOpenAuthor) },
                 )
                 Spacer(Modifier.width(if (isTwoColumn) 10.dp else 12.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1508,7 +1526,9 @@ private fun PixivisionWorkCard(
                             text = work.authorName,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable(enabled = work.authorId.isNotEmpty(), onClick = onOpenAuthor),
+                            modifier = Modifier.clickable(enabled = work.authorId.isNotEmpty()) {
+                                avatar.withMotion(onOpenAuthor)
+                            },
                             style = TextStyle(
                                 color = colors.summary,
                                 fontSize = if (isTwoColumn) 12.sp else 13.sp,
@@ -1534,7 +1554,7 @@ private fun PixivisionWorkCard(
                     Modifier
                         .fillMaxWidth()
                         .couiBackdrop(imageBackdrop)
-                        .clickable(onClick = onOpenWork),
+                        .clickable { image.withMotion(onOpenWork) },
                 ) {
                     val imageModifier = if (isTwoColumn) {
                         Modifier
@@ -1555,12 +1575,13 @@ private fun PixivisionWorkCard(
                     }
                     RetryableImage(
                         url = work.imageUrl,
+                        onReadyChanged = image?.let { a -> { a.ready = it } },
                         contentDescription = work.title,
                         contentScale = ContentScale.Crop,
                         onIntrinsicAspectRatio = { ratio ->
                             if (!isTwoColumn && ratio > 0f) intrinsicAspect = ratio
                         },
-                        modifier = imageModifier,
+                        modifier = imageModifier.artworkSource(image),
                     )
                 }
                 GlowChip(

@@ -2,6 +2,7 @@ package moe.huiguang.pixiv.ui.search
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -135,6 +136,12 @@ import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
+import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.captureBeforePress
+import moe.huiguang.pixiv.design.components.motionBar
+import moe.huiguang.pixiv.design.components.rememberControlAnchor
+import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.design.components.formatThrowableMarker
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
@@ -325,6 +332,7 @@ fun SearchTopBar(
             Spacer(
                 Modifier
                     .fillMaxWidth()
+                    .motionBar(top = true)
                     .height(collapsedTotalDp + collapseSpanDp * (1f - riseProgress)),
             )
         }
@@ -431,7 +439,7 @@ fun SearchTopBar(
                         val snapshot = tabState.tokenizedState.snapshot
                         val combined = snapshot.combinedQuery()
                         if (combined.isNotEmpty()) {
-                            val resolvedMode = if (snapshot.tokens.isNotEmpty()) SearchMode.TAG else mode
+                            val resolvedMode = if (snapshot.tokens.isNotEmpty()) tabState.tokenizedState.scope else mode
                             onSubmit(combined, resolvedMode)
                         }
                     },
@@ -549,7 +557,7 @@ fun SearchTab(
 
     val draftText = tabState.tokenizedState.draftText
     val committedTokens = tabState.tokenizedState.tokens
-    val showFloatingTray = tabState.searching && committedTokens.size >= 2
+    val showFloatingTray = tabState.searching && committedTokens.isNotEmpty()
     var floatingTrayHeightPx by remember { mutableIntStateOf(0) }
     val targetTrayExtraDp = if (showFloatingTray && floatingTrayHeightPx > 0) {
         with(density) { floatingTrayHeightPx.toDp() } + 4.dp
@@ -582,11 +590,17 @@ fun SearchTab(
         autocomplete.authorSuggestions.isNotEmpty() ||
         autocomplete.authorsRequireLogin ||
         autocomplete.workSuggestions.isNotEmpty()
-    val filteredSearchHistory = remember(state.searchHistory, activeFilterQuery) {
+    // A chip navigation writes history synchronously. Pin the rows above the
+    // source until the next search interaction so SharedView can return to it.
+    var pinnedHistory by remember(tabState.refreshTick, tabState.searching, activeFilterQuery) {
+        mutableStateOf<List<SearchHistoryEntry>?>(null)
+    }
+    val history = pinnedHistory ?: state.searchHistory
+    val filteredSearchHistory = remember(history, activeFilterQuery) {
         if (activeFilterQuery.isEmpty()) {
-            state.searchHistory
+            history
         } else {
-            state.searchHistory.filter { it.query.contains(activeFilterQuery, ignoreCase = true) }
+            history.filter { it.query.contains(activeFilterQuery, ignoreCase = true) }
         }
     }
     val visibleTrendingTags = remember(tabState.trendingTags, state.contentFilter, activeFilterQuery) {
@@ -686,7 +700,7 @@ fun SearchTab(
                                     val combined = MultiTagQuery.combineQuery(committedTokens, suggestion.text)
                                     if (combined.isNotEmpty()) {
                                         tabState.modeKey = "tag"
-                                        onSubmitSearch(combined, SearchMode.TAG)
+                                        onSubmitSearch(combined, tabState.tokenizedState.scope)
                                     }
                                 }
                                 else -> {
@@ -735,8 +749,13 @@ fun SearchTab(
                 }
 
                 item(key = "search-history-chips") {
-                    val canCollapse = activeFilterQuery.isEmpty() &&
-                        filteredSearchHistory.size > COLLAPSED_SEARCH_HISTORY_COUNT
+                    val hiddenCount = (filteredSearchHistory.size - COLLAPSED_SEARCH_HISTORY_COUNT).coerceAtLeast(0)
+                    val canCollapse = activeFilterQuery.isEmpty() && hiddenCount > 0
+                    val extraAlpha by animateFloatAsState(
+                        targetValue = if (historyExpanded) 1f else 0f,
+                        animationSpec = tween(180),
+                        label = "searchHistoryReveal",
+                    )
                     val displayed = if (canCollapse && !historyExpanded) {
                         filteredSearchHistory.take(COLLAPSED_SEARCH_HISTORY_COUNT)
                     } else {
@@ -746,38 +765,41 @@ fun SearchTab(
                         FlowRow(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animateContentSize(spring(dampingRatio = 0.88f, stiffness = 460f))
                                 .padding(horizontal = 16.dp)
                                 .padding(top = 4.dp, bottom = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            displayed.forEach { entry ->
-                                SearchHistoryTermChip(
-                                    entry = entry,
-                                    backdrop = staticBackdrop,
-                                    dark = effectDark,
-                                    onClick = {
-                                        if (tabState.searching && committedTokens.isNotEmpty() &&
-                                            !MultiTagQuery.isCompoundTagQuery(entry.query)
-                                        ) {
-                                            val combined = MultiTagQuery.combineQuery(committedTokens, entry.query)
-                                            if (combined.isNotEmpty()) {
-                                                tabState.modeKey = "tag"
-                                                onSubmitSearch(combined, SearchMode.TAG)
-                                            }
-                                        } else {
-                                            val entryMode = if (entry.mode == "tag") {
-                                                SearchMode.TAG
+                            displayed.forEachIndexed { index, entry ->
+                                androidx.compose.runtime.key(entry.mode, entry.query) {
+                                    SearchHistoryTermChip(
+                                        entry = entry,
+                                        modifier = if (canCollapse && index >= COLLAPSED_SEARCH_HISTORY_COUNT) {
+                                            Modifier.graphicsLayer { alpha = extraAlpha }
+                                        } else Modifier,
+                                        backdrop = staticBackdrop,
+                                        dark = effectDark,
+                                        onClick = {
+                                            pinnedHistory = history
+                                            if (tabState.searching && committedTokens.isNotEmpty() &&
+                                                !MultiTagQuery.isCompoundTagQuery(entry.query)
+                                            ) {
+                                                val combined = MultiTagQuery.combineQuery(committedTokens, entry.query)
+                                                if (combined.isNotEmpty()) {
+                                                    tabState.modeKey = "tag"
+                                                    onSubmitSearch(combined, tabState.tokenizedState.scope)
+                                                }
                                             } else {
-                                                SearchMode.KEYWORD
+                                                val entryMode = SearchMode.fromKey(entry.mode)
+                                                onSubmitSearch(entry.query, entryMode)
                                             }
-                                            onSubmitSearch(entry.query, entryMode)
-                                        }
-                                    },
-                                    onLongClick = {
-                                        pendingDeleteQuery = entry.query
-                                    },
-                                )
+                                        },
+                                        onLongClick = {
+                                            pendingDeleteQuery = entry.query
+                                        },
+                                    )
+                                }
                             }
                             if (canCollapse) {
                                 GlowChip(
@@ -786,7 +808,7 @@ fun SearchTab(
                                     } else {
                                         stringResource(
                                             R.string.search_history_expand,
-                                            filteredSearchHistory.size,
+                                            hiddenCount,
                                         )
                                     },
                                     onClick = { historyExpanded = !historyExpanded },
@@ -824,21 +846,26 @@ fun SearchTab(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             visibleFavoriteTags.forEach { tag ->
-                                TagButton(
-                                    text = "#$tag",
-                                    onClick = {
-                                        if (tabState.searching && committedTokens.isNotEmpty()) {
-                                            val combined = MultiTagQuery.combineQuery(committedTokens, tag)
-                                            if (combined.isNotEmpty()) {
-                                                tabState.modeKey = "tag"
-                                                onSubmitSearch(combined, SearchMode.TAG)
+                                androidx.compose.runtime.key(tag) {
+                                    val chip = rememberControlAnchor(tag, 20.dp)
+                                    TagButton(
+                                        modifier = Modifier.artworkSource(chip).captureBeforePress(chip),
+                                        text = "#$tag",
+                                        onClick = {
+                                            pinnedHistory = history
+                                            if (tabState.searching && committedTokens.isNotEmpty()) {
+                                                val combined = MultiTagQuery.combineQuery(committedTokens, tag)
+                                                if (combined.isNotEmpty()) {
+                                                    tabState.modeKey = "tag"
+                                                    chip.withMotion { onSubmitSearch(combined, tabState.tokenizedState.scope) }
+                                                }
+                                            } else {
+                                                chip.withMotion { onSubmitSearch(tag, SearchMode.TAG) }
                                             }
-                                        } else {
-                                            onSubmitSearch(tag, SearchMode.TAG)
-                                        }
-                                    },
-                                    backdrop = staticBackdrop,
-                                )
+                                        },
+                                        backdrop = staticBackdrop,
+                                    )
+                                }
                             }
                         }
                     }
@@ -937,7 +964,7 @@ fun SearchTab(
                                                     val combined = MultiTagQuery.combineQuery(committedTokens, item.tag)
                                                     if (combined.isNotEmpty()) {
                                                         tabState.modeKey = "tag"
-                                                        onSubmitSearch(combined, SearchMode.TAG)
+                                                        onSubmitSearch(combined, tabState.tokenizedState.scope)
                                                     }
                                                 } else {
                                                     onSubmitSearch(item.tag, SearchMode.TAG)
@@ -1002,6 +1029,7 @@ fun SearchTab(
             text = stringResource(R.string.action_clear),
             onClick = {
                 settings.clearSearchHistory()
+                pinnedHistory = null
                 tabState.confirmClear = false
             },
             style = CouiDialogActionStyle.Primary,
@@ -1027,6 +1055,7 @@ fun SearchTab(
                 pendingDeleteQuery = null
                 if (target != null) {
                     settings.removeSearchHistory(target)
+                    pinnedHistory = pinnedHistory?.filterNot { it.query.equals(target, ignoreCase = true) }
                 }
             },
             style = CouiDialogActionStyle.Primary,
@@ -1101,11 +1130,16 @@ private fun SearchHistoryTermChip(
     dark: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val label = if (entry.mode == "tag") "#${entry.query}" else entry.query
+    val mode = SearchMode.fromKey(entry.mode)
+    val label = if (mode == SearchMode.KEYWORD) entry.query else
+        MultiTagQuery.parseTokens(entry.query).joinToString(" ") { it.label(mode.tagScope) }
+    val chip = rememberControlAnchor(label, 20.dp)
     GlowChip(
+        modifier = modifier.artworkSource(chip).captureBeforePress(chip),
         text = label,
-        onClick = onClick,
+        onClick = { chip.withMotion(onClick) },
         onLongClick = onLongClick,
         backdrop = backdrop,
         dark = dark,
@@ -1129,12 +1163,18 @@ private fun TrendingTagCard(
     val interaction = remember { MutableInteractionSource() }
     val indication = rememberCardPressIndication(TrendingTagCardShape, dark)
     val shouldBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType)
+    // The result header can show a different work. Animate the labelled tile, not a cover match.
+    val tile = rememberArtworkAnchor(
+        item.tag to item.thumbUrl, 14.dp, enabled = item.thumbUrl.isNotBlank(),
+    )
     val showTranslation = item.translatedName.isNotBlank() &&
         !item.translatedName.equals(item.tag, ignoreCase = true)
 
     Box(
         modifier = modifier
             .aspectRatio(1f)
+            .artworkSource(tile)
+            .captureBeforePress(tile)
             .clip(TrendingTagCardShape)
             .background(colors.card, TrendingTagCardShape)
             .combinedClickable(
@@ -1143,11 +1183,11 @@ private fun TrendingTagCard(
                 role = Role.Button,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
+                    tile.withMotion(onClick)
                 },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongClick()
+                    tile.withMotion(onLongClick)
                 },
             ),
     ) {
@@ -1158,6 +1198,7 @@ private fun TrendingTagCard(
             RetryableImage(
                 url = resolvedThumbUrl,
                 contentDescription = item.tag,
+                onReadyChanged = tile?.let { anchor -> { anchor.ready = it } },
                 contentScale = ContentScale.Crop,
                 allowRgb565 = listQuality != ImageQuality.ORIGINAL,
                 maxDecodeSizePx = listMaxDecodeSizePx(listQuality),

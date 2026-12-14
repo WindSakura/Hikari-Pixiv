@@ -78,7 +78,7 @@
 .\gradlew.bat :data:testDebugUnitTest --offline
 ```
 
-当前共包含 **22 个测试类、205 项测试用例**：
+当前共包含 **22 个测试类、209 项测试用例**：
 
 | 测试类 | 用例数 | 覆盖范围 |
 | --- | --- | --- |
@@ -87,13 +87,13 @@
 | `SearchIntentTest` | 16 | 数字 PID、各类 Pixiv URL 与纯关键词识别 |
 | `NovelBlocksTest` | 14 | 小说章节、`[newpage]`、内嵌插图、注音、空白缩进及全文搜索命中 |
 | `AppUpdateServiceTest` | 12 | 版本比较、GitHub Release JSON / Atom 解析、折叠语言切换与四语日志提取及下载校验 |
-| `LinkedWorksTest` | 10 | 简介 HTML 清洗、关联作品与作者链接提取及去重 |
+| `LinkedWorksTest` | 12 | 简介 HTML 清洗、关联作品与作者链接提取及去重 |
 | `ExternalPixivLinkParserTest` | 9 | 外部深链、插画/漫画系列、短链、`userinfo` 拒绝与超时错误识别 |
 | `EngagementRepositoryTest` | 8 | 收藏/关注请求节流与 429 退避策略 |
 | `RecommendQualityTest` | 7 | 登录态与访客态首页推荐流质量过滤、软重排与同作者聚合上限 |
 | `SearchApiHttpTest` | 7 | 搜索独立分页流、日期/AI/收藏阈值与 `popular-preview` / `users入り` 回退及标签联想 |
 | `FavoriteStoreTest` | 6 | 作品收藏、作者关注、系列追更的持久化与迁移 |
-| `MultiTagQueryTest` | 6 | 多标签解析、包含/排除切换、联想词替换与分词 |
+| `MultiTagQueryTest` | 8 | 多标签解析、包含/排除/任一（`OR`）条件切换、联想词替换与分词 |
 | `PixivOAuthClientTest` | 6 | OAuth2 PKCE、Client Hash、Token 交换/刷新、重定向禁用与官方域名校验 |
 | `HomeFeedCacheTest` | 5 | 按账号隔离缓存与跨账号清理 |
 | `DownloadFormattingTest` | 4 | 自定义命名模板与按作者/标签/日期分目录规则 |

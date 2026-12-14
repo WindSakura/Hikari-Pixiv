@@ -73,6 +73,7 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import moe.huiguang.pixiv.design.components.NavigationItem
 import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
@@ -269,7 +270,7 @@ fun AboutScreen(
                     }
                     if (devModeUnlocked) {
                         Divider()
-                        Item(
+                        NavigationItem(
                             onClick = onOpenDeveloperOptions,
                             trailing = { NextChevron() },
                             summary = {
@@ -290,7 +291,7 @@ fun AboutScreen(
                 }
 
                 Group(title = stringResource(R.string.about_group_legal)) {
-                    Item(
+                    NavigationItem(
                         onClick = { onOpenDoc("agreement") },
                         trailing = { NextChevron() },
                     ) {
@@ -301,7 +302,7 @@ fun AboutScreen(
                         )
                     }
                     Divider()
-                    Item(
+                    NavigationItem(
                         onClick = { onOpenDoc("copyright") },
                         trailing = { NextChevron() },
                     ) {
@@ -312,7 +313,7 @@ fun AboutScreen(
                         )
                     }
                     Divider()
-                    Item(
+                    NavigationItem(
                         onClick = { onOpenDoc("licenses") },
                         trailing = { NextChevron() },
                     ) {
@@ -325,7 +326,7 @@ fun AboutScreen(
                 }
 
                 Group(title = stringResource(R.string.about_group_community)) {
-                    Item(
+                    NavigationItem(
                         onClick = { onOpenDoc("ack") },
                         trailing = { NextChevron() },
                     ) {
@@ -808,6 +809,14 @@ private val OpenSourceComponents = listOf(
         homepageUrl = "https://github.com/JetBrains/java-annotations",
         copyright = "JetBrains s.r.o.",
     ),
+    OpenSourceComponent(
+        name = "ITGSA SharedView Kit",
+        licenseShort = "MIT",
+        licenseAsset = "itgsa-sharedview-mit",
+        homepageHost = "gitee.com",
+        homepageUrl = "https://gitee.com/itgsa_sharedviewkit/SharedViewDemo",
+        copyright = "Copyright (c) 2026 金标联盟 (ITGSA)",
+    ),
 )
 
 /**
@@ -838,6 +847,7 @@ fun AboutDocScreen(
         "license:coui-notice" -> "COUI-Kit NOTICE"
         "license:lucide-isc" -> "Lucide Icons License (ISC / MIT)"
         "license:compose-icons-mit" -> "MIT License (Compose Icons)"
+        "license:itgsa-sharedview-mit" -> "MIT License (ITGSA SharedView Kit)"
         else -> stringResource(R.string.about_title)
     }
 
@@ -976,7 +986,8 @@ private fun OpenSourceLicensesContent(
                     .fillMaxWidth()
                     .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 360f)),
             ) {
-                Item(
+                NavigationItem(
+                    identity = component.name,
                     trailing = {
                         Text(
                             text = component.licenseShort,
@@ -1061,7 +1072,7 @@ private fun OpenSourceLicensesContent(
                             )
                             if (component.extraLicenseAsset != null) {
                                 Divider()
-                                Item(onClick = { onOpenDoc("license:${component.extraLicenseAsset}") }) {
+                                NavigationItem(onClick = { onOpenDoc("license:${component.extraLicenseAsset}") }) {
                                     Text(
                                         text = stringResource(R.string.license_view_bsd_text),
                                         kind = CouiTextKind.ItemTitle,
@@ -1071,7 +1082,7 @@ private fun OpenSourceLicensesContent(
                             }
                             if (component.noticeAsset != null) {
                                 Divider()
-                                Item(onClick = { onOpenDoc("license:${component.noticeAsset}") }) {
+                                NavigationItem(onClick = { onOpenDoc("license:${component.noticeAsset}") }) {
                                     Text(
                                         text = stringResource(R.string.license_view_coui_notice),
                                         kind = CouiTextKind.ItemTitle,

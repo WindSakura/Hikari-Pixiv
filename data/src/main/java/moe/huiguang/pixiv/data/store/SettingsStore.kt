@@ -220,6 +220,7 @@ data class SettingsState(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val contourGlow: Boolean = true,
+    val sharedViewEnabled: Boolean = true,
     val leftHanded: Boolean = false,
     val welcomeAccepted: Boolean = false,
     val history: List<HistoryEntry> = emptyList(),
@@ -912,6 +913,11 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(contourGlow = value)
     }
 
+    fun setSharedViewEnabled(value: Boolean) {
+        store.putBoolean(KEY_SHARED_VIEW_ENABLED, value)
+        _state.value = _state.value.copy(sharedViewEnabled = value)
+    }
+
     fun setLeftHanded(value: Boolean) {
         store.putBoolean(KEY_LEFT_HANDED, value)
         _state.value = _state.value.copy(leftHanded = value)
@@ -1124,7 +1130,7 @@ class SettingsStore(private val store: KeyValueStore) {
     ) {
         val normalized = query.trim()
         if (normalized.isEmpty()) return
-        val modeKey = if (mode == SearchMode.TAG) "tag" else "keyword"
+        val modeKey = mode.key
         val entry = SearchHistoryEntry(query = normalized, mode = modeKey, at = at)
         val next = (listOf(entry) + _state.value.searchHistory.filterNot {
             it.query.equals(normalized, ignoreCase = true)
@@ -1286,6 +1292,7 @@ class SettingsStore(private val store: KeyValueStore) {
             language = AppLanguage.fromTag(store.getString(KEY_LANGUAGE)),
             themeMode = ThemeMode.fromKey(store.getString(KEY_THEME)),
             contourGlow = store.getBoolean(KEY_CONTOUR_GLOW, true),
+            sharedViewEnabled = store.getBoolean(KEY_SHARED_VIEW_ENABLED, true),
             leftHanded = store.getBoolean(KEY_LEFT_HANDED, false),
             welcomeAccepted = store.getBoolean(KEY_WELCOME_ACCEPTED, false),
             history = loadHistory(),
@@ -1441,7 +1448,7 @@ class SettingsStore(private val store: KeyValueStore) {
                     val o = array.optJSONObject(i) ?: continue
                     val query = o.optString("q").trim()
                     if (query.isEmpty() || !seen.add(query.lowercase())) continue
-                    val mode = if (o.optString("m") == "tag") "tag" else "keyword"
+                    val mode = SearchMode.fromKey(o.optString("m")).key
                     add(
                         SearchHistoryEntry(
                             query = query,
@@ -1462,7 +1469,7 @@ class SettingsStore(private val store: KeyValueStore) {
             array.put(
                 JSONObject().apply {
                     put("q", e.query)
-                    if (e.mode == "tag") put("m", "tag")
+                    if (e.mode != "keyword") put("m", e.mode)
                     if (e.at != 0L) put("at", e.at)
                 },
             )
@@ -1637,6 +1644,7 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_LANGUAGE = "language"
         private const val KEY_THEME = "theme_mode"
         private const val KEY_CONTOUR_GLOW = "contour_glow"
+        private const val KEY_SHARED_VIEW_ENABLED = "shared_view_enabled"
         private const val KEY_LEFT_HANDED = "left_handed"
         private const val KEY_WELCOME_ACCEPTED = "welcome_accepted"
         private const val KEY_HISTORY = "history"

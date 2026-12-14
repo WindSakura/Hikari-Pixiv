@@ -132,6 +132,21 @@ class SearchApiHttpTest {
                 assertFalse(novelPage.hasMore)
                 assertTrue(lastNovelQuery.contains("scd="))
                 assertTrue(lastNovelQuery.contains("ecd="))
+                for ((scope, art, novel) in listOf(
+                    Triple(SearchMode.TAG, "s_tag", "s_tag_only"),
+                    Triple(SearchMode.EXACT, "s_tag_full", "s_tag_full"),
+                    Triple(SearchMode.TITLE, "s_tc", "s_tc"),
+                    Triple(SearchMode.ALL, "s_tag_tc", "s_tag"),
+                )) {
+                    val query = "海 ~#朝 ~#夕 -夜"
+                    api.searchArtworksPage(query, scope, category = SearchCategory.MANGA)
+                    api.searchNovelsPage(query, scope)
+                    assertTrue("s_mode=$art" in lastArtQuery.split('&'))
+                    assertTrue("s_mode=$novel" in lastNovelQuery.split('&'))
+                    for (params in listOf(lastArtQuery, lastNovelQuery)) {
+                        assertTrue(java.net.URLDecoder.decode(params, "UTF-8").contains("word=海 -夜 (朝 OR 夕)&"))
+                    }
+                }
             } finally {
                 server.stop(0)
             }
@@ -292,7 +307,7 @@ class SearchApiHttpTest {
         }
 
     @Test
-    fun `app api switches search_target between exact and partial match for multi-tag queries`() =
+    fun `search target follows selected scope regardless of token count`() =
         runBlocking {
             val queries = mutableListOf<String>()
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -318,9 +333,14 @@ class SearchApiHttpTest {
                 )
                 appApi.searchArtworksPage(word = "風景", mode = SearchMode.TAG, page = 1)
                 appApi.searchArtworksPage(word = "風景 青空 -AI", mode = SearchMode.TAG, page = 1)
-                assertEquals(2, queries.size)
-                assertTrue(queries[0].contains("search_target=exact_match_for_tags"))
+                appApi.searchArtworksPage(word = "風景 ~#青空 ~#海 -AI", mode = SearchMode.EXACT)
+                appApi.searchArtworksPage(word = "風景 -AI", mode = SearchMode.TITLE)
+                assertEquals(4, queries.size)
+                assertTrue(queries[0].contains("search_target=partial_match_for_tags"))
                 assertTrue(queries[1].contains("search_target=partial_match_for_tags"))
+                assertTrue(queries[2].contains("search_target=exact_match_for_tags"))
+                assertTrue(java.net.URLDecoder.decode(queries[2], "UTF-8").contains("word=風景 -AI (青空 OR 海)&"))
+                assertTrue(queries[3].contains("search_target=title_and_caption"))
             } finally {
                 server.stop(0)
             }
@@ -625,13 +645,15 @@ class SearchApiHttpTest {
                 // Subsequent request uses `users入り` directly in 1 call without probing bookmark_num_min.
                 val pageNext = appApi.searchArtworksPage(
                     word = "風景",
-                    mode = SearchMode.TAG,
+                    mode = SearchMode.EXACT,
                     page = 1,
                     minBookmarks = 5000,
                 )
                 assertEquals(listOf("777"), pageNext.items.map { it.id })
                 assertEquals(3, queries.size)
                 assertFalse(queries[2].contains("bookmark_num_min"))
+                assertTrue(queries[2].contains("5000users%E5%85%A5%E3%82%8A"))
+                assertTrue(queries[2].contains("search_target=exact_match_for_tags"))
             } finally {
                 server.stop(0)
             }

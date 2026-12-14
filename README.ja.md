@@ -101,7 +101,7 @@
 
 | カテゴリ | 機能概要 |
 | :--- | :--- |
-| **🎨 純粋な COUI デザイン** | Material 3 に依存せず `COUI-Kit 17.0.1` の視覚・モーション設計に完全準拠。ライト/ダーク切替、エッジグロウ効果の独立スイッチ、左利き向けフローティングバー配置に対応。 |
+| **🎨 純粋な COUI デザイン** | Material 3 に依存せず `COUI-Kit 17.0.1` の視覚・モーション設計に完全準拠。ライト/ダーク切替、エッジグロウ効果の独立スイッチ、左利き向けフローティングバー配置、対応端末でのシームレスウィンドウ遷移（`ITGSA SharedView Kit`）に対応。 |
 | **🏠 ホームとオフラインキャッシュ** | おすすめ・ランキング・フォロー新着・ブックマークの4セクションに加え Pixivision 特集を統合。未ログイン時のタグ補完、アカウント別のローカルキャッシュ（`HomeFeedCache`）、画質設定、R-18 / R-18G / AI フィルターを搭載。 |
 | **🔎 多タグ検索と外部リンク連携** | イラスト・マンガ・小説・作者の4タブ検索、タグバブル入力と除外（`-`）切替、サジェスト、人気順、ブックマーク数（`100+`〜`10000+`）・AI・期間フィルターに対応。テキスト選択「絵光で開く」や Pixiv / Pixivision / `pixiv.me` リンクを直接ハンドリング。 |
 | **🖼️ ビューアとダウンロード管理** | 全画面ビューアでの縦スクロール/横ページ切替、ダブルタップ多段階ズーム・ピンチズーム、アイコン/背景の全画面プレビューに対応。ダウンロード機能ではリアルタイム速度・一時停止/再開・カスタム命名・自動フォルダ分類・同時実行数制御、オフライン閲覧をサポート。 |
@@ -114,7 +114,7 @@
 
 - **動作環境**：Android 14 以上（`minSdk = 34`、`targetSdk = 37`）
 - **パッケージ名**：`moe.huiguang.pixiv`
-- **現行バージョン**：`0.3.3`
+- **現行バージョン**：`0.3.4`
 
 1. [GitHub Releases](https://github.com/silorny/Hikari-Pixiv/releases) から最新の署名済み `app-release.apk` をダウンロードしてインストールします。
 2. 初回起動時に利用規約およびプライバシーポリシーへ同意すると、通信機能とバックグラウンド通知ポーリングが有効になります。
@@ -211,6 +211,7 @@ $env:JAVA_HOME = "<path-to-jdk17>"
 ```text
 Hikari-Pixiv/
 ├── app/                         # アプリ本体、Compose デザイン層および各画面（:app）
+│   ├── libs/                    # SHA-256 検証済みランタイムライブラリ（ITGSA SharedView Kit）
 │   ├── src/main/assets/licenses # 同梱オープンソースライセンスおよび COUI-Kit NOTICE 原文
 │   ├── src/main/java/moe/huiguang/pixiv/
 │   │   ├── design/              # COUI ラッパー、GlowSurface 等のデザインコンポーネント
@@ -238,7 +239,7 @@ Hikari-Pixiv/
 - **Telegram グループ**：[グループに参加](https://t.me/+PYSc-rhPaWs4Mjhl)
 - **Telegram チャンネル**：[@Hikari_Pixiv](https://t.me/Hikari_Pixiv)
 - **Discord サーバー**：[コミュニティに参加](https://discord.gg/KM2HwUMbNP)
-- **謝辞**：UI フレームワークは [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`17.0.1` · MPL-2.0）をベースに構築し、`Lucide Icons`、`Coil 3`、`OkHttp`、`JetBrains Compose` を利用しています。
+- **謝辞**：UI フレームワークは [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`17.0.1` · MPL-2.0）をベースに構築し、`Lucide Icons`、`Coil 3`、`OkHttp`、`JetBrains Compose`、`ITGSA SharedView Kit` を利用しています。
 
 ---
 

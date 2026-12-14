@@ -40,6 +40,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.dialog.CouiDialogAction
@@ -75,6 +77,27 @@ import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
 import moe.huiguang.pixiv.ui.common.workMeta
 
+// PageActivity owns the session. SettingsStore replaces its immutable list on each
+// visit, so retaining the old list keeps return targets stable through recreation.
+private class HistorySession(private val settings: SettingsStore) : ViewModel() {
+    var entries by mutableStateOf(settings.current.history)
+        private set
+
+    fun refresh() {
+        entries = settings.current.history
+    }
+
+    fun remove(entry: HistoryEntry) {
+        settings.removeHistory(entry.pid, entry.kind)
+        entries = entries.filterNot { it.pid == entry.pid && it.kind == entry.kind }
+    }
+
+    fun clear() {
+        settings.clearHistory()
+        entries = emptyList()
+    }
+}
+
 /**
  * On-device lookup history, newest first, filtered by work type across a
  * persistent 4-page [HorizontalPager] so switching filters never recreates
@@ -93,6 +116,7 @@ fun HistoryScreen(
     val windowBackdrop = rememberCouiWindowBackdrop()
     val scope = rememberCoroutineScope()
     val state by settings.state.collectAsState()
+    val session = viewModel { HistorySession(settings) }
     var confirmClear by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     var savedFilter by rememberSaveable { mutableIntStateOf(state.historyFilter) }
@@ -195,8 +219,8 @@ fun HistoryScreen(
             ) { pageFilter ->
                 val overscroll = rememberCouiOverscrollEffect()
                 val pageListState = listStates[pageFilter]
-                val entries = remember(state.history, pageFilter, state.contentFilter) {
-                    state.history.filter {
+                val entries = remember(session.entries, pageFilter, state.contentFilter) {
+                    session.entries.filter {
                         matchesHistoryFilter(it, pageFilter) &&
                             !state.contentFilter.shouldHide(it.xRestrict, it.aiType)
                     }
@@ -239,7 +263,7 @@ fun HistoryScreen(
                                     controller = swipeController,
                                     backdrop = staticBackdrop,
                                     onClick = { onOpen(entry) },
-                                    onDelete = { settings.removeHistory(entry.pid, entry.kind) },
+                                    onDelete = { session.remove(entry) },
                                 ) {
                                     WorkRowBody(
                                         thumbUrl = entry.thumbUrl,
@@ -374,9 +398,13 @@ fun HistoryScreen(
                             ),
                             CouiMenuItem(
                                 value = 4,
-                                text = stringResource(R.string.search_menu_clear_history),
+                                text = stringResource(R.string.history_refresh_page),
                                 dividerBefore = true,
-                                enabled = state.history.isNotEmpty(),
+                            ),
+                            CouiMenuItem(
+                                value = 5,
+                                text = stringResource(R.string.search_menu_clear_history),
+                                enabled = session.entries.isNotEmpty() || state.history.isNotEmpty(),
                             ),
                         ),
                         onItemClick = { item ->
@@ -384,6 +412,10 @@ fun HistoryScreen(
                             if (item.value in 0..3) {
                                 scope.launch { pagerState.animateScrollToPage(item.value) }
                             } else if (item.value == 4) {
+                                swipeController.close()
+                                session.refresh()
+                                listStates.forEach { it.requestScrollToItem(0) }
+                            } else if (item.value == 5) {
                                 confirmClear = true
                             }
                         },
@@ -403,7 +435,8 @@ fun HistoryScreen(
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.history_clear),
             onClick = {
-                settings.clearHistory()
+                swipeController.close()
+                session.clear()
                 confirmClear = false
             },
             style = CouiDialogActionStyle.Primary,

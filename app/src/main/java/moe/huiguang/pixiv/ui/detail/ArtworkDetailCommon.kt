@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -143,6 +144,13 @@ import moe.huiguang.pixiv.design.components.FollowChip
 import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.RetryErrorState
+import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.captureBeforePress
+import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.ArtworkAnchor
+import moe.huiguang.pixiv.design.components.CoverImage
+import moe.huiguang.pixiv.design.components.rememberControlAnchor
+import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.StatValue
@@ -760,6 +768,7 @@ fun ArtworkDetailScaffold(
                     val statusTopPx = with(density) { statusTop.toPx() }
                     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                     var currentCoverPage by rememberSaveable(controller.workId) { mutableIntStateOf(0) }
+                    val coverAnchors = remember(controller.workId) { mutableMapOf<Int, ArtworkAnchor>() }
                     val isExpanded = rememberIsLandscapeSplit()
                     val singlePaneColumns = rememberAdaptiveGridColumns()
                     val rightPaneColumns = if (isExpanded) 2 else singlePaneColumns
@@ -935,6 +944,7 @@ fun ArtworkDetailScaffold(
                                         if (includeCoverInGrid) {
                                             Spacer(Modifier.height(statusTop + 52.dp + 8.dp))
                                             CoverPager(
+                                                anchors = coverAnchors,
                                                 detail = workDetail,
                                                 pages = pages,
                                                 localPageUris = localPageUris,
@@ -1026,7 +1036,7 @@ fun ArtworkDetailScaffold(
 
                                         LinkedWorksSection(
                                             descriptionHtml = workDetail.description,
-                                            currentKind = kind.routeKind,
+                                            currentKind = "illust", // Manga shares Pixiv's illustration IDs.
                                             currentId = workDetail.id,
                                             series = workDetail.series,
                                             api = api,
@@ -1218,6 +1228,7 @@ fun ArtworkDetailScaffold(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     CoverPager(
+                                        anchors = coverAnchors,
                                         detail = workDetail,
                                         pages = pages,
                                         localPageUris = localPageUris,
@@ -1357,7 +1368,7 @@ fun ArtworkDetailScaffold(
                                         }
                                     }
                                 } else if (targetPrimaryMode == DetailPrimaryMode.VIEW_IMAGE) {
-                                    onOpenViewer(currentCoverPage)
+                                    coverAnchors[currentCoverPage].withMotion { onOpenViewer(currentCoverPage) }
                                 }
                             },
                             modifier = Modifier.align(Alignment.BottomCenter),
@@ -1670,6 +1681,7 @@ private fun DetailTopBar(
 
 @Composable
 private fun CoverPager(
+    anchors: MutableMap<Int, ArtworkAnchor>,
     detail: IllustDetail,
     pages: List<IllustPage>,
     localPageUris: Map<Int, String> = emptyMap(),
@@ -1683,6 +1695,33 @@ private fun CoverPager(
     fillPane: Boolean = false,
 ) {
     val pagerState = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
+    fun imageAt(index: Int): CoverImage? {
+        if (index !in 0 until pagerState.pageCount) return null
+        val local = localPageUris[index]
+        if (!offlineReady && local == null) return null
+        val page = pages.getOrNull(index)
+        val url = local ?: resolveDetailImageUrl(
+            smallUrl = page?.smallUrl ?: deriveMultiPageUrl(detail.smallUrl, index),
+            regularUrl = page?.regularUrl ?: deriveMultiPageUrl(detail.previewUrl, index),
+            originalUrl = page?.originalUrl ?: deriveMultiPageUrl(detail.originalUrl, index),
+            quality = detailQuality,
+            thumbUrl = deriveMultiPageUrl(detail.thumbUrl, index),
+        )
+        return CoverImage(
+            url, colors.card.toArgb(), if (local != null) 0 else detailMaxDecodeSizePx(detailQuality),
+            local == null && detailQuality != ImageQuality.ORIGINAL,
+        )
+    }
+    // The pager's viewport survives disposal of individual pages, including the launch page.
+    val container = rememberControlAnchor(detail.id, 20.dp)?.apply {
+        allowCrop = true
+        coverImage = ::imageAt
+        showCoverPage = { page ->
+            val valid = page in 0 until pagerState.pageCount
+            if (valid) pagerState.requestScrollToPage(page)
+            valid
+        }
+    }
     LaunchedEffect(pagerState.currentPage) {
         onPageChanged(pagerState.currentPage)
     }
@@ -1709,6 +1748,7 @@ private fun CoverPager(
             Modifier
                 .fillMaxWidth()
                 .height(coverHeight)
+                .artworkSource(container)
                 .clip(CouiShape(20.dp, 3f))
                 .background(colors.card),
         ) {
@@ -1716,9 +1756,8 @@ private fun CoverPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
             ) { index ->
-                val page = pages.getOrNull(index)
-                val localUri = localPageUris[index]
-                if (!offlineReady && localUri == null) {
+                val image = imageAt(index)
+                if (image == null) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1726,33 +1765,31 @@ private fun CoverPager(
                             .clickable { onOpenViewer(index) },
                     )
                 } else {
-                    val coverUrl = localUri ?: if (page != null) {
-                        resolveDetailImageUrl(
-                            smallUrl = page.smallUrl,
-                            regularUrl = page.regularUrl,
-                            originalUrl = page.originalUrl,
-                            quality = detailQuality,
-                            thumbUrl = detail.thumbUrl,
-                        )
-                    } else {
-                        resolveDetailImageUrl(
-                            smallUrl = deriveMultiPageUrl(detail.smallUrl, index),
-                            regularUrl = deriveMultiPageUrl(detail.previewUrl, index),
-                            originalUrl = deriveMultiPageUrl(detail.originalUrl, index),
-                            quality = detailQuality,
-                            thumbUrl = deriveMultiPageUrl(detail.thumbUrl, index),
-                        )
+                    val coverUrl = image.url
+                    val anchor = rememberArtworkAnchor(index to coverUrl, 20.dp, enabled = coverUrl.isNotBlank())
+                    if (anchor != null) {
+                        anchor.allowCrop = true
+                        DisposableEffect(anchor, container, anchors) {
+                            anchors[index] = anchor
+                            anchor.coverContainer = container
+                            onDispose {
+                                anchor.coverContainer = null
+                                anchors.remove(index, anchor)
+                            }
+                        }
                     }
                     RetryableImage(
                         url = coverUrl,
+                        onReadyChanged = anchor?.let { a -> { a.ready = it } },
                         contentDescription = detail.title,
                         contentScale = ContentScale.Fit,
-                        constrainToBounds = localUri == null,
-                        allowRgb565 = localUri == null && detailQuality != ImageQuality.ORIGINAL,
-                        maxDecodeSizePx = if (localUri != null) 0 else detailMaxDecodeSizePx(detailQuality),
+                        constrainToBounds = localPageUris[index] == null,
+                        allowRgb565 = image.rgb565,
+                        maxDecodeSizePx = image.decodeSize,
                         modifier = Modifier
                             .fillMaxSize()
-                            .clickable { onOpenViewer(index) },
+                            .artworkSource(anchor)
+                            .clickable { anchor.withMotion { onOpenViewer(index) } },
                     )
                 }
             }
@@ -1793,6 +1830,7 @@ private fun AuthorRow(
     onFollowLongClick: () -> Unit,
     onClick: () -> Unit,
 ) {
+    val anchor = rememberArtworkAnchor(detail.userId to avatar, 21.dp, enabled = !avatar.isNullOrBlank())
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth(),
@@ -1802,16 +1840,20 @@ private fun AuthorRow(
             modifier = Modifier
                 .weight(1f)
                 .clip(CouiCapsuleShape)
-                .clickable(onClick = onClick)
+                .clickable { anchor.withMotion(onClick) }
                 .padding(vertical = 2.dp, horizontal = 2.dp),
         ) {
             if (!avatar.isNullOrBlank()) {
                 AsyncImage(
                     model = avatar,
+                    onLoading = { anchor?.ready = false },
+                    onSuccess = { anchor?.ready = true },
+                    onError = { anchor?.ready = false },
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(42.dp)
+                        .artworkSource(anchor)
                         .clip(CircleShape)
                         .background(colors.card),
                 )
@@ -1865,7 +1907,8 @@ private fun AuthorRow(
 private fun formatCount(value: Int): String =
     NumberFormat.getIntegerInstance(LocalLocale.current.platformLocale).format(value)
 
-private val OtherWorkCardShape = CachedCouiShape(14.dp, 3f)
+private val OtherWorkRadius = 14.dp
+private val OtherWorkCardShape = CachedCouiShape(OtherWorkRadius, 3f)
 private val OtherWorkBadgeShape = CachedCouiShape(7.dp, 3f)
 
 @Composable
@@ -1905,16 +1948,22 @@ private fun AuthorOtherWorksRow(
                 val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType)
                 val badges = contentFilter.activeBadges(item.xRestrict, item.aiType)
                 val resolvedUrl = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, imageQuality)
+                val anchor = rememberArtworkAnchor(
+                    item.id to resolvedUrl, OtherWorkRadius,
+                    enabled = !isCurrent && resolvedUrl.isNotBlank(),
+                )
                 Column(
                     modifier = Modifier
                         .width(cardWidth)
                         .clip(OtherWorkCardShape)
-                        .clickable { onOpenWork(item) },
+                        .captureBeforePress(anchor)
+                        .clickable(enabled = !isCurrent) { anchor.withMotion { onOpenWork(item) } },
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
+                            .artworkSource(anchor)
                             .clip(OtherWorkCardShape)
                             .background(colors.card)
                             .then(
@@ -1924,6 +1973,7 @@ private fun AuthorOtherWorksRow(
                     ) {
                         RetryableImage(
                             url = resolvedUrl,
+                            onReadyChanged = anchor?.let { source -> { source.ready = it } },
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             allowRgb565 = imageQuality != ImageQuality.ORIGINAL,

@@ -71,6 +71,7 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.search.SearchIntentParser
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.components.motionBar
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
@@ -417,6 +418,7 @@ fun AppRoot(container: AppContainer) {
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
+                    .motionBar(top = false)
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
             ) {
@@ -426,7 +428,10 @@ fun AppRoot(container: AppContainer) {
                     selectedIndex = page,
                     leftAction = if (settingsState.leftHanded) scrollTopAction else null,
                     rightAction = if (!settingsState.leftHanded) scrollTopAction else null,
-                    onSelection = { page = it },
+                    onSelection = { index ->
+                        val motion = (context as? moe.huiguang.pixiv.HikariActivity)?.artworkMotion
+                        if (motion == null) page = index else motion.selectTab { page = index }
+                    },
                 )
                 // Layout-only bounds tracker aligned over the center capsule (no pointerInput)
                 // so neither left/right side margins nor NavigationBar itself are intercepted.

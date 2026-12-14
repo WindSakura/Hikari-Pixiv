@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.booleanResource
@@ -77,7 +78,9 @@ import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 
 internal val ArtworkCardOuterShape = CachedCouiShape(20.dp, 3f)
-private val CardInnerShape = CachedCouiShape(14.dp, 3f)
+private val CardImageRadius = 14.dp
+private val CardInnerShape = CachedCouiShape(CardImageRadius, 3f)
+
 private val BadgeShape = CachedCouiShape(8.dp, 3f)
 private val BadgeTextStyle = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
 private val FavoriteButtonSize = 26.dp // 20.dp card corner minus 7.dp outer inset -> 13.dp concentric radius
@@ -223,6 +226,8 @@ fun ArtworkCard(
     showFavoriteButton: Boolean = true,
     onToggleLike: (() -> Unit)? = null,
     textMeasurer: TextMeasurer = rememberTextMeasurer(),
+    motionTop: Dp? = null,
+    motionBottom: Dp? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
@@ -233,6 +238,12 @@ fun ArtworkCard(
     val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType, item.tags, maskBlockedTags)
     val contentBadges = contentFilter.activeBadges(item.xRestrict, item.aiType, item.tags, maskBlockedTags)
     val imageUrl = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, imageQuality)
+    // PixelCopy reads the composited window, including the blur, mask and badges.
+    val anchor = rememberArtworkAnchor(item.id to imageUrl, CardImageRadius, imageUrl.isNotBlank())
+    if (anchor != null) with(LocalDensity.current) {
+        if (motionTop != null) anchor.top = motionTop.roundToPx()
+        if (motionBottom != null) anchor.bottom = motionBottom.roundToPx()
+    }
     val description = remember(item.title, item.userName) {
         when {
             item.title.isNotBlank() && item.userName.isNotBlank() -> "${item.title} · ${item.userName}"
@@ -250,7 +261,7 @@ fun ArtworkCard(
                 role = Role.Button,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
+                    anchor.withMotion(onClick)
                 },
             )
             .padding(6.dp),
@@ -270,10 +281,12 @@ fun ArtworkCard(
                 allowRgb565 = imageQuality != ImageQuality.ORIGINAL,
                 maxDecodeSizePx = if (maskBlur) 64 else waterfallMaxDecodeSizePx(imageQuality),
                 showLoadingSpinner = !maskBlur,
+                onReadyChanged = anchor?.let { source -> { source.ready = it } },
                 spinnerColor = colors.accent.copy(alpha = 0.72f),
                 spinnerSize = 24.dp,
                 modifier = Modifier
                     .fillMaxSize()
+                    .artworkSource(anchor)
                     .then(if (maskBlur) Modifier.blur(8.dp) else Modifier),
             )
             if (maskBlur) {

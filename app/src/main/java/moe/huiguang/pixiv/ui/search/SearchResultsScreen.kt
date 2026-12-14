@@ -4,8 +4,11 @@ package moe.huiguang.pixiv.ui.search
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -13,12 +16,15 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -51,8 +57,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,6 +86,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -116,6 +125,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import moe.huiguang.pixiv.nav.ArtworkWindowTransition
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchAiFilter
 import moe.huiguang.pixiv.data.model.SearchBookmarkPresets
@@ -232,7 +243,7 @@ fun SearchResultsScreen(
             initialDateRange = settingsState.searchDateRange,
             initialAiFilter = settingsState.searchAiFilter,
             initialMinBookmarks = settingsState.searchMinBookmarks,
-            initialWorkFilter = if (mode == SearchMode.TAG) {
+            initialWorkFilter = if (mode.tagScope) {
                 contentFilter.withoutBlockedTag(query)
             } else {
                 contentFilter
@@ -240,9 +251,23 @@ fun SearchResultsScreen(
         )
     }
     val uiState by vm.uiState.collectAsState()
+    // Fetch immediately, but avoid composing a cold waterfall during window motion.
+    val activity = LocalActivity.current
+    val pendingOpen = remember(vm, activity) {
+        if (activity != null && mode != SearchMode.KEYWORD && uiState.streams[SearchStreamSlot.ILLUST]?.items.isNullOrEmpty()) {
+            ArtworkWindowTransition.pendingOpen(activity)
+        } else null
+    }
+    var opening by remember(pendingOpen) { mutableStateOf(pendingOpen != null) }
+    LaunchedEffect(pendingOpen) {
+        if (pendingOpen != null) {
+            withTimeoutOrNull(750L) { pendingOpen.await() }
+            opening = false
+        }
+    }
     val activeQuery = uiState.query
     val activeMode = uiState.mode
-    val isTagMode = activeMode == SearchMode.TAG
+    val isTagMode = activeMode.tagScope
     val activeWorkFilter = if (isTagMode) contentFilter.withoutBlockedTag(activeQuery) else contentFilter
     val sortOrder = uiState.sortOrder
     val ratingFilter = uiState.ratingFilter
@@ -255,13 +280,13 @@ fun SearchResultsScreen(
 
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     val tokenizedState = rememberSaveable(activeQuery, activeMode, saver = TokenizedSearchState.Saver) {
-        TokenizedSearchState(TokenizedSearchSnapshot.fromExistingQuery(activeQuery, activeMode))
+        TokenizedSearchState(TokenizedSearchSnapshot.fromExistingQuery(activeQuery, activeMode), activeMode)
     }
     var inlineSearchModeOverride by rememberSaveable(activeQuery) { mutableStateOf<SearchMode?>(null) }
     var searchFocusPending by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val isCompoundTag = isTagMode && MultiTagQuery.isCompoundTagQuery(activeQuery)
+    val isCompoundTag = activeMode != SearchMode.KEYWORD && MultiTagQuery.isCompoundTagQuery(activeQuery)
     val inlineAutocompleteMode = inlineSearchModeOverride ?: activeMode
     val committedTokens = tokenizedState.tokens
     val effectiveAutocompleteMode = if (committedTokens.isNotEmpty()) {
@@ -276,6 +301,7 @@ fun SearchResultsScreen(
         enabled = searchExpanded,
         api = api,
         settingsState = settingsState,
+        relatedWorks = uiState.streams[vm.slotForTab(activeFilter) ?: SearchStreamSlot.ILLUST]?.items.orEmpty(),
     )
     val hasAutocompleteContent = autocomplete.suggestions.isNotEmpty() ||
         autocomplete.remoteLoading ||
@@ -324,9 +350,9 @@ fun SearchResultsScreen(
         val snapshot = tokenizedState.snapshot
         val raw = overrideQuery ?: snapshot.combinedQuery()
         val intent = SearchIntentParser.parse(raw) ?: return
-        val resolvedMode = overrideMode
+        val resolvedMode = if (snapshot.tokens.isNotEmpty()) tokenizedState.scope else overrideMode
             ?: inlineSearchModeOverride
-            ?: if (overrideQuery == null && snapshot.tokens.isNotEmpty()) SearchMode.TAG else activeMode
+            ?: activeMode
         keyboard?.hide()
         focusManager.clearFocus(force = true)
         searchExpanded = false
@@ -340,7 +366,7 @@ fun SearchResultsScreen(
                     newQuery = intent.query,
                     newMode = resolvedMode,
                     activeTab = activeFilter,
-                    updatedWorkFilter = if (resolvedMode == SearchMode.TAG) {
+                    updatedWorkFilter = if (resolvedMode.tagScope) {
                         contentFilter.withoutBlockedTag(intent.query)
                     } else {
                         contentFilter
@@ -611,7 +637,7 @@ fun SearchResultsScreen(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listTopPadding = statusTop + 64.dp + 4.dp
     val listBottomPadding = navBottom + if (!isLandscapeSplit) 96.dp else 24.dp
-    val showFloatingTray = searchExpanded && committedTokens.size >= 2
+    val showFloatingTray = searchExpanded && committedTokens.isNotEmpty()
     var floatingTrayHeightPx by remember { mutableIntStateOf(0) }
     val targetTrayExtraDp = if (showFloatingTray && floatingTrayHeightPx > 0) {
         with(density) { floatingTrayHeightPx.toDp() } + 8.dp
@@ -629,8 +655,10 @@ fun SearchResultsScreen(
         aiFilter != SearchAiFilter.ALL ||
         minBookmarks > 0
 
-    Box(
-        Modifier
+    TagSearchLayout(
+        expanded = searchExpanded,
+        enabled = isCompoundTag && settingsState.sharedViewEnabled,
+        modifier = Modifier
             .fillMaxSize()
             .background(colors.background),
     ) {
@@ -649,9 +677,10 @@ fun SearchResultsScreen(
         ) {
             HorizontalPager(
                 state = pagerState,
-                beyondViewportPageCount = 1,
-                userScrollEnabled = true,
-                modifier = Modifier.fillMaxSize(),
+                beyondViewportPageCount = if (opening) 0 else 1,
+                userScrollEnabled = !searchExpanded,
+                modifier = Modifier.fillMaxSize()
+                    .then(if (searchExpanded) Modifier.clearAndSetSemantics {} else Modifier),
             ) { selected ->
                 if (selected == 3) {
                     AuthorResultsList(
@@ -674,8 +703,10 @@ fun SearchResultsScreen(
                     )
                 } else {
                     val slot = vm.slotForTab(selected) ?: SearchStreamSlot.ILLUST
-                    val stream = uiState.streams[slot] ?: WorkStreamState()
-                    val illustItems = uiState.streams[SearchStreamSlot.ILLUST]?.items.orEmpty()
+                    val deferCards = opening && activeQuery == query && selected == 0
+                    val stream = if (deferCards) WorkStreamState(loading = true)
+                        else uiState.streams[slot] ?: WorkStreamState()
+                    val illustItems = if (deferCards) emptyList() else uiState.streams[SearchStreamSlot.ILLUST]?.items.orEmpty()
                     val visible = remember(stream.items, activeWorkFilter) {
                         stream.items.filterNot { activeWorkFilter.shouldHide(it.xRestrict, it.aiType, it.tags) }
                     }
@@ -739,21 +770,23 @@ fun SearchResultsScreen(
                         onResetFilters = { resetSearchFilters() },
                         onOpenWork = onOpenWork,
                         headerContent = when {
-                            isTagMode && isCompoundTag -> {
+                            isCompoundTag -> {
                                 {
                                     MultiTagHeaderCard(
                                         query = activeQuery,
+                                        tagScope = activeMode.tagScope,
+                                        currentPage = selected == activeFilter,
                                         backdrop = surfaceBackdrop,
                                         dark = dark,
                                         colors = colors,
                                         onToggleExclude = { tag ->
-                                            val updated = MultiTagQuery.toggleExclusion(activeQuery, tag)
+                                            val updated = MultiTagQuery.cycleCondition(activeQuery, tag)
                                             if (updated.isNotBlank()) {
                                                 vm.switchQuery(
                                                     newQuery = updated,
-                                                    newMode = SearchMode.TAG,
+                                                    newMode = activeMode,
                                                     activeTab = activeFilter,
-                                                    updatedWorkFilter = contentFilter.withoutBlockedTag(updated),
+                                                    updatedWorkFilter = if (isTagMode) contentFilter.withoutBlockedTag(updated) else contentFilter,
                                                 )
                                                 resetAllScrollsToTop()
                                             }
@@ -763,16 +796,16 @@ fun SearchResultsScreen(
                                             if (updated.isNotBlank()) {
                                                 vm.switchQuery(
                                                     newQuery = updated,
-                                                    newMode = SearchMode.TAG,
+                                                    newMode = activeMode,
                                                     activeTab = activeFilter,
-                                                    updatedWorkFilter = contentFilter.withoutBlockedTag(updated),
+                                                    updatedWorkFilter = if (isTagMode) contentFilter.withoutBlockedTag(updated) else contentFilter,
                                                 )
                                                 resetAllScrollsToTop()
                                             }
                                         },
                                         onAddTag = {
-                                            inlineSearchModeOverride = SearchMode.TAG
-                                            tokenizedState.initFromExisting(activeQuery, SearchMode.TAG)
+                                            inlineSearchModeOverride = activeMode
+                                            tokenizedState.initFromExisting(activeQuery, activeMode)
                                             searchExpanded = true
                                             searchFocusPending = true
                                         },
@@ -802,11 +835,11 @@ fun SearchResultsScreen(
                 }
             }
 
-            if (searchExpanded && (
-                    tokenizedState.draftText.isNotBlank() ||
-                        committedTokens.isNotEmpty() ||
-                        hasAutocompleteContent
-                    )
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier.fillMaxSize(),
             ) {
                 Box(
                     modifier = Modifier
@@ -815,9 +848,17 @@ fun SearchResultsScreen(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { closeInlineSearch() },
+                        ) {
+                            keyboard?.hide()
+                            focusManager.clearFocus()
+                        },
                 ) {
-                    Column(Modifier.fillMaxSize()) {
+                    Column(
+                        Modifier.fillMaxSize().animateEnterExit(
+                            enter = slideInVertically(tween(220)) { with(density) { 12.dp.roundToPx() } },
+                            exit = slideOutVertically(tween(150)) { with(density) { 8.dp.roundToPx() } },
+                        ),
+                    ) {
                         Spacer(Modifier.height(listTopPadding + trayExtraDp))
                         Box(
                             modifier = Modifier
@@ -915,7 +956,12 @@ fun SearchResultsScreen(
                 selectedIcon = CouiIcons.Filled.UserCircle,
             ),
         )
-        if (!isLandscapeSplit && !searchExpanded) {
+        AnimatedVisibility(
+            visible = !isLandscapeSplit && !searchExpanded,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 },
+            exit = fadeOut(tween(120)) + slideOutVertically(tween(140)) { it / 3 },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
             TabActionBar(
                 backdrop = backdrop,
                 items = tabNavItems,
@@ -930,7 +976,6 @@ fun SearchResultsScreen(
                 onPrimaryClick = { scrollPageToTop(activeFilter) },
                 primaryOnLeft = settingsState.leftHanded,
                 dark = effectDark,
-                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
 
@@ -1177,7 +1222,7 @@ fun SearchResultsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             BasicText(
-                                text = activeQuery,
+                                text = if ("~#" in activeQuery) MultiTagQuery.toPixivQuery(activeQuery) else activeQuery,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = if (isLandscapeSplit) Modifier.widthIn(max = 160.dp) else Modifier.weight(1f),
@@ -1246,6 +1291,37 @@ fun SearchResultsScreen(
     }
 }
 
+private data class TagMotion(val scope: SharedTransitionScope, val expanded: Boolean)
+private val LocalTagMotion = compositionLocalOf<TagMotion?> { null }
+
+@Composable
+private fun TagSearchLayout(
+    expanded: Boolean,
+    enabled: Boolean,
+    modifier: Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    SharedTransitionLayout(modifier) {
+        CompositionLocalProvider(LocalTagMotion provides if (enabled) TagMotion(this, expanded) else null) {
+            Box(Modifier.fillMaxSize(), content = content)
+        }
+    }
+}
+
+// The results and editor coexist in one window. Match only the active pager
+// page, using the same case-insensitive identity as MultiTagQuery.
+@Composable
+internal fun Modifier.tagMotion(tag: String, editor: Boolean, active: Boolean = true): Modifier {
+    val motion = LocalTagMotion.current ?: return this
+    return with(motion.scope) {
+        sharedElementWithCallerManagedVisibility(
+            sharedContentState = rememberSharedContentState(tag.lowercase()),
+            visible = active && editor == motion.expanded,
+            boundsTransform = { _, _ -> tween(240) },
+        ).skipToLookaheadSize()
+    }
+}
+
 @Composable
 private fun SearchWorkGridPage(
     filterKey: String,
@@ -1279,6 +1355,9 @@ private fun SearchWorkGridPage(
     val appContext = LocalContext.current
     val cardTextMeasurer = rememberTextMeasurer(cacheSize = 64)
     val phase = when {
+        // Keep the tag header and its motion anchors mounted across cold queries.
+        // Loading and retries live in the grid footer below it.
+        headerContent != null -> 2
         allItemsCount == 0 && loading -> 0
         allItemsCount == 0 && error != null -> 1
         else -> 2
@@ -1437,7 +1516,7 @@ private fun SearchWorkGridPage(
                         }
                     }
 
-                    if (visible.isEmpty() && !loading) {
+                    if (visible.isEmpty() && !loading && error == null && (allItemsCount > 0 || endReached)) {
                         item(span = StaggeredGridItemSpan.FullLine, key = "empty") {
                             Column(
                                 Modifier
@@ -1529,6 +1608,11 @@ private fun SearchWorkGridPage(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 when {
+                                    loading && allItemsCount == 0 -> FloatingArcLoadingSpinner(
+                                        backdrop = surfaceBackdrop,
+                                        dark = dark,
+                                        contentDescription = stringResource(R.string.search_loading),
+                                    )
                                     loading -> Text(
                                         text = stringResource(R.string.search_loading),
                                         kind = CouiTextKind.ItemSummary,

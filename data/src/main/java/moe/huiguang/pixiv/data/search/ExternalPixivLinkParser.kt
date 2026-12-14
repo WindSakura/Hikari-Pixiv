@@ -239,7 +239,7 @@ object ExternalPixivLinkParser {
             .filter { it.isNotEmpty() }
             .map { seg -> runCatching { URLDecoder.decode(seg, StandardCharsets.UTF_8.name()) }.getOrDefault(seg) }
         return when (host) {
-            "illusts", "artworks", "i", "manga" -> when {
+            "illust", "illusts", "artworks", "i", "manga" -> when {
                 segments.firstOrNull()?.equals("series", ignoreCase = true) == true -> {
                     val seriesId = segments.getOrNull(1)?.takeIf(NUMERIC_ID_REGEX::matches) ?: return null
                     ExternalPixivTarget.IllustSeries(seriesId)

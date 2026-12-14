@@ -52,7 +52,9 @@ import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 
 private val UserCardShape = CachedCouiShape(18.dp, 3f)
-private val UserPreviewThumbShape = CachedCouiShape(12.dp, 3f)
+private val UserAvatarSize = 48.dp
+private val UserPreviewRadius = 12.dp
+private val UserPreviewThumbShape = CachedCouiShape(UserPreviewRadius, 3f)
 
 /** Author card shown in the "作者" tab of search results and in the Following list. */
 @Composable
@@ -71,6 +73,8 @@ fun UserCard(
     val interaction = remember { MutableInteractionSource() }
     val cardIndication = rememberCardPressIndication(UserCardShape, dark)
     val haptics = LocalHapticFeedback.current
+    val artwork = remember { RowArtworkSource() }
+    val row = rememberControlAnchor(user.userId, 18.dp)
 
     UserCardBody(
         user = user,
@@ -78,17 +82,19 @@ fun UserCard(
         listQuality = listQuality,
         showWorks = showWorks,
         onOpenWork = onOpenWork,
+        artwork = artwork,
         modifier = modifier
             .fillMaxWidth()
             .padding(outerPadding)
             .background(colors.card, UserCardShape)
+            .controlSource(row, colors.card, artwork = artwork)
             .clickable(
                 interactionSource = interaction,
                 indication = cardIndication,
                 role = Role.Button,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
+                    artwork.open(row, onClick)
                 },
             )
             .padding(14.dp),
@@ -97,18 +103,24 @@ fun UserCard(
 
 /** Inner author header and optional recent-works preview strip for reuse inside [SwipeRevealActionRow]. */
 @Composable
-fun UserCardBody(
+internal fun UserCardBody(
     user: UserSearchItem,
     modifier: Modifier = Modifier,
     contentFilter: ContentFilter = ContentFilter(),
     listQuality: ImageQuality = ImageQuality.MEDIUM,
     showWorks: Boolean = true,
     onOpenWork: ((SearchItem) -> Unit)? = null,
+    artwork: RowArtworkSource? = LocalRowArtworkSource.current,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val placeholderColor = colors.background.copy(alpha = 0.5f)
     val haptics = LocalHapticFeedback.current
+    val avatar = rememberArtworkAnchor(
+        user.userId to user.avatarUrl, UserAvatarSize / 2f,
+        enabled = artwork != null && user.avatarUrl.isNotBlank(),
+    )
+    artwork?.Bind(avatar)
 
     Column(modifier = modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -118,15 +130,17 @@ fun UserCardBody(
                     contentDescription = user.userName,
                     contentScale = ContentScale.Crop,
                     placeholderColor = placeholderColor,
+                    onReadyChanged = avatar?.let { a -> { a.ready = it } },
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(UserAvatarSize)
+                        .artworkSource(avatar)
                         .clip(CircleShape)
                         .background(colors.background),
                 )
             } else {
                 Box(
                     Modifier
-                        .size(48.dp)
+                        .size(UserAvatarSize)
                         .clip(CircleShape)
                         .background(colors.accent.copy(alpha = 0.18f)),
                     contentAlignment = Alignment.Center,
@@ -191,6 +205,10 @@ fun UserCardBody(
                         val maskBlur = contentFilter.shouldBlur(work.xRestrict, work.aiType)
                         val badges = contentFilter.activeBadges(work.xRestrict, work.aiType)
                         val thumbUrl = resolveWaterfallThumbUrl(work.thumbUrl, work.fullUrl, listQuality)
+                        val anchor = rememberArtworkAnchor(
+                            work.id to thumbUrl, UserPreviewRadius,
+                            enabled = showWorks && onOpenWork != null && thumbUrl.isNotBlank(),
+                        )
                         val thumbInteraction = remember { MutableInteractionSource() }
                         val thumbIndication = rememberCardPressIndication(UserPreviewThumbShape, dark)
                         Box(
@@ -207,7 +225,7 @@ fun UserCardBody(
                                             role = Role.Button,
                                             onClick = {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onOpenWork(work)
+                                                anchor.withMotion { onOpenWork(work) }
                                             },
                                         )
                                     } else {
@@ -222,8 +240,10 @@ fun UserCardBody(
                                 placeholderColor = placeholderColor,
                                 allowRgb565 = listQuality != ImageQuality.ORIGINAL,
                                 maxDecodeSizePx = if (maskBlur) 64 else listMaxDecodeSizePx(listQuality),
+                                onReadyChanged = anchor?.let { a -> { a.ready = it } },
                                 modifier = Modifier
                                     .matchParentSize()
+                                    .artworkSource(anchor)
                                     .then(if (maskBlur) Modifier.blur(6.dp) else Modifier),
                             )
                             if (maskBlur) {

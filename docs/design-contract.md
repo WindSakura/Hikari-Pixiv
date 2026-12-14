@@ -103,7 +103,7 @@
 
 - **三栏主外壳（`MainActivity`）**：包含「首页」「搜索」「我的」三个根视图，通过状态切换并使用 `SaveableStateHolder` 保留各栏输入与滚动状态；`NavigationBar` 不展示左侧附加按钮。
 - **二级页面（`PageActivity` 与独立入口 Activity）**：所有详情、浏览、下载管理、阅读与设置子页均以同任务栈标准 `Activity` 启动、`finish()` 退出，返回栈交由系统维护；外部链接由 `ExternalLinkActivity`（承接 `pixiv://` 回调与 `PROCESS_TEXT`）与 `ExternalWebLinkActivity`（独立 `exported` 且声明 `autoVerify="true"` 的网页域名入口，覆盖作品、作者、插画/漫画/小说系列与 `/n/{id}` 短链）通过 `FLAG_ACTIVITY_NEW_TASK` 将 `MainActivity` 与目标 `PageActivity` 压入应用自身任务栈。
-- **预测性返回**：`AndroidManifest.xml` 开启 `enableOnBackInvokedCallback="true"`，应用不覆盖 `windowAnimationStyle`，不使用自定义 `AnimatedContent` 替代系统转场，将窗口动画与预测性返回完整交由系统与 ROM 处理。
+- **预测性返回与一镜到底转场**：`AndroidManifest.xml` 开启 `enableOnBackInvokedCallback="true"`，应用不覆盖 `windowAnimationStyle`，不使用自定义 `AnimatedContent` 替代系统转场，并将预测性返回完整交由系统与 ROM 处理；在受支持设备上通过 [ITGSA SharedView Kit](https://gitee.com/itgsa_sharedviewkit/SharedViewDemo) 提供作品卡片与详情/查看器之间的「一镜到底」窗口级连贯转场（支持在设置中开关，不支持的设备或系统版本自动无感回退原生窗口转场）。
 - **页面内分段切换**：页内维度的分段过滤（如首页推荐/排行榜/关注、历史/收藏分类）使用 `SlideSwitcher` / `SegmentedControl` / `HorizontalPager`，与跨页导航解耦。
 
 ---

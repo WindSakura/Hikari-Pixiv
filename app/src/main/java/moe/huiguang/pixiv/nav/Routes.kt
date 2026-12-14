@@ -157,7 +157,7 @@ object RouteCodec {
             "results" -> if (parts.size == 3) {
                 val query = decodeComponent(parts[1])
                 val mode = decodeComponent(parts[2])
-                if (query.isNotEmpty() && (mode == "keyword" || mode == "tag")) {
+                if (query.isNotEmpty() && SearchMode.entries.any { it.key == mode }) {
                     Route.SearchResults(query, mode)
                 } else {
                     null
@@ -273,6 +273,6 @@ internal fun SearchIntent.toRoute(
 
     is SearchIntent.Text -> {
         recordHistory?.invoke(query, mode)
-        Route.SearchResults(query, if (mode == SearchMode.TAG) "tag" else "keyword")
+        Route.SearchResults(query, mode.key)
     }
 }

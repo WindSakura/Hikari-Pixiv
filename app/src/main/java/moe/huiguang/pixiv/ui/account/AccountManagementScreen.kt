@@ -58,6 +58,7 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import moe.huiguang.pixiv.design.components.NavigationItem
 import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
@@ -140,7 +141,7 @@ fun AccountManagementScreen(
                 ) {
                     Group(title = stringResource(R.string.account_saved_group)) {
                         if (accounts.isEmpty()) {
-                            Item(
+                            NavigationItem(
                                 onClick = onAddAccount,
                                 trailing = { NextChevron() },
                                 summary = {
@@ -192,7 +193,7 @@ fun AccountManagementScreen(
 
                     if (activeUid != null) {
                         Group(title = stringResource(R.string.account_actions_group)) {
-                            Item(
+                            NavigationItem(
                                 onClick = onOpenAccountInfo,
                                 trailing = { NextChevron() },
                                 summary = {

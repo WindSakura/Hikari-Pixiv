@@ -220,6 +220,8 @@
     <string name="settings_interaction">交互</string>
     <string name="settings_contour_glow">凝光轮廓光</string>
     <string name="settings_contour_glow_summary">为浮动栏与卡片启用凝光边缘描边及光晕效果</string>
+    <string name="settings_shared_view">一镜到底</string>
+    <string name="settings_shared_view_summary">打开页面时从图片展开，返回时收回原位</string>
     <string name="settings_left_handed">惯用左手</string>
     <string name="settings_left_handed_summary">将主要操作按键、回顶按钮与悬浮导航切换至左侧，便于单手操作</string>
     <string name="settings_scroll_to_top">底栏回顶按钮</string>
@@ -261,6 +263,7 @@
     <string name="settings_logged_in">已登录</string>
     <string name="settings_not_logged_in">未登录</string>
     <string name="history_clear">清空</string>
+    <string name="history_refresh_page">刷新当前页面</string>
     <string name="history_clear_message">会删除本机的浏览历史，收藏不受影响。</string>
     <string name="history_empty">还没有浏览记录</string>
     <string name="bookmarks_cloud_empty">Pixiv 上还没有收藏</string>
@@ -465,7 +468,7 @@
     <string name="search_suggestion_trending">热门标签</string>
     <string name="search_suggestion_remote">Pixiv 标签</string>
     <string name="search_suggestion_append">加入多标签筛选</string>
-    <string name="search_multitag_header">多标签组合 · 点击标签切换排除（-）</string>
+    <string name="search_multitag_header">多标签组合</string>
     <string name="search_multitag_add">+ 添加标签</string>
     <string name="search_multitag_search">组合搜索 (%1$d)</string>
     <string name="search_multitag_remove">移除标签</string>
@@ -474,10 +477,18 @@
     <string name="search_author_login_short">登录后可联想匹配作者</string>
     <string name="search_add_tag_hint">添加标签…</string>
     <string name="search_selected_tags_label">已选择的标签</string>
-    <string name="search_tag_legend_include">包含</string>
+    <string name="search_recommended_tags">相关标签</string>
+    <string name="search_tag_legend_include">必含</string>
+    <string name="search_tag_legend_any">任一</string>
+    <string name="search_hint_any">再次点击切换为任一</string>
+    <string name="search_hint_required">再次点击切换为必含</string>
+    <string name="search_hint_disarm">点击空格取消删除</string>
+    <string name="search_scope_partial">标签部分一致</string>
+    <string name="search_scope_exact">标签完全一致</string>
+    <string name="search_scope_title">标题、说明文字</string>
+    <string name="search_scope_all">全部范围</string>
     <string name="search_tag_legend_exclude">排除</string>
     <string name="search_tag_legend_armed">待删除</string>
-    <string name="search_backspace_armed_toast">再次按退格键将移除 #%1$s</string>
     <string name="tag_header_works_count">作品数量 %1$s</string>
     <string name="tag_header_works_loading">作品数量加载中…</string>
     <string name="tag_header_works_unavailable">作品数量暂不可用</string>
@@ -614,7 +625,7 @@
     <string name="dev_mock_tag_sky">青空</string>
     <string name="dev_mock_tag_fantasy">幻想</string>
     <string name="dev_mock_tag_light">光影练习</string>
-    <string name="update_current_release_notes">绘光 v0.3.3 更新说明\n✨ 新增功能\n• 搜索结果四分区与行内搜索栏：搜索结果页统一为「插画 / 漫画 / 小说 / 作者」四个分区（横屏可在顶栏切换，竖屏支持底部导航栏切换与双击回顶），各自保留独立加载与滚动位置；结果页顶部新增可展开搜索框，无需返回即可修改搜索词或切换标签组合。\n• 多标签组合与气泡输入：支持以 #标签 气泡自由组合多个标签，输入空格自动生成气泡，按退格键先高亮提示再删除；多标签时在搜索框下方展开已选标签浮层，支持点击切换包含或排除（-）及单独移除，结果页顶部同步提供多标签管理卡片。\n• 智能联想与链接直达：输入关键词时实时联想匹配的 Pixiv 作者（含代表作）与相关作品，同时联想收藏标签、热门标签、历史搜索与 Pixiv 标签（附封面与作品数量），点击 + 可加入多标签筛选；搜索框支持直接识别并打开插画/漫画/小说、标签、作者、收藏、系列及 Pixivision 特辑链接。\n• 更丰富的搜索排序与筛选：右上角菜单新增热门排序（无会员也可预览热门结果）、收藏数筛选（100+ 至 10000+）、AI 作品筛选（仅 AI / 过滤 AI）、时间范围（最近一周 / 一月 / 一年）及刷新当前结果；结果被隐藏时支持自动向后加载并提供重置筛选入口。\n• 头像与背景大图预览：在「我的」与「作者详情」页点击用户头像或背景封面图即可全屏查看，支持缩放与保存原图。\n\n🔧 优化与改进\n• 搜索效率与视觉体验：标签搜索启用收藏数筛选时显著提升检索速度与命中效率；推荐标签封面跟随列表画质设置加载，并在列表、卡片与加载界面中统一使用环形加载指示。\n• 搜索交互与动效打磨：搜索栏展开、收起及模式切换动画更加流畅跟手，支持通过返回键或关闭按钮收起并恢复当前搜索词。\n• 安全与细节优化：进一步收紧账号凭证允许域名范围，并在移除最后一个已登录账号时彻底清理本机残留会话缓存；优化按钮与进度条的折行及对比度表现。</string>
+    <string name="update_current_release_notes">绘光 v0.3.4 更新说明\n✨ 新增功能\n• 一镜到底窗口转场：在支持的设备上打开作品详情、查看器、特辑、个人与作者主页、设置子页及搜索标签时，可从点击位置自然展开并在返回时顺滑收回（不支持的设备自动保持系统原生转场）；可在「设置 → 视觉效果 → 一镜到底」随时开启或关闭。\n• 关联标签推荐：编辑搜索条件时新增最多 6 个相关标签推荐卡片，结合当前筛选结果与搜索偏好智能排序，点击即可快速加入或切换条件。\n• 精细多标签条件控制：支持展开已选标签进行行内编辑，自由切换单个标签的包含 / 排除与匹配范围（精确匹配 / 部分匹配 / 标题与简介），并支持带括号标签与备选词分组检索。\n\n🔧 优化与修复\n• 内联链接跳转修复：修复部分作品简介中的 pixiv:// 链接无法在应用内直接打开的问题。\n• 搜索结果与面板过渡优化：优化搜索结果标题、已选标签气泡与内联搜索栏之间的平滑过渡动画，标签展开与编辑操作更加顺手。\n• 浏览历史体验优化：优化浏览历史刷新与条目展示稳定性，浏览后返回时保持原有列表位置不变。\n• 界面展示与开源声明更新：更新应用图标与四语 README 浅色/深色精选界面展示图，并补充 ITGSA SharedView Kit（MIT）开源许可说明。</string>
     <string name="process_text_open_with_huiguang">用绘光打开</string>
     <string name="external_link_resolving">正在解析链接…</string>
     <string name="external_link_unsupported">未识别到支持的 Pixiv 链接或 ID</string>

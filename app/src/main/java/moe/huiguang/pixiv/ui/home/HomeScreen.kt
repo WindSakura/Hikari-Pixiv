@@ -134,6 +134,9 @@ import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
+import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.WaterfallSkeleton
 import moe.huiguang.pixiv.design.components.rememberAdaptiveSegmentedControlWidth
@@ -836,6 +839,8 @@ fun HomeScreen(
                                         items(current.feed.pixivision, key = { it.id }) { feature ->
                                             PixivisionCard(
                                                 item = feature,
+                                                motionTop = fixedGridTopPadding - 13.dp,
+                                                motionBottom = navBottom + 104.dp,
                                                 onClick = { onOpenPixivision(feature.id) },
                                             )
                                         }
@@ -938,6 +943,8 @@ fun HomeScreen(
                                             }
                                         },
                                         onClick = { onOpenWork(item) },
+                                        motionTop = fixedGridTopPadding - 13.dp,
+                                        motionBottom = navBottom + 104.dp,
                                     )
                                 }
                             }
@@ -1346,12 +1353,19 @@ private val PixivisionBadgeShape = androidx.compose.foundation.shape.RoundedCorn
 @Composable
 private fun PixivisionCard(
     item: PixivisionSummary,
+    motionTop: Dp,
+    motionBottom: Dp,
     onClick: () -> Unit,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val interaction = remember { MutableInteractionSource() }
     val cardIndication = rememberCardPressIndication(PixivisionCardShape, dark)
+    val anchor = rememberArtworkAnchor(item.id to item.coverUrl, 18.dp, item.coverUrl.isNotBlank())
+    if (anchor != null) with(LocalDensity.current) {
+        anchor.top = motionTop.roundToPx()
+        anchor.bottom = motionBottom.roundToPx()
+    }
     val haptics = LocalHapticFeedback.current
     Column(
         Modifier
@@ -1364,7 +1378,7 @@ private fun PixivisionCard(
                 role = Role.Button,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
+                    anchor.withMotion(onClick)
                 },
             ),
     ) {
@@ -1375,10 +1389,11 @@ private fun PixivisionCard(
         ) {
             RetryableImage(
                 url = item.coverUrl,
+                onReadyChanged = anchor?.let { a -> { a.ready = it } },
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 placeholderColor = colors.background.copy(alpha = 0.5f),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().artworkSource(anchor),
             )
             if (item.category.isNotEmpty()) {
                 Box(

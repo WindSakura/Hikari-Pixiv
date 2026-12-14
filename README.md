@@ -101,7 +101,7 @@
 
 | 模块 | 亮点能力 |
 | :--- | :--- |
-| **🎨 纯正 COUI 凝光美学** | 全应用不依赖 Material 3，严格遵循 `COUI-Kit 17.0.1` 视觉与动效契约；支持「跟随系统 / 浅色 / 深色」主题、「凝光轮廓光」独立开关与「惯用左手」悬浮操作栏适配。 |
+| **🎨 纯正 COUI 凝光美学** | 全应用不依赖 Material 3，严格遵循 `COUI-Kit 17.0.1` 视觉与动效契约；支持「跟随系统 / 浅色 / 深色」主题、「凝光轮廓光」独立开关、「惯用左手」悬浮操作栏适配及受支持设备上的「一镜到底」窗口转场（`ITGSA SharedView Kit`）。 |
 | **🏠 首页瀑布流与离线缓存** | 集成「推荐」「排行榜」「关注新作」「收藏」分区及 Pixivision 横向特辑；未登录提供精选标签兜底，按账号隔离本地首屏缓存（`HomeFeedCache`），支持画质分级与 R-18 / R-18G / AI 过滤策略。 |
 | **🔎 多标签组合与外链接管** | 支持插画 / 漫画 / 小说 / 作者四分区搜索、多标签气泡与包含/排除（`-`）切换、智能联想、热门排序及收藏数（`100+`–`10000+`）/ AI / 时间范围筛选；支持划词「用绘光打开」及 Pixiv / Pixivision / `pixiv.me` 短链跳转。 |
 | **🖼️ 查看器与下载归档中心** | 全屏大图查看器支持纵向连续与左右翻页切换、多段双击与双指缩放、头像/封面大图预览；下载中心支持实时进度与网速、暂停/继续/重试、自定义命名格式、自动分类文件夹与并发数配置，已下载作品支持断网离线浏览。 |
@@ -114,7 +114,7 @@
 
 - **系统要求**：Android 14 及以上（`minSdk = 34`，`targetSdk = 37`）
 - **应用包名**：`moe.huiguang.pixiv`
-- **当前版本**：`0.3.3`
+- **当前版本**：`0.3.4`
 
 1. 前往 [GitHub Releases](https://github.com/silorny/Hikari-Pixiv/releases) 下载最新签名版 `app-release.apk` 并安装。
 2. 首次启动需阅读并同意「用户协议与隐私声明」后方会放行网络与后台通知轮询。
@@ -212,6 +212,7 @@ $env:JAVA_HOME = "<path-to-jdk17>"
 ```text
 Hikari-Pixiv/
 ├── app/                         # 应用壳层、Compose 设计层与各功能页面（:app）
+│   ├── libs/                    # 本地校验绑定的运行时依赖（ITGSA SharedView Kit）
 │   ├── src/main/assets/licenses # 内置开源协议与 COUI-Kit NOTICE 原文
 │   ├── src/main/java/moe/huiguang/pixiv/
 │   │   ├── design/              # COUI 适配封装、GlowSurface 等设计层组件
@@ -239,7 +240,7 @@ Hikari-Pixiv/
 - **Telegram 群组**：[加入交流群](https://t.me/+PYSc-rhPaWs4Mjhl)
 - **Telegram 频道**：[@Hikari_Pixiv](https://t.me/Hikari_Pixiv)
 - **Discord 社区**：[加入服务器](https://discord.gg/KM2HwUMbNP)
-- **上游 UI 致谢**：界面设计体系基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`17.0.1` · MPL-2.0）构建；图标与基础组件鸣谢 `Lucide Icons`、`Coil 3`、`OkHttp` 与 `JetBrains Compose`。
+- **上游 UI 致谢**：界面设计体系基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`17.0.1` · MPL-2.0）构建；图标与基础组件鸣谢 `Lucide Icons`、`Coil 3`、`OkHttp`、`JetBrains Compose` 与 `ITGSA SharedView Kit`。
 
 ---
 

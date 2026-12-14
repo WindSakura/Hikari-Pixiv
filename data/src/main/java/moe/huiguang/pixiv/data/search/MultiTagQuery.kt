@@ -6,9 +6,22 @@ package moe.huiguang.pixiv.data.search
 data class SearchTagToken(
     val tag: String,
     val excluded: Boolean = false,
+    val anyOf: Boolean = false,
 ) {
-    /** Formatted expression token (excluding optional leading `-` when [excluded] is false). */
-    fun formatted(): String = if (excluded) "-$tag" else tag
+    fun nextCondition() = when {
+        excluded -> SearchTagToken(tag, anyOf = true)
+        anyOf -> SearchTagToken(tag)
+        else -> SearchTagToken(tag, excluded = true)
+    }
+
+    fun label(tagScope: Boolean): String {
+        val prefix = when {
+            excluded -> "-"
+            anyOf -> "~"
+            else -> ""
+        }
+        return prefix + (if (tagScope) "#" else "") + tag
+    }
 }
 
 /**
@@ -37,7 +50,7 @@ object MultiTagQuery {
         val parts = text.split(whitespace).filter { it.isNotEmpty() }
         if (parts.size > 1) return true
         val single = parts.first()
-        return single.startsWith("-") || single.contains('(') || single.contains(')')
+        return single.startsWith("-") || single.startsWith("~#")
     }
 
     /**
@@ -49,16 +62,28 @@ object MultiTagQuery {
         if (text.isEmpty()) return emptyList()
         val result = ArrayList<SearchTagToken>()
         val seenIndex = HashMap<String, Int>()
-        for (segment in text.split(whitespace)) {
+        val parts = text.split(whitespace)
+        for ((index, segment) in parts.withIndex()) {
             if (segment.isEmpty()) continue
             if (segment == "OR" || segment == "(" || segment == ")" || segment == "-") continue
-            val excluded = segment.startsWith("-")
-            var tag = if (excluded) segment.substring(1) else segment
-            tag = tag.trimStart('#').trim('(', ')').trim()
+            val afterOr = parts.getOrNull(index - 1) == "OR"
+            val beforeOr = parts.getOrNull(index + 1) == "OR"
+            // Only strip the group delimiter, preserving parentheses in tags like name(series).
+            val term = if (afterOr || beforeOr) {
+                val balance = segment.count { it == '(' } - segment.count { it == ')' }
+                when {
+                    beforeOr && balance > 0 -> segment.removePrefix("(")
+                    afterOr && balance < 0 -> segment.removeSuffix(")")
+                    else -> segment
+                }
+            } else segment
+            val excluded = term.startsWith("-")
+            val anyOf = !excluded && (term.startsWith("~#") || afterOr || beforeOr)
+            val tag = term.removePrefix("-").removePrefix("~#").trimStart('#').trim()
             if (tag.isEmpty()) continue
             val key = tag.lowercase()
             val existing = seenIndex[key]
-            val token = SearchTagToken(tag = tag, excluded = excluded)
+            val token = SearchTagToken(tag = tag, excluded = excluded, anyOf = anyOf)
             if (existing != null) {
                 result[existing] = token
             } else {
@@ -69,9 +94,25 @@ object MultiTagQuery {
         return result
     }
 
-    /** Formats [tokens] into a single normalized Pixiv search string. */
-    fun formatTokens(tokens: List<SearchTagToken>): String =
-        tokens.joinToString(" ") { it.formatted() }
+    // Keep the editor's order and lone OR member across history and route round trips.
+    fun formatTokens(tokens: List<SearchTagToken>): String = tokens.joinToString(" ") {
+        if (it.anyOf) it.label(true) else it.label(false)
+    }
+
+    fun toPixivQuery(query: String): String {
+        if (!query.contains("~#")) return query
+        val tokens = parseTokens(query)
+        val alternatives = tokens.filter { it.anyOf }
+        val terms = tokens.filterNot { it.anyOf }.map { it.label(false) }.toMutableList()
+        if (alternatives.isNotEmpty()) {
+            val group = alternatives.joinToString(" OR ") { it.tag }
+            terms += if (alternatives.size > 1 && terms.isNotEmpty()) "($group)" else group
+        }
+        return terms.joinToString(" ")
+    }
+
+    fun cycleCondition(rawQuery: String, tag: String): String =
+        formatTokens(parseTokens(rawQuery).map { if (it.tag.equals(tag, true)) it.nextCondition() else it })
 
     /**
      * Appends or updates [tag] in [rawQuery] while avoiding case-insensitive duplicates.
@@ -101,7 +142,7 @@ object MultiTagQuery {
         if (clean.isEmpty()) return formatTokens(parseTokens(rawQuery))
         val updated = parseTokens(rawQuery).map { token ->
             if (token.tag.equals(clean, ignoreCase = true)) {
-                token.copy(excluded = !token.excluded)
+                token.copy(excluded = !token.excluded, anyOf = false)
             } else {
                 token
             }
@@ -219,7 +260,7 @@ object MultiTagQuery {
         val trimmed = rawQuery.trim()
         if (trimmed.isEmpty() || minBookmarks <= 0) return trimmed
         if (trimmed.contains("users入り", ignoreCase = true)) return trimmed
-        val base = if (Regex("""\sOR\s""").containsMatchIn(trimmed)) "( $trimmed )" else trimmed
+        val base = if (" OR " in trimmed) "($trimmed)" else trimmed
         return "$base ${minBookmarks}users入り"
     }
 }

@@ -402,6 +402,12 @@ fun ImageViewerContent(
         pages.size > 1 && vertical -> verticalIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
         else -> pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     }
+    val pageHost = remember(context) { context.findActivity() as? moe.huiguang.pixiv.nav.PageActivity }
+    if (currentPage in pages.indices) {
+        val settled = activeSinglePage != null ||
+            (if (vertical) !listState.isScrollInProgress else !pagerState.isScrollInProgress)
+        SideEffect { pageHost?.reportViewerPage(workId, currentPage, settled) }
+    }
 
     LaunchedEffect(currentPage, pages.size, activeSinglePage) {
         if (activeSinglePage == null && pages.size > 1 && currentPage in pages.indices) {

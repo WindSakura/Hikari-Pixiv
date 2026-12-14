@@ -603,7 +603,7 @@ internal class SearchResultsViewModel(
     }
 
     private fun shouldLoadTagMetadata(query: String, mode: SearchMode): Boolean =
-        mode == SearchMode.TAG && !MultiTagQuery.isCompoundTagQuery(query)
+        mode.tagScope && !MultiTagQuery.isCompoundTagQuery(query)
 
     private fun loadTagMetadataIfNeeded(query: String, ratingFilter: SearchRatingFilter) {
         val metaKey = metadataCacheKey(query, ratingFilter)

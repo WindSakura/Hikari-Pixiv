@@ -12,6 +12,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TokenizedSearchInputTest {
+    @Test
+    fun `scope changes and recreation preserve conditions and draft`() {
+        val state = TokenizedSearchState(TokenizedSearchSnapshot.fromDraftAndTokens(
+            listOf(SearchTagToken("A"), SearchTagToken("B"), SearchTagToken("C")), "draft",
+        ))
+        state.toggleExclusion(1)
+        state.toggleExclusion(2)
+        state.toggleExclusion(2)
+        for (mode in listOf(SearchMode.EXACT, SearchMode.TITLE, SearchMode.ALL)) {
+            state.cycleScope()
+            assertEquals(mode, state.scope)
+            assertEquals("A -B ~#C draft", state.snapshot.combinedQuery())
+        }
+        val saved = with(TokenizedSearchState.Saver) { SaverScope { true }.save(state) }!!
+        val restored = TokenizedSearchState.Saver.restore(saved)!!
+        assertEquals(SearchMode.ALL, restored.scope)
+        assertEquals("~C", restored.tokens.last().label(restored.scope.tagScope))
+        assertEquals("draft", restored.draftText)
+        restored.cycleScope()
+        assertEquals("~#C", restored.tokens.last().label(restored.scope.tagScope))
+        restored.toggleExclusion(2)
+        assertEquals("A -B C draft", restored.snapshot.combinedQuery())
+    }
+
+    @Test
+    fun `space disarms pending delete without losing the any condition`() {
+        val state = TokenizedSearchState(TokenizedSearchSnapshot.fromExistingQuery("A ~#B", SearchMode.TAG))
+        state.handleFieldChange(TextFieldValue(""), true)
+        assertEquals(1, state.armedDeleteIndex)
+        state.handleFieldChange(TextFieldValue("$TOKEN_SENTINEL "), true)
+        assertNull(state.armedDeleteIndex)
+        assertEquals("A ~#B", state.snapshot.combinedQuery())
+    }
 
     @Test
     fun `space in tag mode commits draft into a bubble and clears draft`() {

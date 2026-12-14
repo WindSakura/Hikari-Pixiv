@@ -80,6 +80,12 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.TabTopBar
 import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.RetryableImage
+import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.captureBeforePress
+import moe.huiguang.pixiv.design.components.controlSource
+import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.rememberControlAnchor
+import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.StatValue
 import moe.huiguang.pixiv.ui.author.AuthorAvatar
 import moe.huiguang.pixiv.ui.author.UidCopyChip
@@ -192,7 +198,9 @@ fun ProfileTab(
                 Spacer(Modifier.height(statusTop + 64.dp))
         if (session == null) {
             Group(title = stringResource(R.string.profile_group_account)) {
+                val login = rememberControlAnchor(R.string.login_title, 20.dp)
                 Item(
+                    modifier = Modifier.controlSource(login, colors.card),
                     summary = {
                         Text(
                             text = stringResource(R.string.profile_login_summary),
@@ -201,7 +209,7 @@ fun ProfileTab(
                         )
                     },
                     trailing = { NextChevron() },
-                    onClick = onLogin,
+                    onClick = { login.withMotion(onLogin) },
                 ) {
                     Text(
                         text = stringResource(R.string.login_title),
@@ -259,8 +267,10 @@ fun ProfileTab(
         }
 
         Group(title = stringResource(R.string.profile_group_browse)) {
+            val history = rememberControlAnchor(R.string.profile_history, 0.dp)
             Item(
-                onClick = onOpenHistory,
+                modifier = Modifier.controlSource(history, colors.card),
+                onClick = { history.withMotion(onOpenHistory) },
                 trailing = { NextChevron() },
             ) {
                 Text(
@@ -270,8 +280,10 @@ fun ProfileTab(
                 )
             }
             Divider()
+            val bookmarks = rememberControlAnchor(R.string.profile_bookmarks, 0.dp)
             Item(
-                onClick = onOpenBookmarks,
+                modifier = Modifier.controlSource(bookmarks, colors.card),
+                onClick = { bookmarks.withMotion(onOpenBookmarks) },
                 trailing = { NextChevron() },
             ) {
                 Text(
@@ -281,8 +293,10 @@ fun ProfileTab(
                 )
             }
             Divider()
+            val tags = rememberControlAnchor(R.string.tag_manager_tab_favorite, 0.dp)
             Item(
-                onClick = onOpenTagBookmarks,
+                modifier = Modifier.controlSource(tags, colors.card),
+                onClick = { tags.withMotion(onOpenTagBookmarks) },
                 trailing = { NextChevron() },
             ) {
                 Text(
@@ -294,8 +308,10 @@ fun ProfileTab(
         }
 
         Group {
+            val settingsRow = rememberControlAnchor(R.string.settings_title, 20.dp)
             Item(
-                onClick = onOpenSettings,
+                modifier = Modifier.controlSource(settingsRow, colors.card),
+                onClick = { settingsRow.withMotion(onOpenSettings) },
                 trailing = { NextChevron() },
             ) {
                 Text(
@@ -345,6 +361,8 @@ private fun AccountCoverCard(
         stringResource(R.string.account_manage_short)
     }
     val pillBg = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.055f)
+    val account = rememberControlAnchor(uid, 20.dp)
+    val manage = { account.withMotion(onClick) }
 
     Column(
         modifier = Modifier
@@ -361,8 +379,9 @@ private fun AccountCoverCard(
                     interactionSource = source,
                     indication = null,
                     role = Role.Button,
-                    onClick = onClick,
-                ),
+                    onClick = manage,
+                )
+                .controlSource(account, colors.card, afterChildren = true),
         ) {
             Box(Modifier.fillMaxWidth()) {
                 BoxWithConstraints(
@@ -373,19 +392,23 @@ private fun AccountCoverCard(
                     // Compact banner ratio (~2.35:1, capped at 168.dp); outer card clips top
                     // corners while bottom edge stays flat (0.dp) so card background flows cleanly.
                     val coverHeight = (maxWidth / 2.35f).coerceIn(124.dp, 168.dp)
+                    // The card already clips the upper corners; the lower corners stay square.
+                    val coverAnchor = rememberArtworkAnchor(uid to coverUrl, 0.dp, coverUrl.isNotBlank())
+                    coverAnchor?.top = 0
                     Box(
                         Modifier
                             .fillMaxWidth()
                             .height(coverHeight)
                             .clickable(role = Role.Image) {
-                                onOpenImagePreview(coverUrl, "user_cover_$uid")
+                                coverAnchor.withMotion { onOpenImagePreview(coverUrl, "user_cover_$uid") }
                             },
                     ) {
                         RetryableImage(
                             url = coverUrl,
                             contentDescription = displayName,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            onReadyChanged = coverAnchor?.let { a -> { a.ready = it } },
+                            modifier = Modifier.fillMaxSize().artworkSource(coverAnchor),
                         )
                         Box(
                             Modifier
@@ -401,7 +424,9 @@ private fun AccountCoverCard(
                     }
                 }
 
+                val avatarAnchor = rememberArtworkAnchor(uid to avatarUrl, 32.5.dp, avatarUrl.isNotBlank())
                 AuthorAvatar(
+                    anchor = avatarAnchor,
                     avatarUrl = avatarUrl,
                     size = 72.dp,
                     ringWidth = 3.5.dp,
@@ -415,7 +440,7 @@ private fun AccountCoverCard(
                                 Modifier
                                     .clip(CircleShape)
                                     .clickable(role = Role.Image) {
-                                        onOpenImagePreview(avatarUrl, "user_avatar_$uid")
+                                        avatarAnchor.withMotion { onOpenImagePreview(avatarUrl, "user_avatar_$uid") }
                                     }
                             } else {
                                 Modifier
@@ -479,8 +504,9 @@ private fun AccountCoverCard(
                             interactionSource = pillSource,
                             indication = null,
                             role = Role.Button,
-                            onClick = onClick,
+                            onClick = manage,
                         )
+                        .captureBeforePress(account, afterChildren = true)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -513,13 +539,17 @@ private fun AccountStatsRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         stats.forEach { stat ->
+            val tile = rememberControlAnchor(stat.label, 14.dp)
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .controlSource(tile, colors.card)
                     .clip(RoundedCornerShape(14.dp))
                     .then(
-                        if (stat.onClick != null) Modifier.clickable(role = Role.Button, onClick = stat.onClick) else Modifier,
+                        if (stat.onClick != null) Modifier.clickable(role = Role.Button) {
+                            tile.withMotion(stat.onClick)
+                        } else Modifier,
                     )
                     .padding(horizontal = 6.dp),
                 verticalArrangement = Arrangement.Center,
@@ -572,6 +602,7 @@ private fun AccountHeader(
     } else {
         stringResource(R.string.account_manage_short)
     }
+    val account = rememberControlAnchor(uid, 20.dp)
     Row(
         Modifier
             .fillMaxWidth()
@@ -580,22 +611,26 @@ private fun AccountHeader(
                 interactionSource = source,
                 indication = null,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = { account.withMotion(onClick) },
             )
+            .controlSource(account, colors.card, afterChildren = true)
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (avatarUrl.isNotBlank()) {
+            val avatarAnchor = rememberArtworkAnchor(uid to avatarUrl, 32.dp)
             RetryableImage(
+                onReadyChanged = avatarAnchor?.let { a -> { a.ready = it } },
                 url = avatarUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(64.dp)
                     .clip(CircleShape)
+                    .artworkSource(avatarAnchor)
                     .background(colors.background)
                     .clickable(role = Role.Image) {
-                        onOpenImagePreview(avatarUrl, "user_avatar_$uid")
+                        avatarAnchor.withMotion { onOpenImagePreview(avatarUrl, "user_avatar_$uid") }
                     },
             )
         } else {

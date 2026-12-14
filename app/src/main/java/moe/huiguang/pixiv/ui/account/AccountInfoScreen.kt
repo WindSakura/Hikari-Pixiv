@@ -72,6 +72,7 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import moe.huiguang.pixiv.design.components.NavigationItem
 import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
@@ -238,7 +239,7 @@ fun AccountInfoScreen(
                 ) {
                     if (account == null) {
                         Group(title = stringResource(R.string.profile_group_account)) {
-                            Item(
+                            NavigationItem(
                                 onClick = onOpenLogin,
                                 trailing = { NextChevron() },
                                 summary = {

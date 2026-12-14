@@ -63,7 +63,7 @@ fun PageContent(
         when (route) {
             is Route.SearchResults -> SearchResultsScreen(
                 query = route.query,
-                mode = if (route.mode == "tag") SearchMode.TAG else SearchMode.KEYWORD,
+                mode = SearchMode.fromKey(route.mode),
                 api = container.api,
                 cache = container.searchCache,
                 settings = container.settings,

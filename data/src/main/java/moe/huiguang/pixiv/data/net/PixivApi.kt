@@ -2089,7 +2089,7 @@ class PixivApi(
         minBookmarks: Int = 0,
     ): SearchStreamPage = withContext(Dispatchers.IO) {
         if (word.isBlank()) return@withContext SearchStreamPage(emptyList(), hasMore = false, nextPage = page)
-        if (useAppApi()) {
+        if (mode != SearchMode.ALL && useAppApi()) {
             return@withContext appApi.searchArtworksPage(
                 word = word,
                 mode = mode,
@@ -2108,7 +2108,7 @@ class PixivApi(
             SearchCategory.MANGA -> Triple("manga", "manga", "manga")
             else -> Triple("artworks", "illustManga", "all")
         }
-        val queryWord = if (mode == SearchMode.TAG && minBookmarks > 0) {
+        val queryWord = if (mode.tagScope && minBookmarks > 0) {
             MultiTagQuery.appendBookmarkTierTag(word, minBookmarks)
         } else {
             word
@@ -2205,7 +2205,7 @@ class PixivApi(
         minBookmarks: Int = 0,
     ): SearchStreamPage = withContext(Dispatchers.IO) {
         if (word.isBlank()) return@withContext SearchStreamPage(emptyList(), hasMore = false, nextPage = page)
-        if (useAppApi()) {
+        if (mode != SearchMode.ALL && useAppApi()) {
             return@withContext appApi.searchNovelsPage(
                 word = word,
                 mode = mode,
@@ -2218,7 +2218,7 @@ class PixivApi(
                 minBookmarks = minBookmarks,
             )
         }
-        val queryWord = if (mode == SearchMode.TAG && minBookmarks > 0) {
+        val queryWord = if (mode.tagScope && minBookmarks > 0) {
             MultiTagQuery.appendBookmarkTierTag(word, minBookmarks)
         } else {
             word
@@ -2284,8 +2284,8 @@ class PixivApi(
         minBookmarks: Int = 0,
     ): SearchPageResult = withContext(Dispatchers.IO) {
         if (word.isBlank()) return@withContext SearchPageResult(emptyList())
-        if (useAppApi()) {
-            return@withContext if (mode == SearchMode.TAG && page == 1) {
+        if (mode != SearchMode.ALL && useAppApi()) {
+            return@withContext if (mode.tagScope && page == 1) {
                 coroutineScope {
                     val itemsJob = async { appApi.searchPage(word, mode, page, limit, order, rating, dateRange, aiFilter, minBookmarks) }
                     val metaJob = async { runCatching { fetchWebTagMetadata(word, rating) }.getOrNull() }
@@ -2331,7 +2331,7 @@ class PixivApi(
                     userAgent = DESKTOP_UA,
                 )
             }
-            val tag = if (mode == SearchMode.TAG && page == 1) {
+            val tag = if (mode.tagScope && page == 1) {
                 async {
                     getJson(
                         url = "$baseUrl/ajax/search/tags/$pathEnc",
@@ -2352,7 +2352,7 @@ class PixivApi(
         val items = ArrayList<SearchItem>()
         if (artCode == 200) items += parseArtworkSearch(artBody, limit)
         if (novelCode == 200) items += parseNovelSearch(novelBody, limit)
-        val tagMeta = if (mode == SearchMode.TAG) {
+        val tagMeta = if (mode.tagScope) {
             parseWebTagMetadata(
                 word = word,
                 artCode = artCode,
@@ -2614,7 +2614,7 @@ class PixivApi(
         extraQuery: String = "",
         aiFilter: SearchAiFilter = SearchAiFilter.ALL,
     ): String {
-        val enc = URLEncoder.encode(word, "UTF-8")
+        val enc = URLEncoder.encode(MultiTagQuery.toPixivQuery(word), "UTF-8")
         val pathEnc = enc.replace("+", "%20")
         val (startDate, endDate) = dateRange.resolveDateBounds(clockMillis())
         val dateParams = if (startDate != null && endDate != null) {
@@ -2624,7 +2624,7 @@ class PixivApi(
         }
         val aiParam = if (aiFilter == SearchAiFilter.HIDE_AI) "&ai_type=1" else ""
         return "$baseUrl/ajax/search/$section/$pathEnc?word=$enc&order=${order.apiOrder}" +
-            "&mode=${rating.apiMode}&p=$page&s_mode=${mode.sMode}$extraQuery&lang=en$dateParams$aiParam"
+            "&mode=${rating.apiMode}&p=$page&s_mode=${mode.webTarget(section == "novels")}$extraQuery&lang=en$dateParams$aiParam"
     }
 
     private fun filterWebSearchItems(

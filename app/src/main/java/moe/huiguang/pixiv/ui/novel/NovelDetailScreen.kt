@@ -108,6 +108,9 @@ import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.StatValue
 import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.TagButton
+import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.IntroCard
@@ -1047,6 +1050,7 @@ private fun NovelAuthorRow(
     onFollowLongClick: () -> Unit,
     onClick: () -> Unit,
 ) {
+    val anchor = rememberArtworkAnchor(novel.userId to avatar, 21.dp, enabled = !avatar.isNullOrBlank())
     Row(
         Modifier
             .fillMaxWidth()
@@ -1057,17 +1061,21 @@ private fun NovelAuthorRow(
             Modifier
                 .weight(1f)
                 .clip(CouiCapsuleShape)
-                .clickable(onClick = onClick)
+                .clickable { anchor.withMotion(onClick) }
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (!avatar.isNullOrBlank()) {
                 AsyncImage(
                     model = avatar,
+                    onLoading = { anchor?.ready = false },
+                    onSuccess = { anchor?.ready = true },
+                    onError = { anchor?.ready = false },
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(42.dp)
+                        .artworkSource(anchor)
                         .clip(CircleShape)
                         .background(colors.card),
                 )

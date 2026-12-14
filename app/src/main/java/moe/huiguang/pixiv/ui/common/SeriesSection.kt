@@ -28,6 +28,7 @@ import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.SeriesLink
 import moe.huiguang.pixiv.data.model.SeriesNav
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.design.components.NavigationItem
 import moe.huiguang.pixiv.design.components.WorkRow
 
 /**
@@ -153,7 +154,8 @@ fun SeriesSection(
             onOpen = onOpenWork,
         )
         Divider()
-        Item(
+        NavigationItem(
+            identity = series.seriesId,
             summary = {
                 Text(
                     text = stringResource(R.string.series_view_summary),

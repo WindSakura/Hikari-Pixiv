@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -135,7 +136,7 @@ fun LinkedWorksSection(
         Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        visible.forEach { work ->
+        for (work in visible) key(work.kind, work.id) {
             val meta = metadata["${work.kind}:${work.id}"]
             if (work.kind == "author") {
                 val roleLabel = work.label.ifBlank { authorRoleLabel }

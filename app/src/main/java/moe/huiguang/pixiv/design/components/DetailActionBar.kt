@@ -787,6 +787,7 @@ private fun PairedActionBarShell(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
+                    .motionBar(top = false)
                     .onGloballyPositioned { pairCoordinates = it }
                     .couiFloatingPair(
                         backdrop = backdrop,

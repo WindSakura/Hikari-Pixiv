@@ -25,7 +25,10 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -134,6 +137,7 @@ internal data class SearchSuggestion(
 @Stable
 internal class SearchAutocompleteState(
     val suggestions: List<SearchSuggestion>,
+    val showingRelatedTags: Boolean,
     val remoteLoading: Boolean,
     val resolvingCoverTags: Set<String>,
     val authorSuggestions: List<UserSearchItem>,
@@ -250,7 +254,7 @@ internal fun buildLocalSuggestions(
 
     history.forEach { entry ->
         if (!hasCommitted || !MultiTagQuery.isCompoundTagQuery(entry.query)) {
-            val mode = if (entry.mode == "tag") SearchMode.TAG else SearchMode.KEYWORD
+            val mode = SearchMode.fromKey(entry.mode)
             consider(
                 candidate = entry.query,
                 secondary = "",
@@ -408,8 +412,9 @@ internal fun rememberSearchAutocompleteController(
     api: PixivApi,
     settingsState: SettingsState,
     trendingTags: List<TrendingTagItem> = emptyList(),
+    relatedWorks: List<SearchItem> = emptyList(),
 ): SearchAutocompleteState {
-    val includeTagSuggestions = mode == SearchMode.TAG || committedTokens.isNotEmpty()
+    val includeTagSuggestions = mode.tagScope || committedTokens.isNotEmpty()
     val target = remember(draftInput, committedTokens) {
         if (committedTokens.isEmpty() && SearchIntentParser.parse(draftInput) !is SearchIntent.Text) {
             null
@@ -417,7 +422,15 @@ internal fun rememberSearchAutocompleteController(
             MultiTagQuery.extractAutocompleteTarget(draftInput.trim())
         }
     }
-    val local = remember(
+    val showingRelatedTags = enabled && committedTokens.isNotEmpty() && draftInput.isBlank()
+    val relatedSuggestions = rememberRelatedTagSuggestions(
+        enabled = showingRelatedTags,
+        tokens = committedTokens,
+        settings = settingsState,
+        works = relatedWorks,
+        trending = trendingTags,
+    )
+    val typedSuggestions = remember(
         draftInput,
         committedTokens,
         settingsState.searchHistory,
@@ -436,6 +449,7 @@ internal fun rememberSearchAutocompleteController(
             includeTagSuggestions = includeTagSuggestions,
         )
     }
+    val local = if (showingRelatedTags) relatedSuggestions else typedSuggestions
 
     var remoteTagState by remember { mutableStateOf<Pair<String, List<TagSuggestion>>>("" to emptyList()) }
     var remoteLoading by remember { mutableStateOf(false) }
@@ -651,6 +665,7 @@ internal fun rememberSearchAutocompleteController(
 
     return remember(
         merged,
+        showingRelatedTags,
         remoteLoading,
         resolvingTagsSnapshot,
         activeAuthors,
@@ -661,6 +676,7 @@ internal fun rememberSearchAutocompleteController(
     ) {
         SearchAutocompleteState(
             suggestions = merged,
+            showingRelatedTags = showingRelatedTags,
             remoteLoading = remoteLoading,
             resolvingCoverTags = resolvingTagsSnapshot,
             authorSuggestions = activeAuthors,
@@ -805,6 +821,7 @@ internal fun SearchAutocompleteColumnContent(
         }
 
         SearchSuggestionGroup(
+            title = stringResource(if (state.showingRelatedTags) R.string.search_recommended_tags else R.string.search_suggestions_header),
             suggestions = state.suggestions,
             remoteLoading = state.remoteLoading,
             resolvingCoverTags = state.resolvingCoverTags,
@@ -819,6 +836,7 @@ internal fun SearchAutocompleteColumnContent(
 
 @Composable
 internal fun SearchSuggestionGroup(
+    title: String,
     suggestions: List<SearchSuggestion>,
     remoteLoading: Boolean,
     resolvingCoverTags: Set<String> = emptySet(),
@@ -839,7 +857,7 @@ internal fun SearchSuggestionGroup(
     }
     CenteredReadableBox {
         Group(
-            title = stringResource(R.string.search_suggestions_header),
+            title = title,
             footer = footer,
             colors = colors,
             modifier = modifier,
@@ -916,7 +934,7 @@ internal fun SearchSuggestionGroup(
                                 text = if (suggestion.kind == SearchSuggestionKind.REMOTE ||
                                     suggestion.kind == SearchSuggestionKind.FAVORITE ||
                                     suggestion.kind == SearchSuggestionKind.TRENDING ||
-                                    (suggestion.kind == SearchSuggestionKind.HISTORY && suggestion.historyMode == SearchMode.TAG)
+                                    (suggestion.kind == SearchSuggestionKind.HISTORY && suggestion.historyMode?.tagScope == true)
                                 ) {
                                     "#${suggestion.text}"
                                 } else {
@@ -1024,7 +1042,7 @@ private fun formatSuggestionSecondaryLine(suggestion: SearchSuggestion): String 
     val badge = when (suggestion.kind) {
         SearchSuggestionKind.DIRECT -> ""
         SearchSuggestionKind.HISTORY -> stringResource(
-            if (suggestion.historyMode == SearchMode.TAG) {
+            if (suggestion.historyMode?.tagScope == true) {
                 R.string.search_suggestion_history_tag
             } else {
                 R.string.search_suggestion_history_keyword
@@ -1068,6 +1086,7 @@ private fun describeDirectIntent(intent: SearchIntent?): String = when (intent) 
 @Composable
 internal fun MultiTagTokenStrip(
     tokens: List<SearchTagToken>,
+    tagScope: Boolean,
     backdrop: CouiBackdrop,
     dark: Boolean,
     colors: CouiPageColors,
@@ -1075,6 +1094,7 @@ internal fun MultiTagTokenStrip(
     onRemoveToken: (String) -> Unit,
     onAddTag: (() -> Unit)? = null,
     onSubmit: (() -> Unit)? = null,
+    shareTags: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     FlowRow(
@@ -1083,14 +1103,18 @@ internal fun MultiTagTokenStrip(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         tokens.forEach { token ->
-            EditableTagTokenChip(
-                token = token,
-                backdrop = backdrop,
-                dark = dark,
-                colors = colors,
-                onToggleExclude = { onToggleExclude(token.tag) },
-                onRemove = { onRemoveToken(token.tag) },
-            )
+            key(token.tag.lowercase()) {
+                EditableTagTokenChip(
+                    token = token,
+                    tagScope = tagScope,
+                    modifier = if (shareTags) Modifier.tagMotion(token.tag, editor = false) else Modifier,
+                    backdrop = backdrop,
+                    dark = dark,
+                    colors = colors,
+                    onToggleExclude = { onToggleExclude(token.tag) },
+                    onRemove = { onRemoveToken(token.tag) },
+                )
+            }
         }
         if (onAddTag != null) {
             GlowChip(
@@ -1117,6 +1141,8 @@ internal fun MultiTagTokenStrip(
 @Composable
 private fun EditableTagTokenChip(
     token: SearchTagToken,
+    tagScope: Boolean,
+    modifier: Modifier,
     backdrop: CouiBackdrop,
     dark: Boolean,
     colors: CouiPageColors,
@@ -1126,16 +1152,24 @@ private fun EditableTagTokenChip(
     val haptics = LocalHapticFeedback.current
     val accentColor = CouiTheme.colorSchemeFor(dark).controlAccent
     val excludedTint = if (dark) Color(0xFFE67E22) else Color(0xFFD96B1B)
-    val targetFill = if (token.excluded) excludedTint else accentColor
+    val fill by animateColorAsState(
+        targetValue = when {
+            token.anyOf -> AnyTagColor
+            token.excluded -> excludedTint
+            else -> accentColor
+        },
+        animationSpec = tween(160),
+        label = "resultTagFill",
+    )
     GlowSurface(
         backdrop = backdrop,
         dark = dark,
-        modifier = Modifier.height(32.dp),
+        modifier = modifier.height(32.dp),
         shape = CouiCapsuleShape,
         cornerWeight = 1f,
         preset = SpotlightPreset.ChipTab,
         whiteMaterial = false,
-        colored = targetFill,
+        colored = fill,
         chipTabShadow = false,
         cancelSpotlightOnScroll = true,
         onClick = {
@@ -1143,7 +1177,7 @@ private fun EditableTagTokenChip(
             onToggleExclude()
         },
         foregroundComposition = true,
-        staticSurface = true,
+        staticSurface = false,
     ) {
         Row(
             modifier = Modifier.padding(start = 12.dp, end = 6.dp),
@@ -1151,7 +1185,7 @@ private fun EditableTagTokenChip(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             BasicText(
-                text = if (token.excluded) "-#${token.tag}" else "#${token.tag}",
+                text = token.label(tagScope),
                 style = TextStyle(
                     color = Color.White,
                     fontSize = 13.5.sp,
@@ -1194,6 +1228,8 @@ private fun EditableTagTokenChip(
 @Composable
 internal fun MultiTagHeaderCard(
     query: String,
+    tagScope: Boolean,
+    currentPage: Boolean,
     backdrop: CouiBackdrop,
     dark: Boolean,
     colors: CouiPageColors,
@@ -1222,6 +1258,8 @@ internal fun MultiTagHeaderCard(
             )
             MultiTagTokenStrip(
                 tokens = tokens,
+                tagScope = tagScope,
+                shareTags = currentPage,
                 backdrop = backdrop,
                 dark = dark,
                 colors = colors,

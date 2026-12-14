@@ -5,6 +5,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LinkedWorksTest {
+    @Test
+    fun appCaptionLinksPopulateRowsAndClickableText() {
+        val html = """<a href="pixiv://illusts/123">前篇</a><br />
+            <a href="pixiv://novels/456">番外</a> <a href="pixiv://users/789">作者</a>
+            <a href="pixiv://illusts/111">本作</a> https://www.pixiv.net/artworks/123
+            pixiv://illusts/654、pixiv://novels/321。"""
+        assertEquals(
+            listOf(
+                LinkedWork("illust", "123", "前篇"), LinkedWork("novel", "456", "番外"),
+                LinkedWork("author", "789", "作者"), LinkedWork("illust", "654", ""),
+                LinkedWork("novel", "321", ""),
+            ),
+            parseLinkedWorks(html, "illust", "111"),
+        )
+        val caption = parseCaptionContent(html)
+        assertEquals(
+            listOf(CaptionTarget.Illust("123"), CaptionTarget.Novel("456"), CaptionTarget.User("789"),
+                CaptionTarget.Illust("111"), CaptionTarget.Illust("123"), CaptionTarget.Illust("654"),
+                CaptionTarget.Novel("321")),
+            caption.links.map { it.target },
+        )
+        assertEquals("pixiv://novels/321", caption.links.last().let { caption.text.substring(it.start, it.end) })
+    }
+
+    @Test
+    fun jumpAndLegacyAppLinksExcludeSeriesAndOffsiteLookalikes() {
+        val html = """https://www.pixiv.net/jump.php?url=pixiv%3A%2F%2Fillusts%2F23
+            pixiv://illust/24 pixiv://novels/series/25 https://example.com/artworks/26
+            <a href="pixiv://illusts/series/27">系列</a>"""
+        assertEquals(listOf("23", "24"), parseLinkedWorks(html, "illust", "1").map { it.id })
+    }
 
     @Test
     fun parsesPixivAnchorAndKeepsSurroundingLabel() {

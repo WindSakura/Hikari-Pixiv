@@ -1095,7 +1095,7 @@ internal class PixivAppApi(
         minBookmarks: Int,
     ): Pair<JSONObject, Boolean>? {
         val usePopularPreviewDirectly = order == SearchSortOrder.POPULAR && popularSortSupported == false
-        val useTaggedBookmarkFallback = minBookmarks > 0 && mode == SearchMode.TAG && bookmarkMinSupported == false
+        val useTaggedBookmarkFallback = minBookmarks > 0 && mode.tagScope && bookmarkMinSupported == false
         val effectiveInitialWord = if (useTaggedBookmarkFallback) {
             MultiTagQuery.appendBookmarkTierTag(word, minBookmarks)
         } else {
@@ -1129,14 +1129,14 @@ internal class PixivAppApi(
                 }
                 // Pixiv App API may silently ignore `bookmark_num_min` for non-Premium accounts with HTTP 200.
                 bookmarkMinSupported = false
-                if (order != SearchSortOrder.POPULAR && mode != SearchMode.TAG) {
+                if (order != SearchSortOrder.POPULAR && !mode.tagScope) {
                     return json to false
                 }
             }
             if ((code == 400 || code == 403 || serverIgnoredBookmarkMin) && useServerBookmarkMin) {
                 bookmarkMinSupported = false
                 if (order != SearchSortOrder.POPULAR) {
-                    val retryWord = if (mode == SearchMode.TAG) {
+                    val retryWord = if (mode.tagScope) {
                         MultiTagQuery.appendBookmarkTierTag(word, minBookmarks)
                     } else {
                         word
@@ -1164,7 +1164,7 @@ internal class PixivAppApi(
             }
         }
         if (page > 1) return null
-        val previewWord = if (minBookmarks > 0 && mode == SearchMode.TAG && bookmarkMinSupported != true) {
+        val previewWord = if (minBookmarks > 0 && mode.tagScope && bookmarkMinSupported != true) {
             MultiTagQuery.appendBookmarkTierTag(word, minBookmarks)
         } else {
             word
@@ -1195,12 +1195,8 @@ internal class PixivAppApi(
         minBookmarks: Int = 0,
         includeSortAndOffset: Boolean = true,
     ): String {
-        val enc = URLEncoder.encode(word, "UTF-8")
-        val target = when {
-            mode != SearchMode.TAG -> "title_and_caption"
-            MultiTagQuery.isCompoundTagQuery(word) -> "partial_match_for_tags"
-            else -> "exact_match_for_tags"
-        }
+        val enc = URLEncoder.encode(MultiTagQuery.toPixivQuery(word), "UTF-8")
+        val target = mode.appTarget
         val sort = when (order) {
             SearchSortOrder.NEWEST -> "date_desc"
             SearchSortOrder.OLDEST -> "date_asc"

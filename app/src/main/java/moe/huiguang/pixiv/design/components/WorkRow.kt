@@ -35,7 +35,8 @@ import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 
-private val WorkRowThumbShape = CachedCouiShape(12.dp, 3f)
+private val WorkRowThumbRadius = 12.dp
+private val WorkRowThumbShape = CachedCouiShape(WorkRowThumbRadius, 3f)
 internal val WorkRowCardShape = CachedCouiShape(18.dp, 3f)
 
 /** Thumbnail row used by history, bookmarks and the series list. */
@@ -65,14 +66,16 @@ fun WorkRow(
     val haptics = LocalHapticFeedback.current
     val cardShape = WorkRowCardShape
     val cardIndication = rememberCardPressIndication(if (surface) cardShape else RectangleShape, dark)
-    val clickModifier = Modifier.clickable(
+    val artwork = remember { RowArtworkSource() }
+    val row = if (enabled) rememberControlAnchor(meta to title, if (surface) 18.dp else 0.dp) else null
+    val clickModifier = Modifier.controlSource(row, colors.card, artwork = artwork).clickable(
         interactionSource = interaction,
         indication = cardIndication,
         enabled = enabled,
         role = Role.Button,
         onClick = {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
+            artwork.open(row, onClick)
         },
     )
     val container = if (surface) {
@@ -87,6 +90,7 @@ fun WorkRow(
             .padding(horizontal = 16.dp, vertical = 10.dp)
     }
     WorkRowBody(
+        artwork = artwork,
         thumbUrl = thumbUrl,
         title = title,
         author = author,
@@ -121,6 +125,7 @@ internal fun WorkRowBody(
     tags: List<String> = emptyList(),
     maskBlockedTags: Boolean = false,
     contentFilter: ContentFilter = ContentFilter(),
+    artwork: RowArtworkSource? = LocalRowArtworkSource.current,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
@@ -128,6 +133,11 @@ internal fun WorkRowBody(
     val maskBlur = contentFilter.shouldBlur(xRestrict, aiType, tags, maskBlockedTags)
     val badges = contentFilter.activeBadges(xRestrict, aiType, tags, maskBlockedTags)
     val resolvedThumb = resolveListThumbUrl(thumbUrl, listQuality)
+    val anchor = rememberArtworkAnchor(
+        resolvedThumb, WorkRowThumbRadius,
+        enabled = artwork != null && enabled && resolvedThumb.isNotBlank(),
+    )
+    artwork?.Bind(anchor)
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -149,8 +159,10 @@ internal fun WorkRowBody(
                     showLoadingSpinner = true,
                     spinnerColor = colors.accent.copy(alpha = 0.78f),
                     spinnerSize = 20.dp,
+                    onReadyChanged = anchor?.let { a -> { a.ready = it } },
                     modifier = Modifier
                         .matchParentSize()
+                        .artworkSource(anchor)
                         .then(if (maskBlur) Modifier.blur(6.dp) else Modifier),
                 )
             }
