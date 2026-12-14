@@ -3,21 +3,45 @@ name: Android CI Build
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'docs/**'
+      - 'README*.md'
+      - 'LICENSE'
+      - 'NOTICE'
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - 'docs/**'
+      - 'README*.md'
+      - 'LICENSE'
+      - 'NOTICE'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish GitHub Release'
+        type: boolean
+        default: true
+      prerelease:
+        description: 'Mark GitHub Release as pre-release'
+        type: boolean
+        default: false
+      release_notes:
+        description: 'Custom release notes (leave empty to auto-generate)'
+        type: string
+        default: ''
 
 permissions:
   contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     name: Test & Build Signed APK
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -31,11 +55,43 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Accept Android SDK licenses & install required platform
+      - name: Resolve required Android SDK platform
+        id: sdk_spec
+        run: |
+          SDK_MAJOR=$(sed -nE 's/.*release\(([0-9]+)\).*/\1/p' app/build.gradle.kts | awk 'NR==1 { print }')
+          SDK_MINOR=$(sed -nE 's/.*minorApiLevel[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | awk 'NR==1 { print }')
+          if [ -z "$SDK_MAJOR" ]; then
+            SDK_MAJOR=$(sed -nE 's/.*compileSdk[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | awk 'NR==1 { print }')
+          fi
+          if [ -z "$SDK_MAJOR" ]; then
+            echo "Failed to resolve compileSdk from app/build.gradle.kts" >&2
+            exit 1
+          fi
+          if [ -n "$SDK_MINOR" ]; then
+            PLATFORM="android-${SDK_MAJOR}.${SDK_MINOR}"
+          else
+            PLATFORM="android-${SDK_MAJOR}"
+          fi
+          echo "platform=$PLATFORM" >> "$GITHUB_OUTPUT"
+          echo "Required Android SDK platform: platforms;$PLATFORM"
+
+      - name: Cache Android SDK platform
+        id: sdk_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_HOME }}/platforms/${{ steps.sdk_spec.outputs.platform }}
+          key: android-sdk-platform-${{ runner.os }}-${{ steps.sdk_spec.outputs.platform }}
+
+      - name: Install required Android SDK platform
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" --install "platforms;android-37.1" "platforms;android-37" || true
+          PLATFORM="${{ steps.sdk_spec.outputs.platform }}"
+          if [ ! -d "$ANDROID_HOME/platforms/$PLATFORM" ]; then
+            "$SDKMANAGER" --install "platforms;$PLATFORM"
+          else
+            echo "Android SDK platform $PLATFORM already available."
+          fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -48,18 +104,21 @@ jobs:
         run: |
           BASE_CODE=$(grep -E 'val baseVersionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
           BASE_NAME=$(grep -E 'val baseVersionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          BASE_CODE="${BASE_CODE:-26}"
-          BASE_NAME="${BASE_NAME:-0.3.0}"
+          if [ -z "$BASE_CODE" ] || [ -z "$BASE_NAME" ]; then
+            echo "Failed to parse baseVersionCode/baseVersionName from app/build.gradle.kts" >&2
+            exit 1
+          fi
           RUN_NUM="${GITHUB_RUN_NUMBER}"
           VERSION_CODE=$((BASE_CODE + RUN_NUM))
           VERSION_NAME="${BASE_NAME}.${RUN_NUM}"
           RELEASE_TAG="v${VERSION_NAME}"
           APK_NAME="Hikari-Pixiv-${RELEASE_TAG}.apk"
+          echo "base_version_name=$BASE_NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
-          echo "CI Version: $VERSION_NAME (versionCode=$VERSION_CODE, tag=$RELEASE_TAG, apk=$APK_NAME)"
+          echo "CI Version: $VERSION_NAME (base=$BASE_NAME, versionCode=$VERSION_CODE, tag=$RELEASE_TAG, apk=$APK_NAME)"
 
       - name: Run unit tests
         run: ./gradlew :data:testDebugUnitTest :app:testDebugUnitTest --stacktrace
@@ -68,12 +127,20 @@ jobs:
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          KEYSTORE_ALIAS_PASSWORD: ${{ secrets.KEYSTORE_ALIAS_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            mkdir -p signing
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > signing/huiguang-release.jks
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEYSTORE_ALIAS" ] && [ -n "$KEYSTORE_ALIAS_PASSWORD" ]; then
+            KEYSTORE_PATH="$RUNNER_TEMP/huiguang-release.jks"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$KEYSTORE_PATH"
+            chmod 600 "$KEYSTORE_PATH"
             echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
           else
+            if [ -n "$KEYSTORE_BASE64" ] || [ -n "$KEYSTORE_PASSWORD" ] || [ -n "$KEYSTORE_ALIAS" ] || [ -n "$KEYSTORE_ALIAS_PASSWORD" ]; then
+              echo "::warning::Signing secrets are partially configured; falling back to Debug APK."
+            fi
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -81,7 +148,7 @@ jobs:
         id: build_apk
         if: steps.signing.outputs.signed == 'true'
         env:
-          KEYSTORE_FILE: signing/huiguang-release.jks
+          KEYSTORE_FILE: ${{ steps.signing.outputs.keystore_path }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
           KEYSTORE_ALIAS_PASSWORD: ${{ secrets.KEYSTORE_ALIAS_PASSWORD }}
@@ -90,22 +157,37 @@ jobs:
             -PappVersionCode="${{ steps.version.outputs.version_code }}" \
             -PappVersionName="${{ steps.version.outputs.version_name }}" \
             --stacktrace
-          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          RAW_APK=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | awk 'NR==1 { print }')
           if [ -z "$RAW_APK" ]; then
             echo "No release APK produced" >&2
             exit 1
           fi
           mkdir -p dist
-          APK_PATH="dist/${{ steps.version.outputs.apk_name }}"
+          APK_NAME="${{ steps.version.outputs.apk_name }}"
+          APK_PATH="dist/${APK_NAME}"
+          SHA_PATH="${APK_PATH}.sha256"
           cp "$RAW_APK" "$APK_PATH"
           echo "Built APK: $APK_PATH"
+
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          CERT_SHA256=""
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$APK_PATH"
+            VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$APK_PATH")
+            printf '%s\n' "$VERIFY_OUT"
+            CERT_SHA256=$(printf '%s\n' "$VERIFY_OUT" | grep -m1 'certificate SHA-256 digest:' | awk '{print $NF}' || true)
           fi
+
           APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          (cd dist && sha256sum "$APK_NAME" > "${APK_NAME}.sha256")
+          APK_BYTES=$(stat -c%s "$APK_PATH")
+          APK_SIZE_MB=$(awk -v b="$APK_BYTES" 'BEGIN { printf "%.2f MB", b / 1048576 }')
+
           echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "sha_path=$SHA_PATH" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+          echo "apk_size=$APK_SIZE_MB" >> "$GITHUB_OUTPUT"
+          echo "apk_bytes=$APK_BYTES" >> "$GITHUB_OUTPUT"
+          echo "cert_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK (fallback when signing secrets unavailable)
         if: steps.signing.outputs.signed != 'true'
@@ -117,60 +199,154 @@ jobs:
 
       - name: Clean up decoded keystore
         if: always()
-        run: rm -f signing/huiguang-release.jks
+        run: rm -f "$RUNNER_TEMP/huiguang-release.jks"
 
       - name: Upload Signed Release APK
         if: steps.signing.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Hikari-Pixiv-${{ steps.version.outputs.release_tag }}-apk
-          path: ${{ steps.build_apk.outputs.apk_path }}
+          path: |
+            ${{ steps.build_apk.outputs.apk_path }}
+            ${{ steps.build_apk.outputs.sha_path }}
+          retention-days: 14
           if-no-files-found: error
 
+      - name: Upload R8 ProGuard mapping
+        if: steps.signing.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hikari-Pixiv-${{ steps.version.outputs.release_tag }}-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          retention-days: 30
+          if-no-files-found: ignore
+
       - name: Publish GitHub Release
-        if: steps.signing.outputs.signed == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        id: release
+        if: |
+          steps.signing.outputs.signed == 'true' &&
+          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release != false))
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          BASE_VERSION_NAME: ${{ steps.version.outputs.base_version_name }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           APK_PATH: ${{ steps.build_apk.outputs.apk_path }}
+          SHA_PATH: ${{ steps.build_apk.outputs.sha_path }}
           APK_SHA256: ${{ steps.build_apk.outputs.apk_sha256 }}
+          APK_SIZE: ${{ steps.build_apk.outputs.apk_size }}
+          APK_BYTES: ${{ steps.build_apk.outputs.apk_bytes }}
+          CERT_SHA256: ${{ steps.build_apk.outputs.cert_sha256 }}
+          IS_PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
+          CUSTOM_NOTES: ${{ github.event_name == 'workflow_dispatch' && inputs.release_notes || '' }}
         run: |
-          COMMIT_BODY="$(git log -1 --format=%b | awk 'NF {p=1} p' | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}')"
-          if [ -n "$COMMIT_BODY" ]; then
-            CHANGELOG="$COMMIT_BODY"
-          else
+          PREV_TAG="$(git tag --merged HEAD^ --sort=-creatordate --list 'v*.*.*.*' | awk 'NR==1 { print }')"
+          if [ -z "$PREV_TAG" ]; then
             PREV_TAG="$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)"
-            if [ -n "$PREV_TAG" ]; then
-              CHANGELOG="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'- %s (%h)')"
-            fi
-            if [ -z "${CHANGELOG:-}" ]; then
-              CHANGELOG="- $(git log -1 --format='%s (%h)')"
-            fi
           fi
+
+          COMMIT_LIST=""
+          DETAILED_NOTES=""
+          if [ -n "$PREV_TAG" ]; then
+            COMMIT_LIST="$(git log "${PREV_TAG}..HEAD" --first-parent --pretty=format:'- %s (%h)')"
+            while IFS= read -r sha; do
+              [ -z "$sha" ] && continue
+              BODY="$(git log -1 --format=%b "$sha" \
+                | awk '!/^(Co-authored-by|Signed-off-by|Reviewed-by|Change-Id):/ { if (NF) seen=1; if (seen) print }' \
+                | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}')"
+              if [ -n "$BODY" ]; then
+                if [ -n "$DETAILED_NOTES" ]; then
+                  DETAILED_NOTES="${DETAILED_NOTES}"$'\n\n'"${BODY}"
+                else
+                  DETAILED_NOTES="${BODY}"
+                fi
+              fi
+            done < <(git rev-list --first-parent --max-count=10 "${PREV_TAG}..HEAD")
+          fi
+
+          if [ -z "$COMMIT_LIST" ]; then
+            COMMIT_LIST="- $(git log -1 --format='%s (%h)')"
+          fi
+
+          if [ -n "$CUSTOM_NOTES" ]; then
+            CHANGELOG="$CUSTOM_NOTES"
+          elif [ -n "$DETAILED_NOTES" ]; then
+            CHANGELOG="$DETAILED_NOTES"
+          else
+            CHANGELOG="$COMMIT_LIST"
+          fi
+
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
           {
             echo "## 更新日志"
             echo ""
             printf '%s\n' "$CHANGELOG"
+            if [ -n "$DETAILED_NOTES" ] && [ -z "$CUSTOM_NOTES" ]; then
+              echo ""
+              echo "<details>"
+              echo "<summary>提交记录</summary>"
+              echo ""
+              printf '%s\n' "$COMMIT_LIST"
+              echo ""
+              echo "</details>"
+            fi
             echo ""
             echo "## 构建信息"
             echo ""
-            echo "- **Version**: \`${VERSION_NAME}\` (\`versionCode: ${VERSION_CODE}\`)"
+            echo "- **Version**: \`${VERSION_NAME}\` (\`versionCode: ${VERSION_CODE}\`, upstream base \`v${BASE_VERSION_NAME}\`)"
+            echo "- **APK Size**: \`${APK_SIZE}\` (${APK_BYTES} bytes)"
+            echo "- **APK SHA-256**: \`${APK_SHA256}\`"
+            if [ -n "$CERT_SHA256" ]; then
+              echo "- **Signing Cert SHA-256**: \`${CERT_SHA256}\`"
+            fi
             echo "- **Commit**: \`${GITHUB_SHA}\`"
             echo "- **CI Run**: #${GITHUB_RUN_NUMBER} (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
-            echo "- **APK SHA-256**: \`${APK_SHA256}\`"
-          } > release-notes.md
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "$APK_PATH" --clobber
-            gh release edit "$RELEASE_TAG" --notes-file release-notes.md
+            if [ -n "$PREV_TAG" ]; then
+              echo "- **Full Changelog**: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${RELEASE_TAG}"
+            fi
+          } > "$NOTES_FILE"
+
+          RELEASE_FLAGS=()
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            RELEASE_FLAGS+=(--prerelease)
           else
-            gh release create "$RELEASE_TAG" "$APK_PATH" \
+            RELEASE_FLAGS+=(--latest)
+          fi
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$APK_PATH" "$SHA_PATH" --clobber
+            gh release edit "$RELEASE_TAG" --notes-file "$NOTES_FILE" "${RELEASE_FLAGS[@]}"
+          else
+            gh release create "$RELEASE_TAG" "$APK_PATH" "$SHA_PATH" \
               --title "Hikari-Pixiv ${RELEASE_TAG}" \
               --target "${GITHUB_SHA}" \
-              --notes-file release-notes.md
+              --notes-file "$NOTES_FILE" \
+              "${RELEASE_FLAGS[@]}"
           fi
-          rm -f release-notes.md
+          RELEASE_URL=$(gh release view "$RELEASE_TAG" --json url --jq .url)
+          echo "url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
+          rm -f "$NOTES_FILE"
+
+      - name: Write job summary
+        if: always() && steps.version.outputs.version_name != ''
+        run: |
+          {
+            echo "### Hikari-Pixiv Build Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Version** | \`${{ steps.version.outputs.version_name }}\` (\`versionCode: ${{ steps.version.outputs.version_code }}\`) |"
+            echo "| **Upstream Base** | \`v${{ steps.version.outputs.base_version_name }}\` |"
+            echo "| **Signed** | \`${{ steps.signing.outputs.signed }}\` |"
+            if [ -n "${{ steps.build_apk.outputs.apk_size }}" ]; then
+              echo "| **APK Size** | \`${{ steps.build_apk.outputs.apk_size }}\` |"
+              echo "| **APK SHA-256** | \`${{ steps.build_apk.outputs.apk_sha256 }}\` |"
+            fi
+            if [ -n "${{ steps.release.outputs.url }}" ]; then
+              echo "| **GitHub Release** | [${{ steps.version.outputs.release_tag }}](${{ steps.release.outputs.url }}) |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK
         if: steps.signing.outputs.signed != 'true'
@@ -178,6 +354,7 @@ jobs:
         with:
           name: Hikari-Pixiv-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
           if-no-files-found: error
 
       - name: Upload test reports on failure
@@ -188,4 +365,5 @@ jobs:
           path: |
             data/build/reports/tests
             app/build/reports/tests
+          retention-days: 7
           if-no-files-found: ignore
