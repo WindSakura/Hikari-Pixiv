@@ -143,6 +143,7 @@ internal fun SettingsSubpageScaffold(
 ) {
     val colors = CouiPageDefaults.themeColors()
     val backdrop = rememberCouiBackdrop()
+    val staticBackdrop = rememberCouiBackdrop()
     val overscroll = rememberCouiOverscrollEffect()
     val scroll = rememberScrollState()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -153,6 +154,12 @@ internal fun SettingsSubpageScaffold(
             .fillMaxSize()
             .background(colors.background),
     ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .couiBackdrop(staticBackdrop)
+                .background(colors.background),
+        )
         Box(
             Modifier
                 .fillMaxSize()
@@ -171,7 +178,7 @@ internal fun SettingsSubpageScaffold(
                         .widthIn(max = AdaptiveTokens.ReadableMaxWidth)
                         .fillMaxWidth(),
                 ) {
-                    CompositionLocalProvider(LocalSettingsBackdrop provides backdrop) {
+                    CompositionLocalProvider(LocalSettingsBackdrop provides staticBackdrop) {
                         content()
                     }
                     Spacer(Modifier.height(24.dp))
