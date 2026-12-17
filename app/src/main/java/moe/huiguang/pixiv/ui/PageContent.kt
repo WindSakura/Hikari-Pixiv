@@ -37,6 +37,7 @@ import moe.huiguang.pixiv.ui.profile.ProfileListScreen
 import moe.huiguang.pixiv.ui.reader.ReaderScreen
 import moe.huiguang.pixiv.ui.search.SearchResultsScreen
 import moe.huiguang.pixiv.ui.series.SeriesScreen
+import moe.huiguang.pixiv.ui.settings.AppearanceSettingsScreen
 import moe.huiguang.pixiv.ui.settings.AutomationSettingsScreen
 import moe.huiguang.pixiv.ui.settings.ContentFilterScreen
 import moe.huiguang.pixiv.ui.settings.LanguageSettingsScreen
@@ -269,7 +270,13 @@ fun PageContent(
                 onOpenDownloadSettings = { onOpen(Route.DownloadSettings) },
                 onOpenNotificationSettings = { onOpen(Route.NotificationSettings) },
                 onOpenLanguageSettings = { onOpen(Route.LanguageSettings) },
+                onOpenAppearanceSettings = { onOpen(Route.AppearanceSettings) },
                 onOpenAutomationSettings = { onOpen(Route.AutomationSettings) },
+            )
+
+            Route.AppearanceSettings -> AppearanceSettingsScreen(
+                settings = container.settings,
+                onBack = onBack,
             )
 
             Route.LanguageSettings -> LanguageSettingsScreen(

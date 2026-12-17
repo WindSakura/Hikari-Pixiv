@@ -2,6 +2,10 @@
 
 package moe.huiguang.pixiv.ui.search
 
+import moe.huiguang.pixiv.design.components.placeChrome
+import moe.huiguang.pixiv.design.components.motionBar
+import moe.huiguang.pixiv.design.components.BarRole
+import moe.huiguang.pixiv.design.components.movingHeader
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -26,6 +30,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -104,6 +110,7 @@ import coil3.size.Size
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Group
@@ -396,6 +403,25 @@ fun SearchResultsScreen(
         }
     }
 
+    fun editQuery(clear: Boolean = false) {
+        inlineSearchModeOverride = activeMode
+        tokenizedState.initFromExisting(activeQuery, activeMode)
+        if (clear) tokenizedState.clearAll()
+        searchExpanded = true
+        searchFocusPending = true
+    }
+
+    fun updateTags(updated: String, target: SearchMode = activeMode) {
+        if (updated.isBlank()) return editQuery(clear = true)
+        vm.switchQuery(
+            newQuery = updated,
+            newMode = target,
+            activeTab = pagerState.currentPage,
+            updatedWorkFilter = if (target.tagScope) contentFilter.withoutBlockedTag(updated) else contentFilter,
+        )
+        resetAllScrollsToTop()
+    }
+
     fun resetWorkGridsToTop() {
         gridStates.forEach { state ->
             if (state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0) {
@@ -405,6 +431,7 @@ fun SearchResultsScreen(
     }
 
     fun resetSearchFilters() {
+        val currentTab = pagerState.currentPage
         settings.setSearchSortOrder(SearchSortOrder.NEWEST)
         settings.setSearchRatingFilter(SearchRatingFilter.ALL)
         settings.setSearchDateRange(SearchDateRange.ALL)
@@ -416,47 +443,49 @@ fun SearchResultsScreen(
             dateRange = SearchDateRange.ALL,
             aiFilter = SearchAiFilter.ALL,
             minBookmarks = 0,
-            activeTab = activeFilter,
+            activeTab = currentTab,
         )
         resetWorkGridsToTop()
     }
 
     fun applySearchMenuOption(value: Int) {
+        // Read the visible tab when the persistent menu commits the selection.
+        val currentTab = pagerState.currentPage
         when (value) {
             10 -> {
                 settings.setSearchSortOrder(SearchSortOrder.NEWEST)
-                vm.updateFilters(sortOrder = SearchSortOrder.NEWEST, activeTab = activeFilter)
+                vm.updateFilters(sortOrder = SearchSortOrder.NEWEST, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             11 -> {
                 settings.setSearchSortOrder(SearchSortOrder.OLDEST)
-                vm.updateFilters(sortOrder = SearchSortOrder.OLDEST, activeTab = activeFilter)
+                vm.updateFilters(sortOrder = SearchSortOrder.OLDEST, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             12 -> {
                 settings.setSearchSortOrder(SearchSortOrder.POPULAR)
-                vm.updateFilters(sortOrder = SearchSortOrder.POPULAR, activeTab = activeFilter)
+                vm.updateFilters(sortOrder = SearchSortOrder.POPULAR, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             in 100..(100 + SearchBookmarkPresets.size) -> {
                 val targetMin = if (value == 100) 0 else SearchBookmarkPresets[value - 101]
                 settings.setSearchMinBookmarks(targetMin)
-                vm.updateFilters(minBookmarks = targetMin, activeTab = activeFilter)
+                vm.updateFilters(minBookmarks = targetMin, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             20 -> {
                 settings.setSearchRatingFilter(SearchRatingFilter.ALL)
-                vm.updateFilters(ratingFilter = SearchRatingFilter.ALL, activeTab = activeFilter)
+                vm.updateFilters(ratingFilter = SearchRatingFilter.ALL, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             21 -> {
                 settings.setSearchRatingFilter(SearchRatingFilter.SAFE)
-                vm.updateFilters(ratingFilter = SearchRatingFilter.SAFE, activeTab = activeFilter)
+                vm.updateFilters(ratingFilter = SearchRatingFilter.SAFE, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             22 -> {
                 settings.setSearchRatingFilter(SearchRatingFilter.R18)
-                vm.updateFilters(ratingFilter = SearchRatingFilter.R18, activeTab = activeFilter)
+                vm.updateFilters(ratingFilter = SearchRatingFilter.R18, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             70 -> {
@@ -466,7 +495,7 @@ fun SearchResultsScreen(
                     SearchAiFilter.ONLY_AI
                 }
                 settings.setSearchAiFilter(nextAi)
-                vm.updateFilters(aiFilter = nextAi, activeTab = activeFilter)
+                vm.updateFilters(aiFilter = nextAi, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             71 -> {
@@ -476,37 +505,37 @@ fun SearchResultsScreen(
                     SearchAiFilter.HIDE_AI
                 }
                 settings.setSearchAiFilter(nextAi)
-                vm.updateFilters(aiFilter = nextAi, activeTab = activeFilter)
+                vm.updateFilters(aiFilter = nextAi, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             40 -> {
                 settings.setSearchDateRange(SearchDateRange.ALL)
-                vm.updateFilters(dateRange = SearchDateRange.ALL, activeTab = activeFilter)
+                vm.updateFilters(dateRange = SearchDateRange.ALL, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             41 -> {
                 settings.setSearchDateRange(SearchDateRange.LAST_WEEK)
-                vm.updateFilters(dateRange = SearchDateRange.LAST_WEEK, activeTab = activeFilter)
+                vm.updateFilters(dateRange = SearchDateRange.LAST_WEEK, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             42 -> {
                 settings.setSearchDateRange(SearchDateRange.LAST_MONTH)
-                vm.updateFilters(dateRange = SearchDateRange.LAST_MONTH, activeTab = activeFilter)
+                vm.updateFilters(dateRange = SearchDateRange.LAST_MONTH, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             43 -> {
                 settings.setSearchDateRange(SearchDateRange.LAST_YEAR)
-                vm.updateFilters(dateRange = SearchDateRange.LAST_YEAR, activeTab = activeFilter)
+                vm.updateFilters(dateRange = SearchDateRange.LAST_YEAR, activeTab = currentTab)
                 resetWorkGridsToTop()
             }
             50 -> {
-                vm.refreshTab(activeFilter)
-                if (activeFilter == 3) {
+                vm.refreshTab(currentTab)
+                if (currentTab == 3) {
                     if (userListState.firstVisibleItemIndex > 0 || userListState.firstVisibleItemScrollOffset > 0) {
                         scope.launch { userListState.scrollToItem(0) }
                     }
                 } else {
-                    val idx = activeFilter.coerceIn(0, 2)
+                    val idx = currentTab.coerceIn(0, 2)
                     if (gridStates[idx].firstVisibleItemIndex > 0 || gridStates[idx].firstVisibleItemScrollOffset > 0) {
                         scope.launch { gridStates[idx].scrollToItem(0) }
                     }
@@ -654,6 +683,21 @@ fun SearchResultsScreen(
         dateRange != SearchDateRange.ALL ||
         aiFilter != SearchAiFilter.ALL ||
         minBookmarks > 0
+    val tagHeader: @Composable (Boolean) -> Unit = { currentPage ->
+        MultiTagHeaderCard(
+            query = activeQuery,
+            scope = activeMode,
+            warning = uiState.exactWithExclusion,
+            currentPage = currentPage,
+            backdrop = surfaceBackdrop,
+            dark = dark,
+            colors = colors,
+            onToggleExclude = { updateTags(MultiTagQuery.cycleCondition(activeQuery, it)) },
+            onRemoveToken = { updateTags(MultiTagQuery.removeToken(activeQuery, it)) },
+            onAddTag = { editQuery() },
+            onChangeScope = { updateTags(activeQuery, it) },
+        )
+    }
 
     TagSearchLayout(
         expanded = searchExpanded,
@@ -682,7 +726,31 @@ fun SearchResultsScreen(
                 modifier = Modifier.fillMaxSize()
                     .then(if (searchExpanded) Modifier.clearAndSetSemantics {} else Modifier),
             ) { selected ->
-                if (selected == 3) {
+                if (uiState.exactWithExclusion) {
+                    Column(
+                        Modifier.fillMaxSize().couiVerticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp).padding(top = listTopPadding, bottom = listBottomPadding),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        tagHeader(selected == activeFilter)
+                        SearchExplanation(SearchEmptyReason.EXACT_WITH_EXCLUSION) {
+                            SearchActionButton(
+                                text = stringResource(R.string.search_switch_partial),
+                                onClick = { updateTags(activeQuery, SearchMode.TAG) },
+                                backdrop = surfaceBackdrop,
+                            )
+                            SearchActionButton(
+                                text = stringResource(R.string.search_remove_exclusions),
+                                style = CouiButtonStyle.Secondary,
+                                onClick = {
+                                    val kept = MultiTagQuery.parseTokens(activeQuery).filterNot { it.excluded }
+                                    updateTags(MultiTagQuery.formatTokens(kept))
+                                },
+                                backdrop = surfaceBackdrop,
+                            )
+                        }
+                    }
+                } else if (selected == 3) {
                     AuthorResultsList(
                         users = userState.users,
                         loading = userState.loading,
@@ -736,11 +804,7 @@ fun SearchResultsScreen(
                     SearchWorkGridPage(
                         filterKey = filterKey,
                         visible = visible,
-                        allItemsCount = stream.items.size,
-                        loading = stream.loading,
-                        endReached = stream.endReached,
-                        error = stream.error,
-                        hasActiveNarrowFilters = hasActiveNarrowFilters,
+                        stream = stream,
                         contentFilter = activeWorkFilter,
                         waterfallQuality = waterfallQuality,
                         gridState = gridStates[selected],
@@ -767,51 +831,42 @@ fun SearchResultsScreen(
                             }
                         },
                         onLoadNextPage = { reset -> vm.loadNextStreamPage(slot, resetError = reset) },
-                        onResetFilters = { resetSearchFilters() },
-                        onOpenWork = onOpenWork,
-                        headerContent = when {
-                            isCompoundTag -> {
-                                {
-                                    MultiTagHeaderCard(
-                                        query = activeQuery,
-                                        tagScope = activeMode.tagScope,
-                                        currentPage = selected == activeFilter,
+                        emptyContent = { reason ->
+                            SearchExplanation(reason, stream.items.size) {
+                                when (reason) {
+                                    SearchEmptyReason.HIDDEN -> SearchActionButton(
+                                        text = stringResource(R.string.settings_content_filter),
+                                        onClick = { onOpenRoute(Route.ContentFilter) },
                                         backdrop = surfaceBackdrop,
-                                        dark = dark,
-                                        colors = colors,
-                                        onToggleExclude = { tag ->
-                                            val updated = MultiTagQuery.cycleCondition(activeQuery, tag)
-                                            if (updated.isNotBlank()) {
-                                                vm.switchQuery(
-                                                    newQuery = updated,
-                                                    newMode = activeMode,
-                                                    activeTab = activeFilter,
-                                                    updatedWorkFilter = if (isTagMode) contentFilter.withoutBlockedTag(updated) else contentFilter,
-                                                )
-                                                resetAllScrollsToTop()
-                                            }
-                                        },
-                                        onRemoveToken = { tag ->
-                                            val updated = MultiTagQuery.removeToken(activeQuery, tag)
-                                            if (updated.isNotBlank()) {
-                                                vm.switchQuery(
-                                                    newQuery = updated,
-                                                    newMode = activeMode,
-                                                    activeTab = activeFilter,
-                                                    updatedWorkFilter = if (isTagMode) contentFilter.withoutBlockedTag(updated) else contentFilter,
-                                                )
-                                                resetAllScrollsToTop()
-                                            }
-                                        },
-                                        onAddTag = {
-                                            inlineSearchModeOverride = activeMode
-                                            tokenizedState.initFromExisting(activeQuery, activeMode)
-                                            searchExpanded = true
-                                            searchFocusPending = true
-                                        },
+                                    )
+                                    SearchEmptyReason.FILTERED -> if (minBookmarks > 0) {
+                                        val lowerIndex = SearchBookmarkPresets.indexOfLast { it < minBookmarks }
+                                        SearchActionButton(
+                                            text = if (lowerIndex < 0) stringResource(R.string.search_bookmark_all)
+                                            else stringResource(R.string.search_lower_minimum, SearchBookmarkPresets[lowerIndex]),
+                                            onClick = { applySearchMenuOption(101 + lowerIndex) },
+                                            backdrop = surfaceBackdrop,
+                                        )
+                                    }
+                                    else -> SearchActionButton(
+                                        text = stringResource(R.string.search_inline_button),
+                                        onClick = { editQuery() },
+                                        backdrop = surfaceBackdrop,
+                                    )
+                                }
+                                if (hasActiveNarrowFilters && reason != SearchEmptyReason.HIDDEN) {
+                                    SearchActionButton(
+                                        text = stringResource(R.string.search_reset_filters),
+                                        onClick = ::resetSearchFilters,
+                                        backdrop = surfaceBackdrop,
+                                        style = CouiButtonStyle.Secondary,
                                     )
                                 }
                             }
+                        },
+                        onOpenWork = onOpenWork,
+                        headerContent = when {
+                            isCompoundTag -> { { tagHeader(selected == activeFilter) } }
                             isTagMode -> {
                                 {
                                     TagHeaderCard(
@@ -979,6 +1034,8 @@ fun SearchResultsScreen(
             )
         }
 
+        val wideMenu = rememberWindowWidthTier() != WindowWidthTier.Compact
+        val bookmarkLabel = stringResource(R.string.search_menu_bookmark_filter)
         val menuItems = buildList {
             add(
                 CouiMenuItem(
@@ -1007,10 +1064,15 @@ fun SearchResultsScreen(
                     text = if (minBookmarks > 0) {
                         stringResource(R.string.search_menu_bookmark_filter_active, minBookmarks)
                     } else {
-                        stringResource(R.string.search_menu_bookmark_filter)
+                        bookmarkLabel
                     },
                     dividerBefore = true,
                     children = buildList {
+                        // Side-by-side menus can consume a tap on row zero as a header tap.
+                        // Compact menus already insert the parent as their own header.
+                        if (wideMenu) {
+                            add(CouiMenuItem(value = 601, text = bookmarkLabel, enabled = false))
+                        }
                         add(
                             CouiMenuItem(
                                 value = 100,
@@ -1149,6 +1211,7 @@ fun SearchResultsScreen(
             ) + fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .placeChrome(top = true)
                 .padding(top = listTopPadding),
         ) {
             FloatingMultiTagBubbleBar(
@@ -1156,12 +1219,13 @@ fun SearchResultsScreen(
                 active = showFloatingTray,
                 backdrop = backdrop,
                 dark = effectDark,
-                modifier = Modifier.onSizeChanged { floatingTrayHeightPx = it.height },
+                modifier = Modifier.motionBar(top = true, role = BarRole.Surface)
+                    .onSizeChanged { floatingTrayHeightPx = it.height },
             )
         }
 
         TopAppBarSurface(
-            modifier = Modifier
+            modifier = Modifier.movingHeader()
                 .align(Alignment.TopCenter)
                 .fillMaxWidth(),
             backdrop = backdrop,
@@ -1194,14 +1258,7 @@ fun SearchResultsScreen(
                 Spacer(Modifier.width(10.dp))
                 TokenizedResultsSearchBar(
                     expanded = searchExpanded,
-                    onExpand = {
-                        if (!searchExpanded) {
-                            inlineSearchModeOverride = null
-                            tokenizedState.initFromExisting(activeQuery, activeMode)
-                            searchExpanded = true
-                            searchFocusPending = true
-                        }
-                    },
+                    onExpand = { if (!searchExpanded) editQuery() },
                     onSearch = { submitInlineSearch() },
                     state = tokenizedState,
                     placeholder = stringResource(R.string.search_placeholder),
@@ -1323,14 +1380,74 @@ internal fun Modifier.tagMotion(tag: String, editor: Boolean, active: Boolean = 
 }
 
 @Composable
+private fun SearchExplanation(
+    reason: SearchEmptyReason,
+    hiddenCount: Int = 0,
+    actions: @Composable FlowRowScope.() -> Unit,
+) {
+    val colors = CouiPageDefaults.themeColors()
+    val message = when (reason) {
+        SearchEmptyReason.EXACT_WITH_EXCLUSION -> stringResource(R.string.search_exact_exclusion)
+        SearchEmptyReason.HIDDEN -> stringResource(R.string.search_filtered_hidden, hiddenCount)
+        SearchEmptyReason.FILTERED -> stringResource(R.string.search_conditions_strict)
+        SearchEmptyReason.NO_MATCH -> stringResource(R.string.search_no_result)
+        SearchEmptyReason.NO_MATCH_YET -> stringResource(R.string.search_no_visible_yet)
+    }
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.widthIn(max = AdaptiveTokens.TagHeaderMaxWidth).fillMaxWidth()
+                .background(colors.card, TagCardShape).padding(horizontal = 16.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.search_empty_title),
+                kind = CouiTextKind.ItemTitle, color = colors.title,
+            )
+            Text(
+                text = message, kind = CouiTextKind.GroupFooter, color = colors.summary,
+                textAlign = TextAlign.Center,
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.2f) 1 else 2,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = actions,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FlowRowScope.SearchActionButton(
+    text: String,
+    onClick: () -> Unit,
+    backdrop: CouiBackdrop,
+    style: CouiButtonStyle = CouiButtonStyle.Primary,
+) {
+    SearchPanelButton(
+        modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+        onClick = onClick,
+        backdrop = backdrop,
+        dark = CouiTheme.isDark,
+        style = style,
+    ) {
+        Text(
+            text = text,
+            kind = CouiTextKind.ItemValue,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun SearchWorkGridPage(
     filterKey: String,
     visible: List<SearchItem>,
-    allItemsCount: Int,
-    loading: Boolean,
-    endReached: Boolean,
-    error: String?,
-    hasActiveNarrowFilters: Boolean,
+    stream: WorkStreamState,
     contentFilter: ContentFilter,
     waterfallQuality: ImageQuality,
     gridState: LazyStaggeredGridState,
@@ -1348,10 +1465,14 @@ private fun SearchWorkGridPage(
     bookmarkedNovels: Map<String, Boolean>,
     onToggleLike: (SearchItem) -> Unit,
     onLoadNextPage: (resetError: Boolean) -> Unit,
-    onResetFilters: () -> Unit,
+    emptyContent: @Composable (SearchEmptyReason) -> Unit,
     onOpenWork: (SearchItem) -> Unit,
     headerContent: (@Composable () -> Unit)? = null,
 ) {
+    val allItemsCount = stream.items.size
+    val loading = stream.loading
+    val endReached = stream.endReached
+    val error = stream.error
     val appContext = LocalContext.current
     val cardTextMeasurer = rememberTextMeasurer(cacheSize = 64)
     val phase = when {
@@ -1516,54 +1637,10 @@ private fun SearchWorkGridPage(
                         }
                     }
 
-                    if (visible.isEmpty() && !loading && error == null && (allItemsCount > 0 || endReached)) {
+                    val reason = stream.emptyReason(visible.size)
+                    if (reason != null) {
                         item(span = StaggeredGridItemSpan.FullLine, key = "empty") {
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp, vertical = 32.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (allItemsCount > 0) R.string.search_no_visible_yet else R.string.search_no_result,
-                                    ),
-                                    kind = CouiTextKind.ItemTitle,
-                                    color = colors.title,
-                                )
-                                if (allItemsCount > 0) {
-                                    Text(
-                                        text = stringResource(R.string.search_filtered_hidden, allItemsCount),
-                                        kind = CouiTextKind.ItemSummary,
-                                        color = colors.summary,
-                                    )
-                                }
-                                if ((allItemsCount > 0 && !endReached) || hasActiveNarrowFilters) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        if (allItemsCount > 0 && !endReached) {
-                                            PrimaryButton(
-                                                text = stringResource(R.string.search_load_next_pages),
-                                                onClick = {
-                                                    emptyAutoLoadWaves = 0
-                                                    onLoadNextPage(false)
-                                                },
-                                                backdrop = surfaceBackdrop,
-                                            )
-                                        }
-                                        if (hasActiveNarrowFilters) {
-                                            PrimaryButton(
-                                                text = stringResource(R.string.search_reset_filters),
-                                                onClick = onResetFilters,
-                                                backdrop = surfaceBackdrop,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            emptyContent(reason)
                         }
                     }
 
@@ -1618,13 +1695,13 @@ private fun SearchWorkGridPage(
                                         kind = CouiTextKind.ItemSummary,
                                         color = colors.summary,
                                     )
-                                    endReached -> Text(
+                                    endReached && visible.isNotEmpty() -> Text(
                                         text = stringResource(R.string.search_end),
                                         kind = CouiTextKind.ItemSummary,
                                         color = colors.summary,
                                     )
-                                    visible.isNotEmpty() -> Text(
-                                        text = stringResource(R.string.search_load_more),
+                                    !endReached && stream.hasLoadedPage -> Text(
+                                        text = stringResource(if (visible.isEmpty()) R.string.search_load_next_pages else R.string.search_load_more),
                                         kind = CouiTextKind.ItemSummary,
                                         color = colors.accent,
                                         modifier = Modifier.clickable {

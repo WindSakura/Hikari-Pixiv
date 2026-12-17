@@ -1,5 +1,7 @@
 package moe.huiguang.pixiv.ui.home
 
+import moe.huiguang.pixiv.design.components.placeChrome
+import moe.huiguang.pixiv.design.components.captureBeforePress
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -130,11 +132,13 @@ import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
+import moe.huiguang.pixiv.design.components.BarRole
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.motionBar
 import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
 import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.RetryableImage
@@ -399,6 +403,9 @@ fun HomeScreen(
     }
     LaunchedEffect(settingsState.recommendFilter) {
         vm.updateRecommendFilter(settingsState.recommendFilter)
+    }
+    LaunchedEffect(settingsState.contentFilter) {
+        vm.updateContentFilter(settingsState.contentFilter)
     }
     val state by vm.state.collectAsState()
     val rankingBuckets by vm.rankingBuckets.collectAsState()
@@ -839,8 +846,6 @@ fun HomeScreen(
                                         items(current.feed.pixivision, key = { it.id }) { feature ->
                                             PixivisionCard(
                                                 item = feature,
-                                                motionTop = fixedGridTopPadding - 13.dp,
-                                                motionBottom = navBottom + 104.dp,
                                                 onClick = { onOpenPixivision(feature.id) },
                                             )
                                         }
@@ -943,8 +948,6 @@ fun HomeScreen(
                                             }
                                         },
                                         onClick = { onOpenWork(item) },
-                                        motionTop = fixedGridTopPadding - 13.dp,
-                                        motionBottom = navBottom + 104.dp,
                                     )
                                 }
                             }
@@ -969,6 +972,7 @@ fun HomeScreen(
                                         Text(
                                             text = when {
                                                 isLoadingMore -> stringResource(R.string.search_loading)
+                                                isEnd && selected == HOME_SECTION_RECOMMEND -> stringResource(R.string.home_recommend_end)
                                                 isEnd && visible.isNotEmpty() -> stringResource(R.string.search_end)
                                                 else -> ""
                                             },
@@ -999,7 +1003,9 @@ fun HomeScreen(
                             dark = dark,
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
+                                .placeChrome(top = true)
                                 .padding(top = statusTop + 64.dp + 8.dp)
+                                .motionBar(top = true, role = BarRole.Capsule)
                                 .height(34.dp),
                             shape = CouiCapsuleShape,
                             cornerWeight = 1f,
@@ -1133,6 +1139,7 @@ private fun HomeOverlayHeader(
                 },
         ) {
             CategorySegmentedControl(
+                modifier = Modifier.motionBar(top = true, role = BarRole.Capsule),
                 selected = section,
                 onSelected = onSectionSelected,
                 backdrop = backdrop,
@@ -1192,10 +1199,10 @@ private fun HomeTopBarSurface(
                     translationX = sign * titleExitShiftPx * p
                     alpha = (1f - p * 1.35f).coerceIn(0f, 1f)
                     transformOrigin = TransformOrigin(0f, 0.5f)
-                },
+                }.motionBar(top = true, role = BarRole.Surface) { alphaState.value * 1.35f < 1f },
             )
             Spacer(Modifier.weight(1f))
-            Box {
+            Box(Modifier.motionBar(top = true, role = BarRole.Capsule)) {
                 CircleTopBarButton(
                     icon = CouiIcons.Filled.More,
                     contentDescription = stringResource(R.string.search_menu_category_header),
@@ -1271,7 +1278,7 @@ private fun HomeTopBarBackdrop(
     TopAppBarSurface(
         modifier = modifier.graphicsLayer {
             alpha = alphaState.value.coerceIn(0f, 1f)
-        },
+        }.motionBar(top = true, role = BarRole.Surface),
         backdrop = backdrop,
         backgroundAlpha = 1f,
         gradientColor = gradientColor,
@@ -1309,7 +1316,9 @@ private fun HomePullRefreshPill(
         backdrop = refreshBackdrop,
         dark = dark,
         modifier = modifier
+            .placeChrome(top = true)
             .padding(top = pullTop)
+            .motionBar(top = true, role = BarRole.Capsule) { pullAlpha > 0f }
             .alpha(pullAlpha)
             .height(34.dp),
         shape = CouiCapsuleShape,
@@ -1353,8 +1362,6 @@ private val PixivisionBadgeShape = androidx.compose.foundation.shape.RoundedCorn
 @Composable
 private fun PixivisionCard(
     item: PixivisionSummary,
-    motionTop: Dp,
-    motionBottom: Dp,
     onClick: () -> Unit,
 ) {
     val dark = CouiTheme.isDark
@@ -1362,16 +1369,13 @@ private fun PixivisionCard(
     val interaction = remember { MutableInteractionSource() }
     val cardIndication = rememberCardPressIndication(PixivisionCardShape, dark)
     val anchor = rememberArtworkAnchor(item.id to item.coverUrl, 18.dp, item.coverUrl.isNotBlank())
-    if (anchor != null) with(LocalDensity.current) {
-        anchor.top = motionTop.roundToPx()
-        anchor.bottom = motionBottom.roundToPx()
-    }
     val haptics = LocalHapticFeedback.current
     Column(
         Modifier
             .width(236.dp)
             .clip(PixivisionCardShape)
             .background(colors.card, PixivisionCardShape)
+            .captureBeforePress(anchor, dwell = true)
             .clickable(
                 interactionSource = interaction,
                 indication = cardIndication,

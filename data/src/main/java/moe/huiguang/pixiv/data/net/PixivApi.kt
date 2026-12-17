@@ -25,6 +25,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import moe.huiguang.pixiv.data.model.BookmarkContinuation
 import moe.huiguang.pixiv.data.model.BookmarkItem
 import moe.huiguang.pixiv.data.model.HomeFeed
 import moe.huiguang.pixiv.data.model.HistoryEntry
@@ -67,6 +68,17 @@ import kotlin.coroutines.resumeWithException
 
 /** Raised for transport / server failures (as opposed to "not found"). */
 class PixivException(message: String, val code: Int = -1) : IOException(message)
+
+// Never cache an error payload as a successful search with zero matches.
+internal fun parseSearchResponse(body: String): JSONObject {
+    val json = try {
+        JSONObject(body)
+    } catch (_: org.json.JSONException) {
+        throw PixivException("network")
+    }
+    if (json.optBoolean("error") || json.optJSONObject("error") != null) throw PixivException("network")
+    return json
+}
 
 /** Returns true when [error] (or any cause in its chain) represents a network/request timeout. */
 fun isTimeoutThrowable(error: Throwable?): Boolean {
@@ -154,6 +166,8 @@ class PixivApi(
         private const val AUTOCOMPLETE_CACHE_TTL_MS = 60_000L
         private const val TAG_COVER_CACHE_MAX = 128
         private const val TAG_COVER_CACHE_TTL_MS = 600_000L
+        private const val BOOKMARK_CHECK_BATCH = 3
+        private const val BOOKMARK_COUNT_TTL_MS = 30_000L
         private const val RETRY_DELAY_MS = 700L
     }
 
@@ -336,9 +350,12 @@ class PixivApi(
      * from `/ajax/top/novel` and merged into the same three sections; a novel
      * failure never hides the illustration feed.
      */
-    suspend fun homeFeed(includePixivision: Boolean = false): HomeFeed? = withContext(Dispatchers.IO) {
+    suspend fun homeFeed(
+        includePixivision: Boolean = false,
+        paging: HomePaging = appApi.defaultPaging,
+    ): HomeFeed? = withContext(Dispatchers.IO) {
         if (useAppApi()) {
-            return@withContext appApi.homeFeed(includePixivision) { pixivisionList() }
+            return@withContext appApi.homeFeed(includePixivision, paging) { pixivisionList() }
         }
         val illustPair: Pair<Int, String>
         val novelPair: Pair<Int, String>?
@@ -451,17 +468,9 @@ class PixivApi(
 
     private fun parseThumbNovel(o: JSONObject): SearchItem {
         val thumb = o.optString("url")
-        val tags = o.optJSONArray("tags")?.let { array ->
-            buildList {
-                for (i in 0 until minOf(array.length(), 6)) {
-                    val tag = array.optString(i)
-                    if (tag.isNotEmpty()) add(tag)
-                }
-            }
-        } ?: o.optString("tags")
+        val tags = o.optJSONArray("tags")?.let(::stringArray) ?: o.optString("tags")
             .split(' ')
             .filter { it.isNotBlank() }
-            .take(6)
         return SearchItem(
             id = o.optString("id"),
             category = SearchCategory.NOVEL,
@@ -540,8 +549,9 @@ class PixivApi(
         category: Int,
         page: Int,
         rankingMode: RankingMode = RankingMode.DAILY,
+        paging: HomePaging? = null,
     ): List<SearchItem> = if (useAppApi()) {
-        appApi.homeSectionMore(section, category, page, rankingMode)
+        appApi.homeSectionMore(section, category, page, rankingMode, paging)
     } else when (section) {
         1 -> when (category) {
             1 -> rankingPage(page = page, category = null, mode = RankingMode.WEEKLY)
@@ -553,9 +563,9 @@ class PixivApi(
         }
         2 -> followLatestPage(novel = category == 3, page = page)
         else -> when (category) {
-            3 -> novelDiscovery(limit = 24)
-            2 -> rankingPage(page = page, category = SearchCategory.MANGA, mode = RankingMode.WEEKLY)
-            else -> illustDiscovery(limit = 30)
+            3 -> novelDiscovery(limit = 24, failOnError = true)
+            2 -> illustDiscovery(limit = 30, failOnError = true).filter { it.category == SearchCategory.MANGA }
+            else -> illustDiscovery(limit = 30, failOnError = true)
         }
     }
 
@@ -625,11 +635,15 @@ class PixivApi(
     }
 
     /** Public/logged-in illustration discovery stream (`/ajax/illust/discovery`). */
-    suspend fun illustDiscovery(limit: Int = 24): List<SearchItem> = withContext(Dispatchers.IO) {
+    suspend fun illustDiscovery(limit: Int = 24, failOnError: Boolean = false): List<SearchItem> = withContext(Dispatchers.IO) {
         if (useAppApi()) return@withContext appApi.illustDiscovery(limit)
         val (code, body) = getJson("$baseUrl/ajax/illust/discovery?mode=all&limit=$limit&lang=zh")
+        if (failOnError && code != 200) throw PixivException("HTTP $code", code)
         if (code != 200) return@withContext emptyList()
         val root = JSONObject(body)
+        if (failOnError && (root.optBoolean("error") || root.optJSONObject("body")?.optJSONArray("illusts") == null)) {
+            throw PixivException("network")
+        }
         if (root.optBoolean("error")) return@withContext emptyList()
         val arr = root.optJSONObject("body")?.optJSONArray("illusts") ?: return@withContext emptyList()
         buildList {
@@ -642,11 +656,15 @@ class PixivApi(
     }
 
     /** Public/logged-in novel discovery stream (`/ajax/novel/discovery`). */
-    suspend fun novelDiscovery(limit: Int = 20): List<SearchItem> = withContext(Dispatchers.IO) {
+    suspend fun novelDiscovery(limit: Int = 20, failOnError: Boolean = false): List<SearchItem> = withContext(Dispatchers.IO) {
         if (useAppApi()) return@withContext appApi.novelDiscovery(limit)
         val (code, body) = getJson("$baseUrl/ajax/novel/discovery?mode=all&limit=$limit&lang=zh")
+        if (failOnError && code != 200) throw PixivException("HTTP $code", code)
         if (code != 200) return@withContext emptyList()
         val root = JSONObject(body)
+        if (failOnError && (root.optBoolean("error") || root.optJSONObject("body")?.optJSONArray("novels") == null)) {
+            throw PixivException("network")
+        }
         if (root.optBoolean("error")) return@withContext emptyList()
         val arr = root.optJSONObject("body")?.optJSONArray("novels") ?: return@withContext emptyList()
         buildList {
@@ -1134,6 +1152,7 @@ class PixivApi(
         privateOnly: Boolean = false,
     ): String? = withContext(Dispatchers.IO) {
         if (!isValidPathId(id)) return@withContext null
+        if (!novel) synchronized(bookmarkCounts) { bookmarkCounts.remove(id) }
         if (useAppApi()) {
             return@withContext appApi.addBookmark(
                 id = id,
@@ -1186,6 +1205,7 @@ class PixivApi(
         novel: Boolean = false,
     ): Boolean = withContext(Dispatchers.IO) {
         if (!isValidPathId(id)) return@withContext false
+        if (!novel) synchronized(bookmarkCounts) { bookmarkCounts.remove(id) }
         if (useAppApi()) return@withContext appApi.removeBookmark(id, novel)
         val resolvedId = bookmarkId?.takeIf { it.isNotEmpty() } ?: run {
             if (novel) novel(id)?.bookmarkId else illust(id)?.bookmarkId
@@ -1512,7 +1532,7 @@ class PixivApi(
     /** Fetches the latest works posted by followed creators for background update checks. */
     suspend fun followingLatestWorks(): List<SearchItem> {
         if (useAppApi()) return appApi.followingLatestWorks()
-        val feed = homeFeed(includePixivision = false) ?: return emptyList()
+        val feed = homeFeed(includePixivision = false, paging = HomePaging()) ?: return emptyList()
         return (feed.following + feed.novelFollowing)
             .sortedByDescending { it.id.toLongOrNull() ?: 0L }
     }
@@ -1987,6 +2007,10 @@ class PixivApi(
         return nonNullItems.subList(start, end)
     }
 
+    suspend fun recommendationNeighbors(id: String): List<SearchItem> =
+        if (useAppApi()) appApi.relatedIllustsInit(id, 18, keepOverflow = false).items
+        else relatedIllustsInit(id, 18).items.take(18)
+
     /** Initial page of related works + queue of `nextIds` for `/ajax/illust/{id}/recommend/init`. */
     suspend fun relatedIllustsInit(id: String, limit: Int = 18): RelatedIllustsPage = withContext(Dispatchers.IO) {
         if (!isValidPathId(id)) return@withContext RelatedIllustsPage()
@@ -2087,8 +2111,19 @@ class PixivApi(
         category: SearchCategory? = null,
         aiFilter: SearchAiFilter = SearchAiFilter.ALL,
         minBookmarks: Int = 0,
+        bookmarkContinuation: BookmarkContinuation? = null,
     ): SearchStreamPage = withContext(Dispatchers.IO) {
         if (word.isBlank()) return@withContext SearchStreamPage(emptyList(), hasMore = false, nextPage = page)
+        if (minBookmarks > 0 && bookmarkContinuation != null && bookmarkContinuation.candidates.isNotEmpty()) {
+            return@withContext checkWebArtworkBookmarks(
+                bookmarkContinuation.candidates, minBookmarks, bookmarkContinuation.hasMorePages, page,
+            )
+        }
+        exclusionTags(word, mode)?.let { exclusions ->
+            return@withContext discoverExcluding(
+                exclusions, mode, category, page, limit, order, rating, dateRange, aiFilter, minBookmarks,
+            )
+        }
         if (mode != SearchMode.ALL && useAppApi()) {
             return@withContext appApi.searchArtworksPage(
                 word = word,
@@ -2108,18 +2143,13 @@ class PixivApi(
             SearchCategory.MANGA -> Triple("manga", "manga", "manga")
             else -> Triple("artworks", "illustManga", "all")
         }
-        val queryWord = if (mode.tagScope && minBookmarks > 0) {
-            MultiTagQuery.appendBookmarkTierTag(word, minBookmarks)
-        } else {
-            word
-        }
-        val (code, body) = getJson(
+        suspend fun fetch(sort: SearchSortOrder) = getJson(
             url = buildWebSearchUrl(
                 section = endpointSection,
-                word = queryWord,
+                word = word,
                 mode = mode,
                 page = page,
-                order = order,
+                order = sort,
                 rating = rating,
                 dateRange = dateRange,
                 extraQuery = "&type=$typeParam",
@@ -2127,51 +2157,10 @@ class PixivApi(
             ),
             userAgent = DESKTOP_UA,
         )
-        if (code == 429) throw PixivException("HTTP 429", 429)
-        if ((code == 400 || code == 403) && order == SearchSortOrder.POPULAR) {
-            if (page > 1) return@withContext SearchStreamPage(emptyList(), hasMore = false, nextPage = page + 1)
-            val (fbCode, fbBody) = getJson(
-                url = buildWebSearchUrl(
-                    section = endpointSection,
-                    word = queryWord,
-                    mode = mode,
-                    page = 1,
-                    order = SearchSortOrder.NEWEST,
-                    rating = rating,
-                    dateRange = dateRange,
-                    extraQuery = "&type=$typeParam",
-                    aiFilter = aiFilter,
-                ),
-                userAgent = DESKTOP_UA,
-            )
-            if (fbCode == 429) throw PixivException("HTTP 429", 429)
-            if (fbCode != 200) throw PixivException("HTTP $fbCode", fbCode)
-            val (items, _) = parseWebSearchStream(
-                body = fbBody,
-                sectionKey = sectionKey,
-                fallbackSectionKey = "illustManga",
-                page = 1,
-                limit = limit,
-                novel = false,
-            )
-            val filtered = filterWebSearchItems(
-                items = items.filter {
-                    when (category) {
-                        SearchCategory.ILLUST -> it.category == SearchCategory.ILLUST
-                        SearchCategory.MANGA -> it.category == SearchCategory.MANGA
-                        else -> true
-                    }
-                },
-                aiFilter = aiFilter,
-                minBookmarks = minBookmarks,
-            )
-            return@withContext SearchStreamPage(
-                items = filtered,
-                hasMore = false,
-                nextPage = 2,
-                rawCount = items.size,
-            )
-        }
+        val response = fetch(order)
+        val preview = (response.first == 400 || response.first == 403) && order == SearchSortOrder.POPULAR
+        if (preview && page > 1) return@withContext SearchStreamPage(emptyList(), hasMore = false, nextPage = page + 1)
+        val (code, body) = if (preview) fetch(SearchSortOrder.NEWEST) else response
         if (code != 200) throw PixivException("HTTP $code", code)
         val (items, hasMore) = parseWebSearchStream(
             body = body,
@@ -2186,8 +2175,132 @@ class PixivApi(
             SearchCategory.MANGA -> items.filter { it.category == SearchCategory.MANGA }
             else -> items
         }
-        val filtered = filterWebSearchItems(byCategory, aiFilter, minBookmarks)
-        SearchStreamPage(items = filtered, hasMore = hasMore, nextPage = page + 1, rawCount = items.size)
+        val candidates = filterWebSearchItems(byCategory, aiFilter, minBookmarks = 0)
+        checkWebArtworkBookmarks(
+            candidates, minBookmarks, hasMore && !preview, page + 1, items.size,
+            alreadyFiltered = candidates.size < byCategory.size,
+        )
+    }
+
+    private fun exclusionTags(word: String, mode: SearchMode): List<String>? {
+        if (mode == SearchMode.KEYWORD || !word.trimStart().startsWith('-')) return null
+        val tokens = MultiTagQuery.parseTokens(word)
+        return tokens.takeIf { it.isNotEmpty() && it.all { token -> token.excluded } }?.map { it.tag }
+    }
+
+    // Pixiv search needs a positive term. Discovery supplies a fresh sample, not a global search page.
+    private suspend fun discoverExcluding(
+        exclusions: List<String>,
+        mode: SearchMode,
+        category: SearchCategory?,
+        page: Int,
+        limit: Int,
+        order: SearchSortOrder,
+        rating: SearchRatingFilter,
+        dateRange: SearchDateRange,
+        aiFilter: SearchAiFilter,
+        minBookmarks: Int,
+    ): SearchStreamPage {
+        val novels = category == SearchCategory.NOVEL
+        val source = if (novels) novelDiscovery(limit, failOnError = true) else illustDiscovery(limit, failOnError = true)
+        val (start, end) = dateRange.resolveDateBounds(clockMillis())
+        val included = source.filter { item ->
+            (category == null || item.category == category) &&
+                exclusions.none { term ->
+                    item.tags.any { tag ->
+                        if (mode == SearchMode.EXACT) tag.equals(term, true) else tag.contains(term, true)
+                    } || (!mode.tagScope && (item.title.contains(term, true) || item.description.contains(term, true)))
+                }
+        }
+        val matches = included.filter { item ->
+            (rating == SearchRatingFilter.ALL || item.isAdult == (rating == SearchRatingFilter.R18)) &&
+                (start == null || end == null || item.createDate.take(10) in start..end)
+        }
+        val candidates = filterWebSearchItems(matches, aiFilter, if (novels) minBookmarks else 0)
+        val sorted = when (order) {
+            SearchSortOrder.NEWEST -> candidates.sortedByDescending { it.createDate }
+            SearchSortOrder.OLDEST -> candidates.sortedBy { it.createDate }
+            SearchSortOrder.POPULAR -> candidates
+        }
+        val more = source.isNotEmpty()
+        val filtered = sorted.size < included.size
+        return if (novels) SearchStreamPage(sorted, more, page + 1, source.size, filteredByConditions = filtered)
+        else checkWebArtworkBookmarks(sorted, minBookmarks, more, page + 1, source.size, alreadyFiltered = filtered)
+    }
+
+    private val bookmarkCheckGate = Semaphore(BOOKMARK_CHECK_BATCH)
+    private data class RecentCount(val count: Int, val expiresAt: Long)
+    private val bookmarkCounts = object : LinkedHashMap<String, RecentCount>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RecentCount>?) = size > 256
+    }
+
+    /** Web artwork thumbnails often omit counts. Check a bounded prefix in source order. */
+    private suspend fun checkWebArtworkBookmarks(
+        candidates: List<SearchItem>,
+        minimum: Int,
+        hasMorePages: Boolean,
+        nextPage: Int,
+        rawCount: Int = candidates.size,
+        alreadyFiltered: Boolean = false,
+    ): SearchStreamPage {
+        if (minimum <= 0 || candidates.none { it.bookmarkCount < 0 }) {
+            val matches = filterWebSearchItems(candidates, SearchAiFilter.ALL, minimum)
+            return SearchStreamPage(
+                matches, hasMorePages, nextPage, rawCount,
+                filteredByConditions = alreadyFiltered || matches.size < candidates.size,
+            )
+        }
+        // Publish after a single network wave. Cached and inline counts don't consume request slots.
+        val counts = mutableMapOf<String, Int>()
+        val missing = linkedSetOf<String>()
+        val now = clockMillis()
+        val batch = candidates.takeWhile { item ->
+            if (item.bookmarkCount >= 0 || item.id in counts || item.id in missing) return@takeWhile true
+            val recent = synchronized(bookmarkCounts) { bookmarkCounts[item.id] }
+            when {
+                recent != null && now < recent.expiresAt -> {
+                    counts[item.id] = recent.count
+                    true
+                }
+                missing.size == BOOKMARK_CHECK_BATCH -> false
+                else -> missing.add(item.id)
+            }
+        }
+        coroutineScope {
+            missing.map { id ->
+                async { id to bookmarkCheckGate.withPermit { webArtworkBookmarkCount(id) } }
+            }.awaitAll()
+        }.forEach { (id, count) ->
+            counts[id] = count
+            if (count >= 0) synchronized(bookmarkCounts) {
+                bookmarkCounts[id] = RecentCount(count, clockMillis() + BOOKMARK_COUNT_TTL_MS)
+            }
+        }
+        val remaining = candidates.drop(batch.size)
+        val hasMore = remaining.isNotEmpty() || hasMorePages
+        return SearchStreamPage(
+            items = batch.mapNotNull { item ->
+                val count = if (item.bookmarkCount >= 0) item.bookmarkCount else counts.getValue(item.id)
+                if (count < minimum) null else item.copy(bookmarkCount = count)
+            },
+            hasMore = hasMore,
+            nextPage = nextPage,
+            rawCount = rawCount - remaining.size,
+            bookmarkContinuation = if (hasMore) BookmarkContinuation(remaining, hasMorePages) else null,
+            filteredByConditions = alreadyFiltered || batch.any { item ->
+                (if (item.bookmarkCount >= 0) item.bookmarkCount else counts.getValue(item.id)) in 0 until minimum
+            },
+        )
+    }
+
+    private suspend fun webArtworkBookmarkCount(id: String): Int {
+        if (!isValidPathId(id)) return -1
+        val (code, body) = getJson("$baseUrl/ajax/illust/$id")
+        if (code == 403 || code == 404) return -1
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val json = JSONObject(body)
+        if (json.optBoolean("error")) return -1
+        return json.optJSONObject("body")?.optInt("bookmarkCount", -1) ?: -1
     }
 
     /**
@@ -2205,6 +2318,11 @@ class PixivApi(
         minBookmarks: Int = 0,
     ): SearchStreamPage = withContext(Dispatchers.IO) {
         if (word.isBlank()) return@withContext SearchStreamPage(emptyList(), hasMore = false, nextPage = page)
+        exclusionTags(word, mode)?.let { exclusions ->
+            return@withContext discoverExcluding(
+                exclusions, mode, SearchCategory.NOVEL, page, limit, order, rating, dateRange, aiFilter, minBookmarks,
+            )
+        }
         if (mode != SearchMode.ALL && useAppApi()) {
             return@withContext appApi.searchNovelsPage(
                 word = word,
@@ -2218,15 +2336,10 @@ class PixivApi(
                 minBookmarks = minBookmarks,
             )
         }
-        val queryWord = if (mode.tagScope && minBookmarks > 0) {
-            MultiTagQuery.appendBookmarkTierTag(word, minBookmarks)
-        } else {
-            word
-        }
         val (code, body) = getJson(
             url = buildWebSearchUrl(
                 section = "novels",
-                word = queryWord,
+                word = word,
                 mode = mode,
                 page = page,
                 order = order,
@@ -2242,7 +2355,7 @@ class PixivApi(
             val (fbCode, fbBody) = getJson(
                 url = buildWebSearchUrl(
                     section = "novels",
-                    word = queryWord,
+                    word = word,
                     mode = mode,
                     page = 1,
                     order = SearchSortOrder.NEWEST,
@@ -2652,17 +2765,16 @@ class PixivApi(
         novel: Boolean,
         fallbackSectionKey: String? = null,
     ): Pair<List<SearchItem>, Boolean> {
-        val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList<SearchItem>() to false
-        if (json.optBoolean("error")) return emptyList<SearchItem>() to false
-        val bodyObj = json.optJSONObject("body") ?: return emptyList<SearchItem>() to false
+        val json = parseSearchResponse(body)
+        val bodyObj = json.optJSONObject("body") ?: throw PixivException("network")
         val resolvedKey = when {
             bodyObj.optJSONObject(sectionKey) != null -> sectionKey
             fallbackSectionKey != null && bodyObj.optJSONObject(fallbackSectionKey) != null -> fallbackSectionKey
-            else -> return emptyList<SearchItem>() to false
+            else -> throw PixivException("network")
         }
-        val sectionObj = bodyObj.optJSONObject(resolvedKey) ?: return emptyList<SearchItem>() to false
-        val data = sectionObj.optJSONArray("data")
-        val rawCount = data?.length() ?: 0
+        val sectionObj = bodyObj.getJSONObject(resolvedKey)
+        val data = sectionObj.optJSONArray("data") ?: throw PixivException("network")
+        val rawCount = data.length()
         val total = sectionObj.optInt("total", 0)
         val hasMore = when {
             rawCount <= 0 -> false
@@ -3174,6 +3286,7 @@ class PixivApi(
         }
     /** Drops cached series listings, e.g. after signing in or out. */
     fun clearSeriesCache() {
+        synchronized(bookmarkCounts) { bookmarkCounts.clear() }
         synchronized(seriesCache) { seriesCache.clear() }
         synchronized(seriesMetaCache) { seriesMetaCache.clear() }
         synchronized(autocompleteCache) { autocompleteCache.clear() }
@@ -3262,6 +3375,7 @@ class PixivApi(
                         seriesTitle = o.optString("seriesTitle").takeIf { it.isNotEmpty() },
                         description = plainSnippet(o.optString("description")),
                         readingTime = o.optInt("readingTime"),
+                        bookmarkCount = o.optInt("bookmarkCount", -1),
                         aiType = o.optInt("aiType", 0),
                     ),
                 )

@@ -6,7 +6,7 @@ internal fun motionBounds(
     whole: IntRect, visible: IntRect, safe: IntRect, bars: List<Pair<Boolean, IntRect>>,
     crop: Boolean, minHeight: Int, maxPixels: Int,
 ): IntRect? {
-    var area = visible.intersect(safe)
+    var area = whole.intersect(visible).intersect(safe)
     for ((top, bar) in bars) {
         if (!area.overlaps(bar)) continue
         area = if (top) area.copy(top = bar.bottom) else area.copy(bottom = bar.top)
@@ -18,3 +18,7 @@ internal fun motionBounds(
     val y = area.top + (area.height - height) / 2
     return area.copy(top = y, bottom = y + height)
 }
+
+/** Map a window crop back into the original image, without stretching or recentering. */
+internal fun localImageCrop(whole: IntRect, area: IntRect): IntRect =
+    IntRect(area.left - whole.left, area.top - whole.top, area.right - whole.left, area.bottom - whole.top)

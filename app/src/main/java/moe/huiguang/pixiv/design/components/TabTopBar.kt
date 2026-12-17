@@ -64,7 +64,7 @@ fun TabTopBar(
     Box(
         Modifier
             .fillMaxWidth()
-            .motionBar(top = true)
+            .motionBar(top = true, role = BarRole.Surface)
             .pointerInput(Unit) {},
     ) {
         val barAlpha = collapseProgress.coerceIn(0f, 1f)

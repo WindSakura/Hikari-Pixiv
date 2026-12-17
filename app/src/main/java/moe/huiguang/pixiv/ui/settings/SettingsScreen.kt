@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -55,16 +53,13 @@ import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
-import moe.huiguang.pixiv.HikariActivity
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.media.DownloadManager
 import moe.huiguang.pixiv.data.media.DownloadTaskStatus
 import moe.huiguang.pixiv.data.store.AppLanguage
 import moe.huiguang.pixiv.data.store.SettingsStore
-import moe.huiguang.pixiv.data.store.ThemeMode
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.NextChevron
-import moe.huiguang.pixiv.design.components.RadioSettingItem
 import moe.huiguang.pixiv.design.components.SwitchSettingItem
 import moe.huiguang.pixiv.nav.ExternalLinkIntegration
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
@@ -87,6 +82,7 @@ fun SettingsScreen(
     onOpenDownloadSettings: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onOpenLanguageSettings: () -> Unit = {},
+    onOpenAppearanceSettings: () -> Unit = {},
     onOpenAutomationSettings: () -> Unit = {},
 ) {
     val dark = CouiTheme.isDark
@@ -298,44 +294,8 @@ fun SettingsScreen(
                     }
                 }
 
-                Group(title = stringResource(R.string.settings_appearance)) {
-                    Column(Modifier.selectableGroup()) {
-                        RadioSettingItem(
-                            title = stringResource(R.string.settings_theme_system),
-                            selected = state.themeMode == ThemeMode.SYSTEM,
-                            onSelect = { settings.setThemeMode(ThemeMode.SYSTEM) },
-                        )
-                        Divider()
-                        RadioSettingItem(
-                            title = stringResource(R.string.settings_theme_light),
-                            selected = state.themeMode == ThemeMode.LIGHT,
-                            onSelect = { settings.setThemeMode(ThemeMode.LIGHT) },
-                        )
-                        Divider()
-                        RadioSettingItem(
-                            title = stringResource(R.string.settings_theme_dark),
-                            selected = state.themeMode == ThemeMode.DARK,
-                            onSelect = { settings.setThemeMode(ThemeMode.DARK) },
-                        )
-                    }
-                }
-
-                Group(title = stringResource(R.string.settings_visual_effects)) {
-                    SwitchSettingItem(
-                        title = stringResource(R.string.settings_contour_glow),
-                        summary = stringResource(R.string.settings_contour_glow_summary),
-                        checked = state.contourGlow,
-                        onCheckedChange = { settings.setContourGlow(it) },
-                    )
-                    if ((LocalActivity.current as? HikariActivity)?.artworkMotion?.supported == true) {
-                        Divider()
-                        SwitchSettingItem(
-                            title = stringResource(R.string.settings_shared_view),
-                            summary = stringResource(R.string.settings_shared_view_summary),
-                            checked = state.sharedViewEnabled,
-                            onCheckedChange = { settings.setSharedViewEnabled(it) },
-                        )
-                    }
+                Group(title = stringResource(R.string.settings_interface)) {
+                    SettingsEntry(state.themeMode, onOpenAppearanceSettings)
                 }
 
                 Group(title = stringResource(R.string.settings_interaction)) {

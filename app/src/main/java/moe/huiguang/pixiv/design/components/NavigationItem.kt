@@ -45,9 +45,10 @@ internal fun Modifier.controlSource(
 // Inside a clickable account card, let nested images and the UID chip claim DOWN first.
 internal fun Modifier.captureBeforePress(
     anchor: ArtworkAnchor?, afterChildren: Boolean = false, artwork: RowArtworkSource? = null,
+    dwell: Boolean = false,
 ): Modifier {
     if (anchor == null) return this
-    return pointerInput(anchor, afterChildren, artwork) {
+    return pointerInput(anchor, afterChildren, artwork, dwell) {
         awaitEachGesture {
             val down = awaitFirstDown(
                 requireUnconsumed = afterChildren,
@@ -56,22 +57,26 @@ internal fun Modifier.captureBeforePress(
             val source = artwork?.select(anchor, down.position) ?: anchor
             // Wait until the last clean frame. A drag can cancel before we allocate a bitmap.
             var release: (() -> Unit)? = null
-            val beforeDraw = anchor.host.window.decorView.doOnPreDraw {
-                release = source.motion.prepare(source.host, source)
-            }
+            val view = anchor.host.window.decorView
+            val prepare = Runnable { release = source.motion.prepare(source.host, source) }
+            // A fling normally crosses touch slop before this short dwell. A shorter
+            // tap starts the normal capture directly in open(), without waiting.
+            val beforeDraw = if (dwell) null else view.doOnPreDraw { prepare.run() }
+            if (dwell) view.postDelayed(prepare, 28L)
             try {
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
                     if (change.id != down.id || (change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
                     if (!change.pressed) {
-                        if (release == null) release = source.motion.prepare(source.host, source)
+                        if (!dwell && release == null) prepare.run()
                         break
                     }
                     val final = awaitPointerEvent(PointerEventPass.Final).changes.singleOrNull() ?: break
                     if (final.isConsumed && final.position != final.previousPosition) break
                 }
             } finally {
-                beforeDraw.removeListener()
+                beforeDraw?.removeListener()
+                if (dwell) view.removeCallbacks(prepare)
                 release?.invoke()
                 // The row's clickable consumes UP in the Main pass of this event.
                 if (artwork != null) anchor.host.window.decorView.post { artwork.clear(source) }

@@ -89,7 +89,7 @@
     <string name="search_empty_history">検索履歴はまだありません</string>
     <string name="search_loading">読み込み中…</string>
     <string name="search_end">これ以上ありません</string>
-    <string name="search_no_result">一致する結果が見つかりません。絞り込みやキーワードを変更してみてください</string>
+    <string name="search_no_result">タグを減らすか、キーワードや検索範囲を変えてみてください。</string>
     <string name="search_filter_all">すべて</string>
     <string name="search_filter_illust">イラスト</string>
     <string name="search_filter_manga">マンガ</string>
@@ -214,7 +214,9 @@
     <string name="settings_language">言語</string>
     <string name="settings_language_zh">简体中文</string>
     <string name="settings_language_hk">繁體中文（香港）</string>
+    <string name="settings_interface">インターフェース</string>
     <string name="settings_appearance">外観</string>
+    <string name="settings_appearance_effects">外観と視覚効果</string>
     <string name="settings_theme_system">システムに従う</string>
     <string name="settings_theme_light">ライト</string>
     <string name="settings_theme_dark">ダーク</string>
@@ -323,6 +325,7 @@
     <string name="home_release_refresh">離して更新</string>
     <string name="home_refreshing">更新中…</string>
     <string name="home_new_recommendations">新しいおすすめ · タップで更新</string>
+    <string name="home_recommend_end">今回のおすすめはここまでです。先頭で下に引いて更新できます</string>
     <string name="history_delete">履歴を削除</string>
     <string name="history_confirm_delete">削除を確定</string>
     <string name="history_open_actions">操作を展開</string>
@@ -470,8 +473,8 @@
     <string name="search_suggestion_remote">Pixiv タグ</string>
     <string name="search_suggestion_append">複数タグに追加</string>
     <string name="search_multitag_header">複数タグ検索</string>
+    <string name="search_excluded_discovery">除外タグのみの場合はおすすめ作品から絞り込みます</string>
     <string name="search_multitag_add">+ タグ追加</string>
-    <string name="search_multitag_search">絞り込み検索 (%1$d)</string>
     <string name="search_multitag_remove">タグを削除</string>
     <string name="search_suggestion_authors_header">作者候補</string>
     <string name="search_suggestion_works_header">作品候補</string>
@@ -486,6 +489,12 @@
     <string name="search_hint_disarm">スペースで削除を取り消す</string>
     <string name="search_scope_partial">タグ部分一致</string>
     <string name="search_scope_exact">タグ完全一致</string>
+    <string name="search_empty_title">一致する結果がありません</string>
+    <string name="search_exact_exclusion">Pixiv の「タグ完全一致」では除外タグを使えません。\n「タグ部分一致」に切り替えると除外条件を維持できます。除外タグを削除することもできます。</string>
+    <string name="search_switch_partial">タグ部分一致に切り替える</string>
+    <string name="search_remove_exclusions">除外タグを削除</string>
+    <string name="search_conditions_strict">読み込んだ作品に条件を満たすものがありません。\n絞り込み条件を緩めてみてください。</string>
+    <string name="search_lower_minimum">ブックマーク%1$d件以上に下げる</string>
     <string name="search_scope_title">タイトル・キャプション</string>
     <string name="search_scope_all">すべての範囲</string>
     <string name="search_tag_legend_exclude">除外</string>
@@ -626,7 +635,7 @@
     <string name="dev_mock_tag_sky">青空</string>
     <string name="dev_mock_tag_fantasy">ファンタジー</string>
     <string name="dev_mock_tag_light">光と影の練習</string>
-    <string name="update_current_release_notes">Hikari v0.3.4 リリースノート\n✨ 新機能\n• シームレスウィンドウ遷移（SharedView）：対応端末で作品カード・詳細カバー・ビューア・特集・マイページ／作者ページ・設定項目・検索タグを開く際、タップ位置から自然に展開して戻る際に滑らかに収束するアニメーションに対応しました（非対応端末はシステム標準遷移に自動フォールバック）。「設定 → 視覚効果」からいつでも切り替え可能です。\n• 関連タグサジェスト：検索条件の編集中に最大 6 件の関連タグ提案カードを表示し、現在の絞り込み結果と検索傾向に応じて並べてタップですばやく追加・切替できるようになりました。\n• きめ細かな複数タグ条件制御：選択済みタグをインラインで展開編集し、タグごとに含む／除外や一致範囲（完全一致・部分一致・タイトルとキャプション）を切り替え可能になり、括弧付きタグやグループ検索にも対応しました。\n\n🔧 改善と修正\n• アプリ内リンク遷移の修正：一部の作品キャプションに含まれる pixiv:// リンクをアプリ内で直接開けない不具合を修正しました。\n• 検索画面とパネル遷移の改善：検索結果ヘッダー・タグバブル・インライン検索バー間の切り替えおよび展開アニメーションをより滑らかに整えました。\n• 閲覧履歴の安定性向上：閲覧履歴の更新動作と表示の安定性を改善し、作品から戻った際も一覧位置が維持されるようになりました。\n• 外観アセットとライセンス表記の更新：アプリアイコンおよび多言語 README のライト／ダーク紹介スクリーンショットを刷新し、ITGSA SharedView Kit（MIT）のオープンソースライセンス表記を追加しました。</string>
+    <string name="update_current_release_notes">Hikari v0.3.3 リリースノート\n✨ 新機能\n• 検索結果 4 タブ化とインライン検索バー：検索結果を「イラスト / マンガ / 小説 / 作者」の 4 タブに統合し（横画面トップバー切替、縦画面ボトムバー切替とダブルタップ先頭移動に対応）、読み込み状態とスクロール位置を個別に保持します。結果画面上部の検索バーを展開して検索語やタグ組み合わせをその場で編集できるようになりました。\n• 複数タグ検索とタグバブル入力：スペース入力で自動的に #タグ バブルを作成し、2 段階の確認で誤削除を防ぎます。複数タグ選択時は検索バー下部に選択中タグバーを展開し、タップで除外（-）の切替や削除が行え、結果画面ヘッダーでも同様に操作できます。\n• スマート検索候補とダイレクトオープン：キーワード入力中に一致する作者（代表作付き）や作品をリアルタイム提案し、お気に入り・人気・履歴・Pixiv タグ候補（カバー画像・作品数付き）を + ボタンで複数タグへ直接追加できます。各種 Pixiv リンクや Pixivision 特集リンクの直接認識にも対応しました。\n• 検索の並び替えと絞り込み拡充：人気順（非プレミアムでもプレビュー可）、ブックマーク数フィルター（100+〜10000+）、AI 作品フィルター（AI のみ / AI を除外）、期間指定（過去1週間 / 1か月 / 1年）、現在の結果の更新を追加しました。絞り込みで件数が少ない場合は自動で次ページを読み込み、リセット入口も備えています。\n• アバター・背景画像のフルスクリーン表示：「マイページ」や「作者詳細」でアイコンや背景カバー画像をタップするとフルスクリーン表示が開き、拡大や原画保存ができます。\n\n🔧 改善と修正\n• 検索の高速化と表示品質向上：タグ検索でのブックマーク数絞り込み時の検索速度とヒット効率を大幅に向上しました。人気タグのカバー画質を一覧画質設定に連動させ、カード・リスト・候補・読み込み画面のローディング表示を滑らかなリングアニメーションに統一しました。\n• 検索操作とアニメーションの洗練：検索バーの展開・折りたたみおよびカプセル切り替えのアニメーションを滑らかに整え、戻る操作や閉じるボタンで元の検索語へ戻せるようになりました。\n• セキュリティと細部の調整：アカウント認証用 Cookie の送信先ホスト制限を強化し、最後のアカウント削除時にも端末内の残存セッションキャッシュを確実に消去するようにしました。あわせてボタンや進捗バーの文字折り返しと視認性を改善しています。</string>
     <string name="process_text_open_with_huiguang">Hikari で開く</string>
     <string name="external_link_resolving">リンクを解析中…</string>
     <string name="external_link_unsupported">対応する Pixiv リンクまたは ID が見つかりません</string>

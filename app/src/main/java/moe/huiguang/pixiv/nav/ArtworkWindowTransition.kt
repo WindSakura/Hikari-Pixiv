@@ -25,10 +25,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import moe.huiguang.pixiv.BuildConfig
 import moe.huiguang.pixiv.HikariActivity
 import moe.huiguang.pixiv.design.components.ArtworkAnchor
+import moe.huiguang.pixiv.design.components.BarRole
+import moe.huiguang.pixiv.design.components.CardCapture
 
 internal class ArtworkWindowTransition {
     private var pending = false
@@ -84,7 +89,37 @@ internal class ArtworkWindowTransition {
             } else reservation.release()
         }
     }
-    private var still: Pair<ArtworkAnchor, Still>? = null
+    private class Press(val anchor: ArtworkAnchor, val area: Area, val frame: Still)
+    private var still: Press? = null
+    private class LayerPress(
+        val area: Area, val slot: MotionBudget.Reservation, val image: Deferred<Bitmap?>,
+    ) {
+        fun discard() {
+            image.cancel()
+            image.invokeOnCompletion { slot.release() }
+        }
+    }
+    private var layerPress: LayerPress? = null
+
+    private fun record(host: HikariActivity, area: Area, timeoutMs: Long = COPY_WAIT_MS): LayerPress? {
+        val capture = area.capture ?: return null
+        val start = SystemClock.uptimeMillis()
+        val slot = budget.reserve(area.bounds.width(), area.bounds.height(), start) ?: return null
+        val image = host.lifecycleScope.async {
+            try {
+                withTimeoutOrNull(timeoutMs) { capture.capture(area.crop) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: RuntimeException) {
+                null
+            } catch (_: OutOfMemoryError) {
+                null
+            } finally {
+                if (BuildConfig.DEBUG) Log.d(TAG, "captureMs=${SystemClock.uptimeMillis() - start}")
+            }
+        }
+        return LayerPress(area, slot, image)
+    }
     private var copyingPress = false
     private var spare: Still? = null
     private val dropSpare = Runnable {
@@ -115,14 +150,25 @@ internal class ArtworkWindowTransition {
 
     // Request the last presented frame before COUI applies its press tint and scale.
     fun prepare(host: HikariActivity, anchor: ArtworkAnchor): () -> Unit {
-        if (!host.motionEnabled || pending || copyingPress || still != null || !host.hasWindowFocus()) return {}
-        val bounds = Target(host, anchor).bounds() ?: return {}
+        if (!host.motionEnabled || pending || copyingPress || still != null || layerPress != null || !host.hasWindowFocus()) return {}
+        val area = Target(host, anchor).area() ?: return {}
+        if (area.avoid && area.capture != null) {
+            val press = record(host, area) ?: return {}
+            layerPress = press
+            return { main.post {
+                if (layerPress === press) {
+                    layerPress = null
+                    press.discard()
+                }
+            } }
+        }
+        val bounds = area.bounds
         val trace = Log.isLoggable(TAG, Log.DEBUG)
         val started = if (trace) android.os.SystemClock.elapsedRealtimeNanos() else 0L
         val reuse = spare?.bitmap
         val frame = allocate(bounds, allowReuse = true) ?: return {}
         if (trace) Log.d(TAG, "prepare bytes=${frame.bitmap.byteCount} reused=${reuse === frame.bitmap}")
-        still = anchor to frame
+        still = Press(anchor, area, frame)
         copyingPress = true
         try {
             PixelCopy.request(host.window, Rect(bounds), frame.bitmap, { status ->
@@ -135,7 +181,7 @@ internal class ArtworkWindowTransition {
             frame.result = false
         }
         return { main.post {
-            if (still?.second === frame) {
+            if (still?.frame === frame) {
                 still = null
                 if (trace) Log.d(TAG, "prepare unused")
                 // open() detaches claimed frames. Never reuse a ROM-owned or in-flight bitmap.
@@ -155,58 +201,116 @@ internal class ArtworkWindowTransition {
         if (!host.hasWindowFocus()) return fallback()
         if (source == null) return fallback()
         val started = SystemClock.uptimeMillis()
-        val target = Target(host, source, (route as? Route.Viewer)?.page)
-        val bounds = target.bounds() ?: run {
-            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "System transition: no safe bounds")
-            return fallback()
+        fun reject(reason: String) {
+            if (BuildConfig.DEBUG) Log.d(TAG, "fallback=$reason waitMs=${SystemClock.uptimeMillis() - started}")
+            fallback()
         }
-        val prepared = still?.takeIf { it.first === source }?.second
-        if (prepared != null) still = null
-        if (prepared != null && prepared.bounds != bounds) {
-            prepared.discard()
-            return fallback()
+        val entry = when (route) {
+            Route.Settings, Route.AppearanceSettings -> SettingsEntryState.read(host, route == Route.AppearanceSettings)
+            else -> null
+        }
+        val target = Target(host, source, (route as? Route.Viewer)?.page, entry)
+        val area = target.area() ?: return reject("bounds")
+        val bounds = area.bounds
+        val prepared = still?.takeIf { it.anchor === source }?.let {
+            still = null
+            if (it.area == area) it.frame else {
+                it.frame.discard()
+                null
+            }
+        }
+        // The capture is unique to this card, including its current filter and badges.
+        val layer = layerPress?.let {
+            layerPress = null
+            if (it.area == area) it else {
+                it.discard()
+                null
+            }
         }
         val color = source.color
-        val radius = source.radiusPx
+        val radius = minOf(source.radiusPx, minOf(bounds.width(), bounds.height()) * 0.5f)
         // The ROM can draw the bitmap at native size from the top-left of the supplied rect.
-        val frame = prepared ?: allocate(bounds, allowReuse = false) ?: return fallback()
-        val bitmap = frame.bitmap
-        pending = true
         var timeout: Runnable? = null
-        fun complete(success: Boolean) {
+        fun submit(frame: Still, success: Boolean) {
+            val bitmap = frame.bitmap
             timeout?.let(main::removeCallbacks)
             pending = false
             if (host.isFinishing || host.isDestroyed || !host.hasWindowFocus()) return frame.discard()
-            val waited = SystemClock.uptimeMillis() - started
-            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "waitMs=$waited success=$success bytes=${bitmap.byteCount}")
-            if (!host.motionEnabled || !success || waited > COPY_WAIT_MS || target.bounds() != bounds) {
+            val copiedAt = SystemClock.uptimeMillis()
+            val waited = copiedAt - started
+            if (!host.motionEnabled || !success || waited > COPY_WAIT_MS || target.area() != area) {
                 frame.discard()
-                return fallback()
+                return reject(when {
+                    waited >= COPY_WAIT_MS -> "timeout"
+                    !success -> "copy"
+                    else -> "changed"
+                })
             }
             val key = ++sequence
             val options = guarded {
-                val rect = target.protocolBounds() ?: return@guarded null
+                val rect = target.toProtocolBounds(Rect(bounds)) ?: return@guarded null
                 val config = ViewAnimationConfig().setColor(color)
                 ViewAnimationManager.makeViewAnimationOptions(
-                    bitmap, rect, radius, config.toBundle(), Listener(key, WeakReference(this), frame.reservation),
+                    bitmap, rect, radius, config.toBundle(), Listener(key, WeakReference(this), frame.reservation, WeakReference(host.avoidance)),
                 )?.toBundle()
             } ?: run {
                 frame.reservation.release()
-                return fallback()
+                return reject("options")
             }
             frame.reservation.submitted(SystemClock.uptimeMillis())
+            target.rememberLanding(area)
             active[key] = target
             val intent = PageActivity.intent(host, route).putExtra(KEY, key)
             try {
+                // Launch immediately. Start the bar's clock when the ROM starts moving the image.
+                // An unobstructed follow-up tap also supersedes the previous return.
+                host.avoidance.arm(key, area.plan)
                 host.startActivity(intent, options)
-                Log.i(TAG, "Opened ${route.javaClass.simpleName} #$key at $bounds prePress=${prepared != null}")
+                val launched = SystemClock.uptimeMillis()
+                if (BuildConfig.DEBUG) Log.d(TAG, "avoid=${area.plan} waitMs=$waited totalMs=${launched - started} bytes=${bitmap.byteCount}")
+                Log.i(TAG, "Opened ${route.javaClass.simpleName} #$key at $bounds prePress=${prepared != null || layer != null} handoffMs=${launched - copiedAt}")
             } catch (e: RuntimeException) {
+                host.avoidance.finish(key)
                 frame.reservation.release()
                 active.remove(key)
                 Log.w(TAG, "Window options rejected", e)
-                fallback()
+                return fallback()
             }
         }
+        if (area.avoid && area.capture != null) {
+            val press = layer ?: record(host, area) ?: return reject("budget")
+            pending = true
+            host.lifecycleScope.launch {
+                var claimed = press
+                val image = try {
+                    val first = press.image.await()
+                    // A failed speculative read must not consume the actual tap's budget.
+                    val remaining = started + COPY_WAIT_MS - SystemClock.uptimeMillis()
+                    if (first == null && layer != null && remaining > 0) {
+                        press.discard()
+                        val retry = record(host, area, remaining)
+                        if (retry != null) claimed = retry
+                        retry?.image?.await()
+                    } else first
+                } catch (e: CancellationException) {
+                    claimed.discard()
+                    throw e
+                } finally {
+                    pending = false
+                }
+                if (image == null || image.width != bounds.width() || image.height != bounds.height()) {
+                    claimed.discard()
+                    if (!host.isDestroyed && !host.isFinishing && host.hasWindowFocus()) reject("layer")
+                    return@launch
+                }
+                submit(Still(bounds, image, claimed.slot).apply { copied(true) }, true)
+            }
+            return
+        }
+        val frame = prepared ?: allocate(bounds, allowReuse = false) ?: return reject("budget")
+        val bitmap = frame.bitmap
+        pending = true
+        fun complete(success: Boolean) = submit(frame, success)
         frame.result?.let { return complete(it) }
         frame.onResult = ::complete
         timeout = Runnable { complete(false) }
@@ -219,17 +323,42 @@ internal class ArtworkWindowTransition {
         }
     }
 
-    private class Target(activity: HikariActivity, anchor: ArtworkAnchor, private val openedPage: Int? = null) {
+    private data class Area(
+        val bounds: Rect, val plan: AvoidancePlan, val crop: IntRect, val capture: CardCapture?,
+        val full: IntRect,
+    ) {
+        val avoid get() = plan != AvoidancePlan.None
+    }
+
+    private class Landing(
+        val full: IntRect, val capture: WeakReference<CardCapture>?, val bounds: Rect,
+    )
+
+    private class ReturnTarget(
+        val bounds: Rect, val bitmap: Bitmap? = null, val inset: Boolean = false, val color: Int? = null,
+    )
+
+    private class Target(
+        activity: HikariActivity, anchor: ArtworkAnchor, private val openedPage: Int? = null,
+        private val entry: SettingsEntryState? = null,
+    ) {
+        private var entrySlot: MotionBudget.Reservation? = null
         val opened = CompletableDeferred<Unit>()
         val host = WeakReference(activity)
         private val source = WeakReference(anchor)
         private val cover = WeakReference(anchor.coverContainer)
         private var syncedPage = openedPage
         private var preparing: Job? = null
-        var frame: CoverReturnFrame? = null
-            private set
+        private var frame: CoverReturnFrame? = null
+        private var landing: Landing? = null
+
+        fun rememberLanding(area: Area) {
+            if (area.avoid) landing = Landing(area.full, area.capture?.let { WeakReference(it) }, area.bounds)
+        }
 
         fun clearFrame(submitted: Boolean = false) {
+            entrySlot?.let { if (submitted) it.submitted(SystemClock.uptimeMillis()) else it.release() }
+            entrySlot = null
             preparing?.cancel()
             preparing = null
             frame?.slot?.let { if (submitted) it.submitted(SystemClock.uptimeMillis()) else it.release() }
@@ -239,7 +368,9 @@ internal class ArtworkWindowTransition {
         private fun coverSpec(page: Int): CoverReturnSpec? {
             val container = cover.get() ?: return null
             val image = container.coverImage?.invoke(page)?.takeIf { it.url.isNotBlank() } ?: return null
-            val visible = bounds(container, image.opaque565) ?: return null
+            // The original viewport survives page changes. Moving bars are now off screen.
+            val current = area(container, image.opaque565, returning = true) ?: return null
+            val visible = landingBounds(current) ?: return null
             val node = container.layout ?: return null
             val pos = node.positionInWindow()
             val x = pos.x.roundToInt()
@@ -275,21 +406,51 @@ internal class ArtworkWindowTransition {
             return true
         }
 
-        fun returnBounds(activity: Activity): Rect? {
+        private fun landingBounds(current: Area): Rect? {
+            val saved = landing ?: return current.bounds
+            if (saved.capture != null && (current.capture == null || saved.capture.get() !== current.capture)) return null
+            if (saved.full != current.full || !current.bounds.contains(saved.bounds)) return null
+            return saved.bounds
+        }
+
+        fun returnTarget(activity: Activity): ReturnTarget? {
             val page = (activity as? PageActivity)?.visibleViewerPage
             if (openedPage != null && page != null) {
                 if (!syncPage(page)) return null
                 if (page != openedPage) {
                     val prepared = frame ?: return null
                     if (prepared.spec != coverSpec(page)) return null
-                    return toProtocolBounds(Rect(prepared.spec.visible))
+                    val rect = toProtocolBounds(Rect(prepared.spec.visible)) ?: return null
+                    return ReturnTarget(rect, prepared.bitmap, inset = landing != null)
                 }
-                cover.get()?.let { return protocolBounds(it) }
             }
-            return protocolBounds()
+            val anchor = if (openedPage != null && page != null) cover.get() ?: source.get() else source.get()
+            val current = area(anchor, returning = true) ?: return null
+            val bounds = landingBounds(current) ?: return null
+            val rect = toProtocolBounds(Rect(bounds)) ?: return null
+            if (entry != null) {
+                val updated = SettingsEntryState.read(activity, entry.summary != null)
+                if (updated != entry) {
+                    // The ROM otherwise replays the original screenshot, including the old theme label.
+                    if (!supportsReturnBitmap || bounds != current.bounds) return null
+                    val start = SystemClock.uptimeMillis()
+                    entrySlot = budget.reserve(bounds.width(), bounds.height(), start) ?: return null
+                    return try {
+                        val (bitmap, color) = updated.render(activity, current.full, current.crop)
+                        if (BuildConfig.DEBUG) Log.d(TAG, "entryMs=${SystemClock.uptimeMillis() - start}")
+                        ReturnTarget(rect, bitmap, color = color)
+                    } catch (_: OutOfMemoryError) {
+                        null
+                    } catch (e: RuntimeException) {
+                        Log.w(TAG, "Settings return unavailable", e)
+                        null
+                    }
+                }
+            }
+            return ReturnTarget(rect, inset = bounds != current.bounds)
         }
 
-        fun bounds(candidate: ArtworkAnchor? = source.get(), rgb565: Boolean = false): Rect? {
+        fun area(candidate: ArtworkAnchor? = source.get(), rgb565: Boolean = false, returning: Boolean = false): Area? {
             val activity = host.get()?.takeUnless { it.isDestroyed } ?: return null
             val root = activity.window.decorView
             if (!root.isAttachedToWindow) return null
@@ -302,25 +463,43 @@ internal class ArtworkWindowTransition {
             val insets = root.rootWindowInsets?.getInsets(
                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime(),
             ) ?: return null
-            val safe = IntRect(insets.left, maxOf(anchor.top, insets.top),
-                root.width - insets.right, root.height - maxOf(anchor.bottom, insets.bottom))
+            val safe = IntRect(insets.left, insets.top, root.width - insets.right, root.height - insets.bottom)
             val visible = node.boundsInWindow().takeIf { it.isFinite } ?: return null
-            val bars = activity.motionBars.values.mapNotNull { (top, bar) ->
-                if (!bar.isAttached) return@mapNotNull null
-                val rect = bar.boundsInWindow()
+            val card = anchor.cardCapture != null
+            val header = mutableListOf<IntRect>()
+            val controls = mutableListOf<IntRect>()
+            val capsules = mutableListOf<IntRect>()
+            val bars = mutableListOf<Pair<Boolean, IntRect>>()
+            for (bar in activity.motionBars.values) {
+                if (!bar.layout.isAttached || !bar.visible()) continue
+                val movable = bar.role != BarRole.Fixed
+                // Return geometry depends only on the image and fixed limits.
+                // Neither moving edge may crop the landing position.
+                if (movable && returning) continue
+                val rect = bar.layout.boundsInWindow()
                 if (!rect.isFinite) return null
-                top to rect.roundToIntRect()
+                val bounds = rect.roundToIntRect()
+                if (bounds.isEmpty) continue
+                when {
+                    !movable -> bars.add(bar.top to bounds)
+                    !bar.top -> capsules.add(bounds)
+                    bar.role == BarRole.Capsule -> controls.add(bounds)
+                    else -> header.add(bounds)
+                }
             }
+            val whole = IntRect(x, y, x + node.size.width, y + node.size.height)
+            val minSide = (24 * root.resources.displayMetrics.density).roundToInt()
             val area = motionBounds(
-                IntRect(x, y, x + node.size.width, y + node.size.height), visible.roundToIntRect(), safe,
-                bars, anchor.allowCrop, (48 * root.resources.displayMetrics.density).roundToInt(), budget.maxPixels(rgb565),
+                whole, visible.roundToIntRect(), safe, bars,
+                card || anchor.allowCrop, minSide, budget.maxPixels(rgb565),
             ) ?: return null
-            return Rect(area.left, area.top, area.right, area.bottom)
+            if (area.width < minSide) return null
+            val (plan, shared) = motionFrame(area, header, controls, capsules, minSide, isolated = card) ?: return null
+            return Area(Rect(shared.left, shared.top, shared.right, shared.bottom), plan,
+                localImageCrop(whole, shared), anchor.cardCapture, whole)
         }
 
-        fun protocolBounds(candidate: ArtworkAnchor? = source.get()): Rect? = bounds(candidate)?.let(::toProtocolBounds)
-
-        private fun toProtocolBounds(rect: Rect): Rect? {
+        fun toProtocolBounds(rect: Rect): Rect? {
             val meta = ViewAnimationManager.getViewAnimationExtras()?.get(ViewAnimationExtras.EXTRA_BOUNDS)
             if (meta?.split('|')?.getOrNull(1)?.trim()?.equals("WINDOW", true) != true) {
                 val origin = IntArray(2)
@@ -333,21 +512,61 @@ internal class ArtworkWindowTransition {
 
     private class Listener(
         val key: Long, val owner: WeakReference<ArtworkWindowTransition>, val slot: MotionBudget.Reservation,
+        val bar: WeakReference<MotionAvoidance>,
     ) : ViewAnimationListener {
-        override fun onAnimationStart(mode: Int) { Log.i(TAG, "start=$mode") }
+        private var openStarted: Long? = null
+        private var openDuration: Long? = null
+        private var restoreTask: Runnable? = null
+
+        override fun onAnimationStart(mode: Int) {
+            Log.i(TAG, "start=$mode")
+            val now = SystemClock.uptimeMillis()
+            val main = owner.get()?.main ?: return
+            main.post {
+                when (mode) {
+                    ViewAnimationManager.ANIM_MODE_OPEN -> {
+                        if (openStarted == null && active[key]?.opened?.isCompleted == false) {
+                            openStarted = now
+                            bar.get()?.start(key)
+                        }
+                    }
+                    ViewAnimationManager.ANIM_MODE_BACK -> {
+                        val delay = bar.get()?.beginReturn(key, now, openDuration) ?: return@post
+                        val task = Runnable {
+                            restoreTask = null
+                            val chrome = bar.get()?.takeIf { it.currentKey() == key } ?: return@Runnable
+                            chrome.restore(key)
+                            if (BuildConfig.DEBUG) Log.d(TAG, "restore #$key elapsedMs=${SystemClock.uptimeMillis() - now} delayMs=$delay")
+                        }
+                        restoreTask = task
+                        main.postAtTime(task, now + delay)
+                    }
+                }
+            }
+        }
         override fun onAnimationEnd(mode: Int) = settle(mode, "end")
         override fun onAnimationCancel(mode: Int) = settle(mode, "cancel")
 
         private fun settle(mode: Int, event: String) {
             Log.i(TAG, "$event=$mode #$key")
             if (mode == ViewAnimationManager.ANIM_MODE_OPEN) {
+                val ended = SystemClock.uptimeMillis()
                 Handler(Looper.getMainLooper()).post {
+                    openDuration = openStarted?.let { ended - it }
                     slot.release()
+                    if (event == "cancel") bar.get()?.finish(key)
                     active[key]?.opened?.complete(Unit)
                 }
                 return
             }
             if (mode != ViewAnimationManager.ANIM_MODE_BACK) return
+            val ended = SystemClock.uptimeMillis()
+            val main = owner.get()?.main ?: Handler(Looper.getMainLooper())
+            main.post {
+                restoreTask?.let(main::removeCallbacks)
+                restoreTask = null
+                bar.get()?.endReturn(key, ended, event == "end")
+            }
             owner.get()?.let { motion ->
                 motion.main.post {
                     android.view.Choreographer.getInstance().postFrameCallback { motion.returns.end(key) }
@@ -364,7 +583,18 @@ internal class ArtworkWindowTransition {
         private var sequence = android.os.SystemClock.elapsedRealtimeNanos()
         private val active = mutableMapOf<Long, Target>()
         private val supportsReturnBitmap by lazy {
-            guarded { ViewAnimationManager.getViewAnimationExtras()?.containsKey(ViewAnimationExtras.EXTRA_BITMAP) } == true
+            val extras = guarded { ViewAnimationManager.getViewAnimationExtras() }
+            if (BuildConfig.DEBUG) {
+                // Capability names alone are not evidence that this ROM accepts an extra.
+                val keys = listOf(
+                    ViewAnimationExtras.EXTRA_BOUNDS, ViewAnimationExtras.EXTRA_VISIBLE_RECT,
+                    ViewAnimationExtras.EXTRA_COVER_RATIO, ViewAnimationExtras.EXTRA_VIEW_VISIBLE,
+                    ViewAnimationExtras.EXTRA_VIEW_WITH_ALPHA, ViewAnimationExtras.EXTRA_BITMAP,
+                    ViewAnimationExtras.EXTRA_EDGE_FILL_MODE,
+                )
+                Log.d(TAG, keys.joinToString(prefix = "return extras: ") { "$it=${extras?.get(it) ?: "-"}" })
+            }
+            extras?.containsKey(ViewAnimationExtras.EXTRA_BITMAP) == true
         }
 
         private fun <T> guarded(block: () -> T): T? = try {
@@ -391,21 +621,33 @@ internal class ArtworkWindowTransition {
         }
 
         fun release(activity: Activity) {
-            active.remove(activity.intent?.getLongExtra(KEY, 0L) ?: return)?.clearFrame()
+            val key = activity.intent?.getLongExtra(KEY, 0L) ?: return
+            val target = active.remove(key) ?: return
+            target.host.get()?.avoidance?.finish(key)
+            target.clearFrame()
         }
 
         fun beforeFinish(activity: Activity) {
             val key = activity.intent?.getLongExtra(KEY, 0L) ?: return
             if (key == 0L) return
             val target = active.remove(key)
-            val submitted = guarded {
-                val rect = target?.takeIf { (activity as? HikariActivity)?.motionEnabled == true }?.returnBounds(activity)
-                val config = ViewAnimationConfig()
-                val frame = target?.frame?.takeIf {
-                    rect != null && it.spec.page == (activity as? PageActivity)?.visibleViewerPage
+            // On an interrupted OPEN some devices send BACK end only. The
+            // Activity has committed to finishing, so reverse without a timer.
+            if (target != null && !target.opened.isCompleted) {
+                target.host.get()?.avoidance?.takeIf { it.currentKey() == key }?.let {
+                    it.finish(key)
+                    if (BuildConfig.DEBUG) Log.d(TAG, "restore #$key interruptedOpen")
                 }
+            }
+            var returningToImage = false
+            val submitted = guarded {
+                val destination = target?.takeIf { (activity as? HikariActivity)?.motionEnabled == true }
+                    ?.returnTarget(activity)
+                val rect = destination?.bounds
+                val config = ViewAnimationConfig()
                 if (rect != null) {
                     config.setBounds(rect)
+                    destination.color?.let { config.setColor(it) }
                 } else {
                     val modes = ViewAnimationManager.getViewAnimationExtras()?.get(ViewAnimationExtras.EXTRA_BACK_ANIM_TYPE)
                         ?: return@guarded false
@@ -413,12 +655,18 @@ internal class ArtworkWindowTransition {
                     config.setBackAnimType(ViewAnimationType.VIEW_ANIM_FOLLOW_SYSTEM)
                 }
                 val bundle = config.toBundle()
-                if (frame != null) bundle.putParcelable(ViewAnimationExtras.EXTRA_BITMAP, frame.bitmap)
+                val replacement = destination?.bitmap
+                if (replacement != null) bundle.putParcelable(ViewAnimationExtras.EXTRA_BITMAP, replacement)
+                if (destination != null && !destination.inset) target?.host?.get()?.avoidance?.markUncroppedReturn(key)
                 ViewAnimationManager.overrideViewAnimationTransition(activity, bundle)
-                if (rect != null) target.host.get()?.artworkMotion?.returns?.begin(key)
-                Log.i(TAG, "Return #$key target=$rect replaced=${frame != null}")
-                frame != null
+                if (rect != null) {
+                    returningToImage = true
+                    target?.host?.get()?.artworkMotion?.returns?.begin(key)
+                }
+                Log.i(TAG, "Return #$key target=$rect replaced=${replacement != null} inset=${destination?.inset == true}")
+                replacement != null
             }
+            if (!returningToImage) target?.host?.get()?.avoidance?.finish(key)
             target?.clearFrame(submitted == true)
         }
     }

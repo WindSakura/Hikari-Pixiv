@@ -769,6 +769,7 @@ private fun PairedActionBarShell(
 
     Box(
         modifier = modifier
+            .placeChrome(top = false)
             .fillMaxWidth()
             .windowInsetsPadding(
                 WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
@@ -787,7 +788,6 @@ private fun PairedActionBarShell(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
-                    .motionBar(top = false)
                     .onGloballyPositioned { pairCoordinates = it }
                     .couiFloatingPair(
                         backdrop = backdrop,
@@ -1048,6 +1048,7 @@ private fun ActionFloatingNode(
                     scaleX = (motion.scaleX.value + press.scale.value - 1f) * scaleMult
                     scaleY = (motion.scaleY.value + press.scale.value - 1f) * scaleMult
                 }
+                .motionBar(top = false, role = BarRole.Capsule) { present }
                 .then(
                     if (interactive) {
                         Modifier

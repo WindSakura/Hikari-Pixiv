@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import moe.huiguang.pixiv.data.model.BookmarkContinuation
 import moe.huiguang.pixiv.data.model.SearchAiFilter
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchDateRange
@@ -31,6 +32,7 @@ class SearchResultsViewModelTest {
         val streamCalls = mutableListOf<Triple<SearchStreamSlot, Int, SearchSortOrder>>()
         val userCalls = mutableListOf<Int>()
         var metadataCalls = 0
+        var lastContinuation: BookmarkContinuation? = null
 
         var streamHandler: suspend (
             word: String,
@@ -76,7 +78,9 @@ class SearchResultsViewModelTest {
             dateRange: SearchDateRange,
             aiFilter: SearchAiFilter,
             minBookmarks: Int,
+            bookmarkContinuation: BookmarkContinuation?,
         ): SearchStreamPage {
+            lastContinuation = bookmarkContinuation
             streamCalls += Triple(slot, page, order)
             return streamHandler(word, mode, slot, page, order, rating, dateRange, aiFilter, minBookmarks)
         }
@@ -476,6 +480,211 @@ class SearchResultsViewModelTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun `empty bookmark batch waits for manual continuation even after restoring the tab`() = runBlocking {
+        val ds = FakeSearchDataSource().apply {
+            streamHandler = { _, _, _, page, _, _, _, _, minimum ->
+                assertEquals(10000, minimum)
+                val match = sampleWork("high", SearchCategory.ILLUST).copy(bookmarkCount = 12000)
+                SearchStreamPage(
+                    items = if (page == 11) listOf(match) else emptyList(),
+                    hasMore = page < 11,
+                    nextPage = page + 1,
+                    rawCount = 30,
+                )
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cache = SearchResultsCache()
+        fun createViewModel() = SearchResultsViewModel(
+            initialQuery = "風景",
+            initialMode = SearchMode.TAG,
+            dataSource = ds,
+            cache = cache,
+            initialSortOrder = SearchSortOrder.NEWEST,
+            initialRatingFilter = SearchRatingFilter.ALL,
+            initialDateRange = SearchDateRange.ALL,
+            initialWorkFilter = ContentFilter(),
+            initialMinBookmarks = 10000,
+            coroutineScopeOverride = scope,
+        )
+        try {
+            val slot = SearchStreamSlot.ILLUST
+            val vm = createViewModel()
+            vm.ensureTabLoaded(0)
+            val empty = vm.uiState.value.streams.getValue(slot)
+            assertTrue(empty.items.isEmpty())
+            assertFalse(empty.endReached)
+            assertEquals(11, empty.nextPage)
+            val restored = createViewModel()
+            restored.ensureTabLoaded(0)
+            assertEquals((1..10).toList(), ds.streamCalls.map { it.second })
+            assertEquals(empty, restored.uiState.value.streams.getValue(slot))
+            assertEquals(SearchEmptyReason.FILTERED, restored.uiState.value.streams.getValue(slot).emptyReason(0))
+
+            restored.loadNextStreamPage(slot)
+            val result = restored.uiState.value.streams.getValue(slot)
+            assertEquals(listOf("high"), result.items.map { it.id })
+            assertTrue(result.endReached)
+            restored.loadNextStreamPage(slot)
+            assertEquals((1..11).toList(), ds.streamCalls.map { it.second })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `empty web waves scan past twelve works but stop with a resumable cursor`() = runBlocking {
+        val ds = FakeSearchDataSource().apply {
+            streamHandler = { _, _, _, _, _, _, _, _, _ ->
+                val next = sampleWork("next-${streamCalls.size}", SearchCategory.ILLUST)
+                SearchStreamPage(emptyList(), true, 2, 3, BookmarkContinuation(listOf(next), false))
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val vm = SearchResultsViewModel(
+                initialQuery = "sky", initialMode = SearchMode.TAG, dataSource = ds, cache = SearchResultsCache(),
+                initialSortOrder = SearchSortOrder.NEWEST, initialRatingFilter = SearchRatingFilter.ALL,
+                initialDateRange = SearchDateRange.ALL, initialWorkFilter = ContentFilter(),
+                initialMinBookmarks = 250, coroutineScopeOverride = scope,
+            )
+            vm.ensureTabLoaded(0)
+            val state = vm.uiState.value.streams.getValue(SearchStreamSlot.ILLUST)
+            assertFalse(state.loading)
+            assertFalse(state.endReached)
+            assertEquals(8, ds.streamCalls.size)
+            assertEquals("next-8", state.bookmarkContinuation?.candidates?.single()?.id)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `web bookmark checks show matches while the next wave is pending and resume after recreation`() = runBlocking {
+        val tail = BookmarkContinuation(listOf(sampleWork("last", SearchCategory.MANGA)), hasMorePages = false)
+        val first = sampleWork("first", SearchCategory.MANGA).copy(bookmarkCount = 1000)
+        val pending = CompletableDeferred<Unit>()
+        val ds = FakeSearchDataSource().apply {
+            streamHandler = { _, _, _, page, _, _, _, _, _ ->
+                if (page == 1) {
+                    SearchStreamPage(listOf(first), hasMore = true, nextPage = 2, rawCount = 3, bookmarkContinuation = tail)
+                } else {
+                    if (streamCalls.size == 2) pending.await()
+                    val checked = lastContinuation?.candidates.orEmpty().map { it.copy(bookmarkCount = 5000) }
+                    SearchStreamPage(checked, hasMore = false, nextPage = 2)
+                }
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cache = SearchResultsCache()
+        fun createViewModel() = SearchResultsViewModel(
+            initialQuery = "風景", initialMode = SearchMode.TAG, dataSource = ds, cache = cache,
+            initialSortOrder = SearchSortOrder.NEWEST, initialRatingFilter = SearchRatingFilter.ALL,
+            initialDateRange = SearchDateRange.ALL, initialWorkFilter = ContentFilter(),
+            initialMinBookmarks = 1000, coroutineScopeOverride = scope,
+        )
+        try {
+            val original = createViewModel()
+            original.ensureTabLoaded(1)
+            val partial = original.uiState.value.streams.getValue(SearchStreamSlot.MANGA)
+            assertTrue(partial.loading)
+            assertEquals(listOf(first), partial.items)
+            assertEquals(tail, partial.bookmarkContinuation)
+            pending.cancel()
+            val restored = createViewModel()
+            restored.ensureTabLoaded(1)
+            assertEquals(2, ds.streamCalls.size)
+            restored.loadNextStreamPage(SearchStreamSlot.MANGA)
+            val result = restored.uiState.value.streams.getValue(SearchStreamSlot.MANGA)
+            assertEquals(listOf("first", "last"), result.items.map { it.id })
+            assertTrue(result.endReached)
+            assertEquals(null, result.bookmarkContinuation)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `network failure stays retryable and a successful retry clears the error`() {
+        val ds = FakeSearchDataSource().apply {
+            streamHandler = { _, _, _, page, _, _, _, _, _ ->
+                if (streamCalls.size == 1) throw java.net.UnknownHostException()
+                SearchStreamPage(listOf(sampleWork("1", SearchCategory.ILLUST)), false, page + 1)
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val vm = SearchResultsViewModel(
+                initialQuery = "海", initialMode = SearchMode.TAG, dataSource = ds, cache = SearchResultsCache(),
+                initialSortOrder = SearchSortOrder.NEWEST, initialRatingFilter = SearchRatingFilter.ALL,
+                initialDateRange = SearchDateRange.ALL, initialWorkFilter = ContentFilter(), coroutineScopeOverride = scope,
+            )
+            val slot = SearchStreamSlot.ILLUST
+            vm.ensureTabLoaded(0)
+            val failed = vm.uiState.value.streams.getValue(slot)
+            assertNotNull(failed.error)
+            assertEquals(null, failed.emptyReason(0))
+            vm.ensureTabLoaded(0)
+            assertEquals(1, ds.streamCalls.size)
+            vm.loadNextStreamPage(slot, resetError = true)
+            val recovered = vm.uiState.value.streams.getValue(slot)
+            assertEquals(listOf(1, 1), ds.streamCalls.map { it.second })
+            assertEquals(null, recovered.error)
+            assertEquals("1", recovered.items.single().id)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `exact exclusions skip all requests until repaired and retain filters and tab`() {
+        val ds = FakeSearchDataSource()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val vm = SearchResultsViewModel(
+                initialQuery = "-夜", initialMode = SearchMode.EXACT, dataSource = ds, cache = SearchResultsCache(),
+                initialSortOrder = SearchSortOrder.NEWEST, initialRatingFilter = SearchRatingFilter.ALL,
+                initialDateRange = SearchDateRange.ALL, initialWorkFilter = ContentFilter(), coroutineScopeOverride = scope,
+            )
+            vm.ensureTabLoaded(0)
+            assertTrue(vm.uiState.value.exactWithExclusion)
+            vm.switchQuery("海 -夜 ~#空", SearchMode.EXACT, 1)
+            vm.updateFilters(minBookmarks = 500, activeTab = 1)
+            for (tab in 0..3) {
+                vm.ensureTabLoaded(tab)
+                vm.refreshTab(tab)
+            }
+            vm.loadNextStreamPage(SearchStreamSlot.NOVEL, true)
+            vm.loadNextUsers(true)
+            assertTrue(ds.streamCalls.isEmpty())
+            assertTrue(ds.userCalls.isEmpty())
+            assertEquals(0, ds.metadataCalls)
+            assertTrue(vm.uiState.value.streams.values.none { it.loading || it.hasLoadedPage })
+            vm.switchQuery("海 -夜 ~#空", SearchMode.TAG, 1)
+            assertFalse(vm.uiState.value.exactWithExclusion)
+            assertEquals(500, vm.uiState.value.minBookmarks)
+            assertEquals(SearchStreamSlot.MANGA, ds.streamCalls.first().first)
+            vm.switchQuery("海 ~#空", SearchMode.EXACT, 2)
+            assertEquals(SearchStreamSlot.NOVEL, ds.streamCalls.last().first)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `empty reasons distinguish hidden content filtered pages and genuine misses without masking errors`() {
+        val empty = WorkStreamState(endReached = true)
+        val filtered = empty.copy(filteredByConditions = true)
+        val hidden = filtered.copy(items = listOf(sampleWork("1", SearchCategory.ILLUST)))
+        assertEquals(SearchEmptyReason.NO_MATCH, empty.emptyReason(0))
+        assertEquals(SearchEmptyReason.HIDDEN, hidden.emptyReason(0))
+        assertEquals(SearchEmptyReason.FILTERED, filtered.emptyReason(0))
+        assertEquals(null, hidden.emptyReason(1))
+        assertEquals(null, filtered.copy(error = "timeout").emptyReason(0))
+        assertEquals(null, filtered.copy(loading = true).emptyReason(0))
     }
 
     private fun sampleWork(

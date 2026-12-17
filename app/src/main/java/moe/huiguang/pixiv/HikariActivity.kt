@@ -1,5 +1,6 @@
 package moe.huiguang.pixiv
 
+import moe.huiguang.pixiv.design.components.ProvideMotionPlacement
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.KeyEvent
@@ -40,7 +41,8 @@ internal val LocalVolumeKeyHandler = staticCompositionLocalOf<MutableState<((Key
 abstract class HikariActivity : ComponentActivity() {
 
     internal val artworkMotion by lazy { moe.huiguang.pixiv.nav.ArtworkWindowTransition() }
-    internal val motionBars by lazy { mutableMapOf<Any, Pair<Boolean, androidx.compose.ui.layout.LayoutCoordinates>>() }
+    internal val motionBars by lazy { mutableMapOf<Any, moe.huiguang.pixiv.design.components.MotionBar>() }
+    internal val avoidance by lazy { moe.huiguang.pixiv.nav.MotionAvoidance() }
     internal val motionEnabled get() = (application as App).container.settings.state.value.let {
         it.welcomeAccepted && it.sharedViewEnabled
     }
@@ -100,11 +102,21 @@ abstract class HikariActivity : ComponentActivity() {
                 ProvideCouiMenuBackdrop(isolateContent = false) { windowSource ->
                     CompositionLocalProvider(LocalVolumeKeyHandler provides volumeKeyHandlerState) {
                         Box(Modifier.fillMaxSize().then(windowSource)) {
-                            Page()
+                            if (artworkMotion.supported) ProvideMotionPlacement(avoidance) { Page() } else Page()
                         }
                     }
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Some ROMs omit the back callback, including after activity recreation.
+        avoidance.currentKey()?.let { key ->
+            window.decorView.postDelayed({ avoidance.recoverMissingReturn(key) }, 160L)
+            // Keep ownership until a normal BACK end can report its duration.
+            window.decorView.postDelayed({ avoidance.finish(key) }, 1200L)
         }
     }
 

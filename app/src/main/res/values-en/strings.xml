@@ -89,7 +89,7 @@
     <string name="search_empty_history">No search history yet</string>
     <string name="search_loading">Loading…</string>
     <string name="search_end">No more items</string>
-    <string name="search_no_result">No matching results. Try another filter or keyword.</string>
+    <string name="search_no_result">Try fewer tags, a different keyword, or a broader search scope.</string>
     <string name="search_filter_all">All</string>
     <string name="search_filter_illust">Illust</string>
     <string name="search_filter_manga">Manga</string>
@@ -214,7 +214,9 @@
     <string name="settings_language">Language</string>
     <string name="settings_language_zh">简体中文</string>
     <string name="settings_language_hk">繁體中文（香港）</string>
+    <string name="settings_interface">Interface</string>
     <string name="settings_appearance">Appearance</string>
+    <string name="settings_appearance_effects">Appearance and visual effects</string>
     <string name="settings_theme_system">Follow system</string>
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
@@ -323,6 +325,7 @@
     <string name="home_release_refresh">Release to refresh</string>
     <string name="home_refreshing">Refreshing…</string>
     <string name="home_new_recommendations">New picks · Tap to refresh</string>
+    <string name="home_recommend_end">All caught up. Pull down at the top to refresh.</string>
     <string name="history_delete">Delete</string>
     <string name="history_confirm_delete">Confirm delete</string>
     <string name="history_open_actions">Show actions</string>
@@ -470,8 +473,8 @@
     <string name="search_suggestion_remote">Pixiv tag</string>
     <string name="search_suggestion_append">Add to multi-tag</string>
     <string name="search_multitag_header">Tag filters</string>
+    <string name="search_excluded_discovery">Exclusions only · Filtering recommended works</string>
     <string name="search_multitag_add">+ Add tag</string>
-    <string name="search_multitag_search">Search (%1$d)</string>
     <string name="search_multitag_remove">Remove tag</string>
     <string name="search_suggestion_authors_header">Author suggestions</string>
     <string name="search_suggestion_works_header">Work suggestions</string>
@@ -486,6 +489,12 @@
     <string name="search_hint_disarm">Press Space to cancel deletion</string>
     <string name="search_scope_partial">Partial tag match</string>
     <string name="search_scope_exact">Exact tag match</string>
+    <string name="search_empty_title">No matching results</string>
+    <string name="search_exact_exclusion">Pixiv does not support excluded tags with exact tag matching.\nSwitch to partial matching to keep your exclusions, or remove the excluded tags.</string>
+    <string name="search_switch_partial">Use partial tag match</string>
+    <string name="search_remove_exclusions">Remove excluded tags</string>
+    <string name="search_conditions_strict">None of the works loaded so far match your filters.\nTry relaxing the filters.</string>
+    <string name="search_lower_minimum">Lower to %1$d+ bookmarks</string>
     <string name="search_scope_title">Title and caption</string>
     <string name="search_scope_all">All fields</string>
     <string name="search_tag_legend_exclude">Exclude</string>
@@ -626,7 +635,7 @@
     <string name="dev_mock_tag_sky">Blue sky</string>
     <string name="dev_mock_tag_fantasy">Fantasy</string>
     <string name="dev_mock_tag_light">Lighting study</string>
-    <string name="update_current_release_notes">Hikari v0.3.4 Release Notes\n✨ New Features\n• Seamless Shared-Element Transitions: Added window-level shared-element transitions ("SharedView") on supported devices across artwork cards, detail covers, viewer pages, editorial spotlights, profile and author pages, settings items, and search tags, with automatic fallback to native system transitions on unsupported devices; toggleable anytime under Settings → Visual Effects.\n• Related Tag Suggestions: Added up to 6 related tag cards while editing searches, ranked from current filtered results and local search preferences for one-tap additions or condition updates.\n• Granular Multi-Tag Controls: Expand selected tags inline to switch each tag\'s include/exclude state and match scope (exact tag, partial tag, or title &amp; caption), with support for parenthesized tags and grouped alternative queries.\n\n🔧 Improvements &amp; Fixes\n• Inline Link Fix: Fixed an issue where some pixiv:// links in artwork and novel descriptions failed to open directly inside the app.\n• Search UI &amp; Transition Polish: Smoother layout transitions between search result headers, expandable tag chips, and the inline search bar.\n• Browsing History Polish: Improved history refresh behavior and list stability so returning from a viewed item keeps your scroll position intact.\n• Showcase &amp; License Attribution: Refreshed the app icon and light/dark multilingual README showcase screenshots, and added MIT open-source attribution for ITGSA SharedView Kit.</string>
+    <string name="update_current_release_notes">Hikari v0.3.3 Release Notes\n✨ What\'s New\n• Four-Tab Search Results &amp; Inline Search Bar: Unified search results into Illust, Manga, Novel, and Author tabs (landscape top-bar switch, portrait bottom-bar switch with double-tap to top), each preserving its own loading and scroll state; added an expandable search bar in the results header to edit queries or tags in place.\n• Multi-Tag Composer &amp; Tag Bubbles: Combine multiple #tag bubbles with Space-to-tag creation and two-step Backspace delete protection; a floating tray below the search bar lets you tap to toggle exclude (-) or remove tags, with matching inline controls in the results header.\n• Smart Autocomplete &amp; Direct Links: Live keyword suggestions surface matching Pixiv authors (with recent works) and related works alongside favorited, trending, history, and Pixiv tag candidates (with covers and work counts) plus a + append button; the search box also recognizes artwork, novel, tag, author, bookmark, series, and Pixivision links.\n• Expanded Search Sorting &amp; Filters: Added Popular sort (including popular preview without Premium), Bookmark count filters (100+ to 10000+), AI work filters (AI only / Filter out AI), Date range presets (Past week / month / year), and Refresh; automatically loads more pages when items are filtered out and offers Reset filters.\n• Avatar &amp; Banner Preview: Tap an avatar or profile cover banner on the Me tab or Author page to view it full-screen with zoom and original image saving.\n\n🔧 Improvements &amp; Fixes\n• Search Speed &amp; Visual Polish: Faster bookmark-threshold matching in tag searches; trending tag covers follow your list image quality setting, and circular arc loading spinners now appear consistently across cards, thumbnails, autocomplete, and loading states.\n• Search Motion &amp; Gestures: Smoother expand, collapse, and pill transitions for the search bar, with Back/close support to restore the active query.\n• Security &amp; UI Refinements: Tightened allowed hosts for account session cookies and cleared remaining local caches when removing the last signed-in account; improved button and progress-bar text wrapping and contrast.</string>
     <string name="process_text_open_with_huiguang">Open in Hikari</string>
     <string name="external_link_resolving">Resolving link…</string>
     <string name="external_link_unsupported">No supported Pixiv link or ID found</string>

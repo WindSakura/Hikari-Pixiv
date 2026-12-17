@@ -89,7 +89,7 @@
     <string name="search_empty_history">還沒有查詢記錄</string>
     <string name="search_loading">載入中…</string>
     <string name="search_end">沒有更多了</string>
-    <string name="search_no_result">沒有符合的結果，試試切換篩選或換個關鍵詞</string>
+    <string name="search_no_result">試試減少標籤、換個關鍵詞或調整搜尋範圍。</string>
     <string name="search_filter_all">全部</string>
     <string name="search_filter_illust">插畫</string>
     <string name="search_filter_manga">漫畫</string>
@@ -213,7 +213,9 @@
     <string name="settings_language">語言</string>
     <string name="settings_language_zh">简体中文</string>
     <string name="settings_language_hk">繁體中文（香港）</string>
+    <string name="settings_interface">介面</string>
     <string name="settings_appearance">外觀</string>
+    <string name="settings_appearance_effects">外觀與視覺效果</string>
     <string name="settings_theme_system">跟隨系統</string>
     <string name="settings_theme_light">淺色</string>
     <string name="settings_theme_dark">深色</string>
@@ -322,6 +324,7 @@
     <string name="home_release_refresh">放開立即重新整理</string>
     <string name="home_refreshing">正在重新整理…</string>
     <string name="home_new_recommendations">有新推薦 · 點擊重新整理</string>
+    <string name="home_recommend_end">已看完本輪推薦，回到頂部可下拉重新整理</string>
     <string name="history_delete">刪除記錄</string>
     <string name="history_confirm_delete">確認刪除記錄</string>
     <string name="history_open_actions">展開操作</string>
@@ -469,8 +472,8 @@
     <string name="search_suggestion_remote">Pixiv 標籤</string>
     <string name="search_suggestion_append">加入多標籤篩選</string>
     <string name="search_multitag_header">多標籤組合</string>
+    <string name="search_excluded_discovery">僅排除標籤時，從推薦作品中篩選</string>
     <string name="search_multitag_add">+ 新增標籤</string>
-    <string name="search_multitag_search">組合搜尋 (%1$d)</string>
     <string name="search_multitag_remove">移除標籤</string>
     <string name="search_suggestion_authors_header">作者聯想</string>
     <string name="search_suggestion_works_header">作品聯想</string>
@@ -485,6 +488,12 @@
     <string name="search_hint_disarm">點擊空格取消刪除</string>
     <string name="search_scope_partial">標籤部分一致</string>
     <string name="search_scope_exact">標籤完全一致</string>
+    <string name="search_empty_title">沒有符合的結果</string>
+    <string name="search_exact_exclusion">Pixiv 的「標籤完全一致」搜尋不支援排除標籤。\n切換至「標籤部分一致」可保留排除條件，也可以移除排除標籤。</string>
+    <string name="search_switch_partial">切換至標籤部分一致</string>
+    <string name="search_remove_exclusions">移除排除標籤</string>
+    <string name="search_conditions_strict">已載入的作品都不符合目前的篩選條件。\n試試放寬篩選條件。</string>
+    <string name="search_lower_minimum">降至 %1$d 收藏以上</string>
     <string name="search_scope_title">標題、說明文字</string>
     <string name="search_scope_all">全部範圍</string>
     <string name="search_tag_legend_exclude">排除</string>
@@ -625,7 +634,7 @@
     <string name="dev_mock_tag_sky">青空</string>
     <string name="dev_mock_tag_fantasy">幻想</string>
     <string name="dev_mock_tag_light">光影練習</string>
-    <string name="update_current_release_notes">繪光 v0.3.4 更新說明\n✨ 新增功能\n• 一鏡到底視窗轉場：於支援的裝置開啟作品詳情、大圖檢視器、特輯、個人與作者主頁、設定子頁及搜尋標籤時，可從點擊位置自然展開並於返回時順滑收回（不支援的裝置自動沿用系統原生轉場）；可於「設定 → 視覺效果 → 一鏡到底」隨時啟用或停用。\n• 關聯標籤推薦：編輯搜尋條件時新增最多 6 個相關標籤推薦卡片，依目前篩選結果與搜尋偏好排序，點擊即可快速加入或切換條件。\n• 精細多標籤條件控制：支援展開已選標籤進行列內編輯，自由切換個別標籤的包含 / 排除與配對範圍（精確配對 / 部分配對 / 標題與簡介），並支援含括號標籤與備選詞分組檢索。\n\n🔧 優化與修復\n• 內嵌連結跳轉修復：修復部分作品簡介中的 pixiv:// 連結無法於應用程式內直接開啟的問題。\n• 搜尋結果與面板過渡優化：優化搜尋結果標題、已選標籤氣泡與列內搜尋欄之間的平滑過渡動效，標籤展開與編輯操作更加連貫順手。\n• 瀏覽歷史體驗優化：優化瀏覽歷史重新整理與項目顯示穩定性，檢視後返回時保持原有列表位置不變。\n• 介面展示與開源聲明更新：更新應用程式圖示與四語 README 淺色/深色精選介面展示圖，並補充 ITGSA SharedView Kit（MIT）開源許可說明。</string>
+    <string name="update_current_release_notes">繪光 v0.3.3 更新說明\n✨ 新增功能\n• 搜尋結果四分區與行內搜尋欄：搜尋結果頁統一為「插畫 / 漫畫 / 小說 / 作者」四個分區（橫向螢幕可於頂欄切換，直向螢幕支援底部導覽列切換與雙擊回頂），各自保留獨立載入與捲動位置；結果頁頂部新增可展開搜尋框，無須返回即可修改搜尋詞或切換標籤組合。\n• 多標籤組合與氣泡輸入：支援以 #標籤 氣泡自由組合多個標籤，輸入空白鍵自動產生氣泡，按退格鍵先高亮提示再刪除；多標籤時於搜尋框下方展開已選標籤浮層，支援點擊切換包含或排除（-）及單獨移除，結果頁頂部同步提供多標籤管理卡片。\n• 智慧聯想與連結直達：輸入關鍵詞時即時聯想符合的 Pixiv 作者（含近期代表作）與相關作品，同時聯想收藏標籤、熱門標籤、歷史搜尋與 Pixiv 標籤（附封面與作品數量），點擊 + 可加入多標籤篩選；搜尋框支援直接辨識並開啟插畫/漫畫/小說、標籤、作者、收藏、系列及 Pixivision 特輯連結。\n• 更豐富的搜尋排序與篩選：右上角選單新增熱門排序（無會員亦可預覽熱門結果）、收藏數篩選（100+ 至 10000+）、AI 作品篩選（僅 AI / 過濾 AI）、時間範圍（最近一週 / 一月 / 一年）及重新整理目前結果；結果被隱藏時支援自動向後載入並提供重設篩選入口。\n• 頭像與背景大圖預覽：於「我的」與「作者詳情」頁點擊使用者頭像或背景封面圖即可全螢幕檢視，支援縮放與儲存原圖。\n\n🔧 優化與改進\n• 搜尋效率與視覺體驗：標籤搜尋啟用收藏數篩選時顯著提升檢索速度與命中效率；推薦標籤封面跟隨清單畫質設定載入，並於清單、卡片與載入畫面中統一使用環形載入指示。\n• 搜尋互動與動效打磨：搜尋欄展開、收起及模式切換動畫更加流暢跟手，支援透過返回鍵或關閉按鈕收起並還原目前搜尋詞。\n• 安全與細節優化：進一步收緊帳號憑證允許網域範圍，並於移除最後一個已登入帳號時徹底清理本機殘留工作階段快取；優化按鈕與進度條的換行及對比度表現。</string>
     <string name="process_text_open_with_huiguang">用繪光開啟</string>
     <string name="external_link_resolving">正在解析連結…</string>
     <string name="external_link_unsupported">未識別到支援的 Pixiv 連結或 ID</string>

@@ -1,5 +1,7 @@
 package moe.huiguang.pixiv.ui.search
 
+import moe.huiguang.pixiv.design.components.placeChrome
+import moe.huiguang.pixiv.design.components.BarRole
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -332,7 +334,7 @@ fun SearchTopBar(
             Spacer(
                 Modifier
                     .fillMaxWidth()
-                    .motionBar(top = true)
+                    .motionBar(top = true, role = BarRole.Surface)
                     .height(collapsedTotalDp + collapseSpanDp * (1f - riseProgress)),
             )
         }
@@ -1003,6 +1005,7 @@ fun SearchTab(
             ) + fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .placeChrome(top = true)
                 .padding(top = activeTopMin),
         ) {
             FloatingMultiTagBubbleBar(
@@ -1010,7 +1013,8 @@ fun SearchTab(
                 active = showFloatingTray,
                 backdrop = staticBackdrop,
                 dark = effectDark,
-                modifier = Modifier.onSizeChanged { floatingTrayHeightPx = it.height },
+                modifier = Modifier.motionBar(top = true, role = BarRole.Surface)
+                    .onSizeChanged { floatingTrayHeightPx = it.height },
             )
         }
     }

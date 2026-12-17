@@ -143,7 +143,6 @@ internal fun ProfileHeader(
                 ) {
                     val coverHeight = (maxWidth / 1.9f).coerceAtMost(220.dp)
                     val coverAnchor = rememberArtworkAnchor(displayUid to coverUrl, 20.dp)
-                    coverAnchor?.top = 0
                     Box(
                         Modifier
                             .fillMaxWidth()

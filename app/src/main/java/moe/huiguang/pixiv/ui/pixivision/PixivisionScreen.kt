@@ -1,5 +1,6 @@
 package moe.huiguang.pixiv.ui.pixivision
 
+import moe.huiguang.pixiv.design.components.movingHeader
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -1620,7 +1621,7 @@ private fun PixivisionTopBar(
     var menuExpanded by remember { mutableStateOf(false) }
 
     TopAppBarSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.movingHeader().fillMaxWidth(),
         backdrop = backdrop,
         fadeHeight = 72.dp,
         bottomExtension = 8.dp,

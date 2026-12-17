@@ -73,6 +73,7 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.ui.settings.SettingsEntry
 import moe.huiguang.pixiv.data.model.UserProfile
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.store.SettingsStore
@@ -308,18 +309,7 @@ fun ProfileTab(
         }
 
         Group {
-            val settingsRow = rememberControlAnchor(R.string.settings_title, 20.dp)
-            Item(
-                modifier = Modifier.controlSource(settingsRow, colors.card),
-                onClick = { settingsRow.withMotion(onOpenSettings) },
-                trailing = { NextChevron() },
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_title),
-                    kind = CouiTextKind.ItemTitle,
-                    color = colors.title,
-                )
-            }
+            SettingsEntry(onClick = onOpenSettings)
         }
 
         // Clear the floating navigation capsule, including at large font scales.
@@ -394,7 +384,6 @@ private fun AccountCoverCard(
                     val coverHeight = (maxWidth / 2.35f).coerceIn(124.dp, 168.dp)
                     // The card already clips the upper corners; the lower corners stay square.
                     val coverAnchor = rememberArtworkAnchor(uid to coverUrl, 0.dp, coverUrl.isNotBlank())
-                    coverAnchor?.top = 0
                     Box(
                         Modifier
                             .fillMaxWidth()

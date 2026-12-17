@@ -1,8 +1,6 @@
 package moe.huiguang.pixiv.design.components
 
 import androidx.activity.compose.LocalActivity
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -13,7 +11,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import com.itos.coui.layout.CouiPageDefaults
 import moe.huiguang.pixiv.HikariActivity
 import moe.huiguang.pixiv.nav.ArtworkWindowTransition
@@ -22,9 +19,8 @@ internal class ArtworkAnchor(val host: HikariActivity, val motion: ArtworkWindow
     var ready = false
     var layout: LayoutCoordinates? = null
     var color = 0
-    var top = 0
-    var bottom = 0
     var allowCrop = false
+    var cardCapture: CardCapture? = null
     var coverContainer: ArtworkAnchor? = null
     var showCoverPage: ((Int) -> Boolean)? = null
     var coverImage: ((Int) -> CoverImage?)? = null
@@ -32,14 +28,27 @@ internal class ArtworkAnchor(val host: HikariActivity, val motion: ArtworkWindow
 
 internal data class CoverImage(val url: String, val background: Int, val decodeSize: Int, val rgb565: Boolean)
 
+internal enum class BarRole { Fixed, Surface, Capsule }
+
+internal class MotionBar(
+    val top: Boolean, val layout: LayoutCoordinates, val role: BarRole, val visible: () -> Boolean,
+)
+
 @Composable
-internal fun Modifier.motionBar(top: Boolean): Modifier {
+internal fun Modifier.motionBar(
+    top: Boolean, role: BarRole, visible: () -> Boolean = { true },
+): Modifier {
     val host = LocalActivity.current as? HikariActivity ?: return this
     if (LocalView.current.rootView !== host.window.decorView || !host.artworkMotion.supported) return this
     val bars = host.motionBars
     val key = remember(bars) { Any() }
     DisposableEffect(key) { onDispose { bars.remove(key) } }
-    return onGloballyPositioned { bars[key] = top to it }
+    return onGloballyPositioned { node ->
+        val old = bars[key]
+        if (old?.layout !== node || old.visible !== visible || old.role != role || old.top != top) {
+            bars[key] = MotionBar(top, node, role, visible)
+        }
+    }
 }
 
 @Composable
@@ -53,8 +62,6 @@ internal fun rememberArtworkAnchor(identity: Any, radius: Dp, enabled: Boolean =
         ArtworkAnchor(host, motion, with(density) { radius.toPx() })
     }
     source.color = CouiPageDefaults.themeColors().background.toArgb()
-    source.top = WindowInsets.systemBars.getTop(density) + with(density) { 52.dp.roundToPx() }
-    source.bottom = WindowInsets.systemBars.getBottom(density)
     DisposableEffect(source) { onDispose { source.layout = null } }
     return source
 }

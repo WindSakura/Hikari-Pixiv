@@ -12,15 +12,15 @@ import org.junit.Test
 class MultiTagQueryTest {
 
     @Test
-    fun `parentheses in tag names survive editing grouping and bookmark filtering`() {
+    fun `parentheses in tag names survive editing grouping and explicit milestone tags`() {
         assertFalse(MultiTagQuery.isCompoundTagQuery("角色(作品)"))
         val raw = "角色(作品) -夜(背景) ~#朝(时段) ~#夕(时段)"
         val wire = "角色(作品) -夜(背景) (朝(时段) OR 夕(时段))"
         assertEquals(wire, MultiTagQuery.toPixivQuery(raw))
         assertEquals(raw, MultiTagQuery.formatTokens(MultiTagQuery.parseTokens(wire)))
         assertEquals(
-            "(朝(时段) OR 夕(时段)) 100users入り",
-            MultiTagQuery.appendBookmarkTierTag("朝(时段) OR 夕(时段)", 100),
+            "100users入り (朝(时段) OR 夕(时段))",
+            MultiTagQuery.toPixivQuery("100users入り ~#朝(时段) ~#夕(时段)"),
         )
     }
 
@@ -33,7 +33,7 @@ class MultiTagQueryTest {
         assertEquals("朝 OR 夕", MultiTagQuery.toPixivQuery("~#朝 ~#夕"))
         assertEquals("海 ~#朝 ~#夕", MultiTagQuery.formatTokens(MultiTagQuery.parseTokens("海 (朝 OR 夕)")))
         assertEquals("海 100users入り (朝 OR 夕)", MultiTagQuery.toPixivQuery(
-            MultiTagQuery.appendBookmarkTierTag("海 ~#朝 ~#夕", 100),
+            "海 ~#朝 ~#夕 100users入り",
         ))
     }
 

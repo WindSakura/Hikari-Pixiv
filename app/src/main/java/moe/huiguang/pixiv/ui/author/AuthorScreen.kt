@@ -1,5 +1,6 @@
 package moe.huiguang.pixiv.ui.author
 
+import moe.huiguang.pixiv.design.components.movingHeader
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
@@ -946,7 +947,7 @@ private fun AuthorTopBar(
         )
     }
     TopAppBarSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.movingHeader().fillMaxWidth(),
         backdrop = backdrop,
         fadeHeight = 72.dp,
         bottomExtension = 8.dp,

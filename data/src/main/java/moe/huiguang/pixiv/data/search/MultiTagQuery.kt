@@ -94,6 +94,9 @@ object MultiTagQuery {
         return result
     }
 
+    fun hasExcludedToken(raw: String?): Boolean =
+        parseTokens(raw).any { it.excluded }
+
     // Keep the editor's order and lone OR member across history and route round trips.
     fun formatTokens(tokens: List<SearchTagToken>): String = tokens.joinToString(" ") {
         if (it.anyOf) it.label(true) else it.label(false)
@@ -249,18 +252,5 @@ object MultiTagQuery {
         val remaining = draft.substring(lastSpace + 1).trimStart()
         val completed = parseTokens(committedPart)
         return completed to remaining
-    }
-
-    /**
-     * Appends Pixiv's community bookmark-tier tag (`${minBookmarks}users入り`) for fast
-     * non-Premium bookmark filtering when [minBookmarks] is positive and [rawQuery] does not
-     * already include a `users入り` term.
-     */
-    fun appendBookmarkTierTag(rawQuery: String, minBookmarks: Int): String {
-        val trimmed = rawQuery.trim()
-        if (trimmed.isEmpty() || minBookmarks <= 0) return trimmed
-        if (trimmed.contains("users入り", ignoreCase = true)) return trimmed
-        val base = if (" OR " in trimmed) "($trimmed)" else trimmed
-        return "$base ${minBookmarks}users入り"
     }
 }

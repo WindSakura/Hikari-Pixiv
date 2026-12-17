@@ -1,5 +1,6 @@
 package moe.huiguang.pixiv.ui
 
+import moe.huiguang.pixiv.design.components.placeChrome
 import android.app.Activity
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
@@ -71,6 +72,7 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.search.SearchIntentParser
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.components.BarRole
 import moe.huiguang.pixiv.design.components.motionBar
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
@@ -230,6 +232,7 @@ fun AppRoot(container: AppContainer) {
 
     var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var navCapsuleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val avoidance = (context as? moe.huiguang.pixiv.HikariActivity)?.avoidance
 
     // Single bodyBackdrop sibling for TopChrome and NavigationBar relying on COUI's
     // native in-window RenderNode dependency tracking, paired with a static flat
@@ -249,6 +252,7 @@ fun AppRoot(container: AppContainer) {
                 val maxDoubleTapMs = 400L
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (avoidance?.displaced == true) return@awaitEachGesture
                     val root = rootCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
                     val capsule = navCapsuleCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
                     val rect = root.localBoundingBoxOf(capsule, clipBounds = false)
@@ -361,30 +365,31 @@ fun AppRoot(container: AppContainer) {
             }
         }
 
-        when (page) {
-            0 -> HomeTopBar(
-                tabState = homeTabState,
-                backdrop = bodyBackdrop,
-                staticBackdrop = staticBackdrop,
-                statusTop = statusTop,
-                leftHanded = settingsState.leftHanded,
-                settings = container.settings,
-            )
-
-            1 -> SearchTopBar(
-                tabState = searchTabState,
-                hasSearchHistory = settingsState.searchHistory.isNotEmpty(),
-                backdrop = bodyBackdrop,
-                staticBackdrop = staticBackdrop,
-                statusTop = statusTop,
-                onSubmit = ::submitSearch,
-            )
-
-            else -> ProfileTopBar(
-                scroll = profileScrollState,
-                backdrop = bodyBackdrop,
-                statusTop = statusTop,
-            )
+        val away = avoidance?.displaced == true
+        Box(Modifier.placeChrome(top = true)) {
+            when (page) {
+                0 -> HomeTopBar(
+                    tabState = homeTabState,
+                    backdrop = bodyBackdrop,
+                    staticBackdrop = staticBackdrop,
+                    statusTop = statusTop,
+                    leftHanded = settingsState.leftHanded,
+                    settings = container.settings,
+                )
+                1 -> SearchTopBar(
+                    tabState = searchTabState,
+                    hasSearchHistory = settingsState.searchHistory.isNotEmpty(),
+                    backdrop = bodyBackdrop,
+                    staticBackdrop = staticBackdrop,
+                    statusTop = statusTop,
+                    onSubmit = ::submitSearch,
+                )
+                else -> ProfileTopBar(
+                    scroll = profileScrollState,
+                    backdrop = bodyBackdrop,
+                    statusTop = statusTop,
+                )
+            }
         }
 
         val isLandscapeSplit = rememberIsLandscapeSplit()
@@ -418,19 +423,20 @@ fun AppRoot(container: AppContainer) {
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .motionBar(top = false)
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
             ) {
                 NavigationBar(
+                    modifier = Modifier.placeChrome(top = false),
                     backdrop = bodyBackdrop,
                     items = items,
                     selectedIndex = page,
                     leftAction = if (settingsState.leftHanded) scrollTopAction else null,
                     rightAction = if (!settingsState.leftHanded) scrollTopAction else null,
                     onSelection = { index ->
-                        val motion = (context as? moe.huiguang.pixiv.HikariActivity)?.artworkMotion
-                        if (motion == null) page = index else motion.selectTab { page = index }
+                        if (away) return@NavigationBar
+                        val navigation = (context as? moe.huiguang.pixiv.HikariActivity)?.artworkMotion
+                        if (navigation == null) page = index else navigation.selectTab { page = index }
                     },
                 )
                 // Layout-only bounds tracker aligned over the center capsule (no pointerInput)
@@ -453,8 +459,16 @@ fun AppRoot(container: AppContainer) {
                             Modifier
                                 .width(menuWidth)
                                 .height(56.dp)
+                                .motionBar(top = false, role = BarRole.Capsule)
                                 .onGloballyPositioned { navCapsuleCoords = it },
                         )
+                        if (scrollTopAction?.visible == true) {
+                            Box(
+                                Modifier.align(if (settingsState.leftHanded) Alignment.CenterStart else Alignment.CenterEnd)
+                                    .width(56.dp).height(56.dp)
+                                    .motionBar(top = false, role = BarRole.Capsule),
+                            )
+                        }
                     }
                 }
             }

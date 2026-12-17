@@ -101,7 +101,7 @@ Built natively with Jetpack Compose & [COUI-Kit](https://github.com/ItosEO/COUI-
 
 | Area | Capabilities |
 | :--- | :--- |
-| **🎨 Pure COUI Aesthetics** | Built without Material 3, adhering strictly to the `COUI-Kit 17.0.1` design contract with System / Light / Dark appearance, an independent edge-glow toggle, left-handed floating action bar adaptation, and seamless shared-element window transitions (`ITGSA SharedView Kit`) on supported devices. |
+| **🎨 Pure COUI Aesthetics** | Built without Material 3, adhering strictly to the `COUI-Kit 17.0.1` design contract with System / Light / Dark appearance, an independent edge-glow toggle, and left-handed floating action bar adaptation. |
 | **🏠 Home Feed & Offline Cache** | Four-section feed (For You, Ranking, Following, Bookmarks) with horizontal Pixivision spotlights, curated tag fallback when signed out, per-account isolated `HomeFeedCache`, tiered image quality, and R-18 / R-18G / AI filters. |
 | **🔎 Tokenized Search & Deep Links** | Four-category search (Illust, Manga, Novel, Authors) with multi-tag bubble input and include/exclude (`-`) toggling, autocomplete, popularity sorting, bookmark-count (`100+`–`10000+`), AI, and date-range filters; supports text-selection "Open with Hikari" and Pixiv / Pixivision / `pixiv.me` link handling. |
 | **🖼️ Viewer & Download Manager** | Full-screen viewer with vertical continuous scroll and horizontal paging, multi-step double-tap and pinch zoom, plus full-screen avatar/banner previews; download queue supports live speed, pause/resume/retry, custom naming templates, auto-folder rules, concurrency control, and offline playback. |
@@ -114,7 +114,7 @@ Built natively with Jetpack Compose & [COUI-Kit](https://github.com/ItosEO/COUI-
 
 - **Requirements**: Android 14+ (`minSdk = 34`, `targetSdk = 37`)
 - **Application ID**: `moe.huiguang.pixiv`
-- **Current Version**: `0.3.4`
+- **Current Version**: `0.3.5`
 
 1. Download the signed `app-release.apk` from [GitHub Releases](https://github.com/silorny/Hikari-Pixiv/releases) and install it on your device.
 2. On first launch, review and accept the User Agreement & Privacy Notice to enable network access and optional background notification polling.
@@ -211,7 +211,6 @@ Outputs:
 ```text
 Hikari-Pixiv/
 ├── app/                         # App shell, Compose design system & UI screens (:app)
-│   ├── libs/                    # SHA-256 verified runtime library (ITGSA SharedView Kit)
 │   ├── src/main/assets/licenses # Bundled open-source licenses & COUI-Kit NOTICE
 │   ├── src/main/java/moe/huiguang/pixiv/
 │   │   ├── design/              # COUI wrappers, GlowSurface & shared components
@@ -239,7 +238,7 @@ Hikari-Pixiv/
 - **Telegram Group**: [Join Chat](https://t.me/+PYSc-rhPaWs4Mjhl)
 - **Telegram Channel**: [@Hikari_Pixiv](https://t.me/Hikari_Pixiv)
 - **Discord Community**: [Join Server](https://discord.gg/KM2HwUMbNP)
-- **Credits**: UI built on [COUI-Kit](https://github.com/ItosEO/COUI-Kit) (`17.0.1` · MPL-2.0); powered by `Lucide Icons`, `Coil 3`, `OkHttp`, `JetBrains Compose`, and `ITGSA SharedView Kit`.
+- **Credits**: UI built on [COUI-Kit](https://github.com/ItosEO/COUI-Kit) (`17.0.1` · MPL-2.0); powered by `Lucide Icons`, `Coil 3`, `OkHttp`, and `JetBrains Compose`.
 
 ---
 

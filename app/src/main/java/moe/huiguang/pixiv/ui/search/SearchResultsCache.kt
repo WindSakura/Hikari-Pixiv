@@ -1,5 +1,6 @@
 package moe.huiguang.pixiv.ui.search
 
+import moe.huiguang.pixiv.data.model.BookmarkContinuation
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.TagMetadata
 import moe.huiguang.pixiv.data.model.UserSearchItem
@@ -21,6 +22,8 @@ class SearchResultsCache(
         val items: List<SearchItem>,
         val nextPage: Int,
         val endReached: Boolean,
+        val bookmarkContinuation: BookmarkContinuation? = null,
+        val filteredByConditions: Boolean = false,
     )
 
     data class UserEntry(

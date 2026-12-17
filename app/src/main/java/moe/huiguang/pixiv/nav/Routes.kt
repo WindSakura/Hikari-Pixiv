@@ -19,6 +19,7 @@ sealed interface Route {
     data object AccountManagement : Route
     data object AccountInfo : Route
     data object Settings : Route
+    data object AppearanceSettings : Route
     data object LanguageSettings : Route
     data object AutomationSettings : Route
     data object ContentFilter : Route
@@ -76,6 +77,7 @@ object RouteCodec {
         Route.AccountManagement -> "accountmanagement"
         Route.AccountInfo -> "accountinfo"
         Route.Settings -> "settings"
+        Route.AppearanceSettings -> "appearancesettings"
         Route.LanguageSettings -> "languagesettings"
         Route.AutomationSettings -> "automationsettings"
         Route.ContentFilter -> "contentfilter"
@@ -116,6 +118,7 @@ object RouteCodec {
             "accountmanagement" -> Route.AccountManagement
             "accountinfo" -> Route.AccountInfo
             "settings" -> Route.Settings
+            "appearancesettings" -> Route.AppearanceSettings
             "languagesettings" -> Route.LanguageSettings
             "automationsettings" -> Route.AutomationSettings
             "contentfilter" -> Route.ContentFilter

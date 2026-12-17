@@ -1,5 +1,6 @@
 package moe.huiguang.pixiv.ui.download
 
+import moe.huiguang.pixiv.design.components.movingHeader
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -332,7 +333,7 @@ private fun DownloadNameFormatTopBar(
     onRequestReset: () -> Unit,
 ) {
     TopAppBarSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.movingHeader().fillMaxWidth(),
         backdrop = backdrop,
         backgroundAlpha = 1f,
         gradientColor = backgroundColor,

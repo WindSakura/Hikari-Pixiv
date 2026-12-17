@@ -226,8 +226,6 @@ fun ArtworkCard(
     showFavoriteButton: Boolean = true,
     onToggleLike: (() -> Unit)? = null,
     textMeasurer: TextMeasurer = rememberTextMeasurer(),
-    motionTop: Dp? = null,
-    motionBottom: Dp? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
@@ -238,12 +236,8 @@ fun ArtworkCard(
     val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType, item.tags, maskBlockedTags)
     val contentBadges = contentFilter.activeBadges(item.xRestrict, item.aiType, item.tags, maskBlockedTags)
     val imageUrl = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, imageQuality)
-    // PixelCopy reads the composited window, including the blur, mask and badges.
+    // A covered image must include the blur, mask and badges but exclude the navigation bar.
     val anchor = rememberArtworkAnchor(item.id to imageUrl, CardImageRadius, imageUrl.isNotBlank())
-    if (anchor != null) with(LocalDensity.current) {
-        if (motionTop != null) anchor.top = motionTop.roundToPx()
-        if (motionBottom != null) anchor.bottom = motionBottom.roundToPx()
-    }
     val description = remember(item.title, item.userName) {
         when {
             item.title.isNotBlank() && item.userName.isNotBlank() -> "${item.title} · ${item.userName}"
@@ -255,6 +249,7 @@ fun ArtworkCard(
     Column(
         modifier = modifier
             .background(colors.card, ArtworkCardOuterShape)
+            .captureBeforePress(anchor, dwell = true)
             .clickable(
                 interactionSource = interaction,
                 indication = cardIndication,
@@ -270,6 +265,7 @@ fun ArtworkCard(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio((1f / ratio).coerceIn(0.45f, 1.8f))
+                .cardCapture(anchor, maskBlur, contentBadges, dark)
                 .clip(CardInnerShape)
                 .background(colors.background),
         ) {

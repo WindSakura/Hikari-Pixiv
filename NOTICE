@@ -125,4 +125,3 @@
     - 版权归属：Copyright (c) 2026 金标联盟 (ITGSA)
     - 主页：https://gitee.com/itgsa_sharedviewkit/SharedViewDemo
     - 说明：支持一镜到底窗口转场协议的设备端窗口过渡支持库（仅用于受支持设备上作品卡片与详情/查看器之间的连贯转场，不支持的设备自动回退系统原生转场）
-

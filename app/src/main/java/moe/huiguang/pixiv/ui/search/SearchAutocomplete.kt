@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -52,11 +54,13 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.sp
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.button.Button as CouiButton
 import com.itos.coui.button.CouiButtonDefaults
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.icons.CouiIcons
 import com.itos.coui.effect.SpotlightPreset
 import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icon.Icon as CouiIcon
@@ -65,6 +69,8 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import com.itos.coui.menu.CouiMenuItem
+import com.itos.coui.menu.Menu
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -99,7 +105,6 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.ArcLoadingSpinner
 import moe.huiguang.pixiv.design.components.FloatingArcLoadingSpinner
-import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.UserCard
@@ -1084,18 +1089,18 @@ private fun describeDirectIntent(intent: SearchIntent?): String = when (intent) 
  * Interactive multi-tag chip strip shown in headers on multi-tag results pages.
  */
 @Composable
-internal fun MultiTagTokenStrip(
+private fun MultiTagTokenStrip(
     tokens: List<SearchTagToken>,
-    tagScope: Boolean,
+    scope: SearchMode,
     backdrop: CouiBackdrop,
     dark: Boolean,
     colors: CouiPageColors,
     onToggleExclude: (String) -> Unit,
     onRemoveToken: (String) -> Unit,
-    onAddTag: (() -> Unit)? = null,
-    onSubmit: (() -> Unit)? = null,
-    shareTags: Boolean = false,
+    onAddTag: () -> Unit,
+    onChangeScope: (SearchMode) -> Unit,
     modifier: Modifier = Modifier,
+    shareTags: Boolean = false,
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),
@@ -1106,7 +1111,7 @@ internal fun MultiTagTokenStrip(
             key(token.tag.lowercase()) {
                 EditableTagTokenChip(
                     token = token,
-                    tagScope = tagScope,
+                    tagScope = scope.tagScope,
                     modifier = if (shareTags) Modifier.tagMotion(token.tag, editor = false) else Modifier,
                     backdrop = backdrop,
                     dark = dark,
@@ -1116,26 +1121,75 @@ internal fun MultiTagTokenStrip(
                 )
             }
         }
-        if (onAddTag != null) {
-            GlowChip(
-                text = stringResource(R.string.search_multitag_add),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SearchPanelButton(
+                modifier = Modifier.height(32.dp),
                 onClick = onAddTag,
-                whiteMaterial = true,
                 backdrop = backdrop,
                 dark = dark,
-                textColor = colors.accent,
-            )
-        }
-        if (onSubmit != null && tokens.isNotEmpty()) {
-            GlowChip(
-                text = stringResource(R.string.search_multitag_search, tokens.size),
-                selected = true,
-                onClick = onSubmit,
-                backdrop = backdrop,
-                dark = dark,
-            )
+            ) {
+                Text(text = stringResource(R.string.search_multitag_add), kind = CouiTextKind.ItemValue, color = colors.accent, maxLines = 1)
+            }
+            Box {
+                var expanded by remember { mutableStateOf(false) }
+                val scopes = remember { listOf(SearchMode.TAG, SearchMode.EXACT, SearchMode.TITLE, SearchMode.ALL) }
+                SearchPanelButton(Modifier.height(32.dp), backdrop, dark, onClick = { expanded = true }) {
+                    Image(CouiIcons.Outlined.ListFilter, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(colors.accent))
+                    Spacer(Modifier.width(5.dp))
+                    Text(text = stringResource(scope.scopeLabel()), kind = CouiTextKind.ItemValue, color = colors.accent, maxLines = 1)
+                }
+                Menu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    showSelectionCheckmark = true,
+                    offset = DpOffset(0.dp, 4.dp),
+                    items = scopes.mapIndexed { index, mode ->
+                        CouiMenuItem(index, stringResource(mode.scopeLabel()), selected = scope == mode)
+                    },
+                    onItemClick = {
+                        expanded = false
+                        val target = scopes[it.value]
+                        if (target != scope) onChangeScope(target)
+                    },
+                )
+            }
         }
     }
+}
+
+@Composable
+internal fun SearchPanelButton(
+    modifier: Modifier,
+    backdrop: CouiBackdrop,
+    dark: Boolean,
+    onClick: () -> Unit,
+    style: CouiButtonStyle = CouiButtonStyle.Secondary,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val neutral = CouiButtonDefaults.secondaryColors(dark)
+    // With a backdrop only the primary material accepts a custom surface colour.
+    val lightNeutral = !dark && style == CouiButtonStyle.Secondary
+    CouiButton(
+        modifier = modifier,
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        backdrop = backdrop,
+        dark = dark,
+        style = if (lightNeutral) CouiButtonStyle.Primary else style,
+        colors = when {
+            lightNeutral -> neutral.copy(surface = neutral.surface.compositeOver(CouiPageDefaults.themeColors().card))
+            style == CouiButtonStyle.Primary -> CouiButtonDefaults.primaryColors(dark)
+            else -> neutral
+        },
+        content = content,
+    )
 }
 
 @Composable
@@ -1228,7 +1282,8 @@ private fun EditableTagTokenChip(
 @Composable
 internal fun MultiTagHeaderCard(
     query: String,
-    tagScope: Boolean,
+    scope: SearchMode,
+    warning: Boolean,
     currentPage: Boolean,
     backdrop: CouiBackdrop,
     dark: Boolean,
@@ -1236,6 +1291,7 @@ internal fun MultiTagHeaderCard(
     onToggleExclude: (String) -> Unit,
     onRemoveToken: (String) -> Unit,
     onAddTag: () -> Unit,
+    onChangeScope: (SearchMode) -> Unit,
 ) {
     val tokens = remember(query) { MultiTagQuery.parseTokens(query) }
     if (tokens.isEmpty()) return
@@ -1252,13 +1308,14 @@ internal fun MultiTagHeaderCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = stringResource(R.string.search_multitag_header),
+                text = stringResource(
+                    if (!warning && tokens.all { it.excluded }) R.string.search_excluded_discovery else R.string.search_multitag_header,
+                ),
                 kind = CouiTextKind.ItemSummary,
                 color = colors.summary,
             )
             MultiTagTokenStrip(
                 tokens = tokens,
-                tagScope = tagScope,
                 shareTags = currentPage,
                 backdrop = backdrop,
                 dark = dark,
@@ -1266,6 +1323,8 @@ internal fun MultiTagHeaderCard(
                 onToggleExclude = onToggleExclude,
                 onRemoveToken = onRemoveToken,
                 onAddTag = onAddTag,
+                onChangeScope = onChangeScope,
+                scope = scope,
             )
         }
     }

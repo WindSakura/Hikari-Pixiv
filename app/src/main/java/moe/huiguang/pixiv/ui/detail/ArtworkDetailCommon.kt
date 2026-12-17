@@ -2,6 +2,7 @@
 
 package moe.huiguang.pixiv.ui.detail
 
+import moe.huiguang.pixiv.design.components.movingHeader
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -1588,7 +1589,7 @@ private fun DetailTopBar(
     )
     var menuExpanded by remember { mutableStateOf(false) }
     TopAppBarSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.movingHeader().fillMaxWidth(),
         backdrop = backdrop,
         backgroundAlpha = 1f,
         gradientColor = backgroundColor,

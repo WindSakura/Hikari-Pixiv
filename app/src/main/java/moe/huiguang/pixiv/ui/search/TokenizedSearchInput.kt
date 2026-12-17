@@ -1867,14 +1867,18 @@ internal fun FloatingMultiTagBubbleBar(
 
 internal val AnyTagColor = Color(0xFF198754)
 
+internal fun SearchMode.scopeLabel() = when (this) {
+    SearchMode.TAG -> R.string.search_scope_partial
+    SearchMode.EXACT -> R.string.search_scope_exact
+    SearchMode.ALL -> R.string.search_scope_all
+    else -> R.string.search_scope_title
+}
+
 @Composable
-private fun SearchScopeChip(scope: SearchMode, backdrop: CouiBackdrop, dark: Boolean, onClick: () -> Unit) {
-    val label = when (scope) {
-        SearchMode.TAG -> R.string.search_scope_partial
-        SearchMode.EXACT -> R.string.search_scope_exact
-        SearchMode.ALL -> R.string.search_scope_all
-        else -> R.string.search_scope_title
-    }
+private fun SearchScopeChip(
+    scope: SearchMode, backdrop: CouiBackdrop, dark: Boolean,
+    onClick: () -> Unit,
+) {
     GlowSurface(
         backdrop = backdrop,
         dark = dark,
@@ -1894,7 +1898,7 @@ private fun SearchScopeChip(scope: SearchMode, backdrop: CouiBackdrop, dark: Boo
         ) {
             val tint = CouiPageDefaults.themeColors().accent
             Image(CouiIcons.Outlined.ListFilter, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(tint))
-            Text(text = stringResource(label), kind = CouiTextKind.ItemSummary, color = tint, maxLines = 1)
+            Text(text = stringResource(scope.scopeLabel()), kind = CouiTextKind.ItemSummary, color = tint, maxLines = 1)
         }
     }
 }

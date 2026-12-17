@@ -1,5 +1,6 @@
 package moe.huiguang.pixiv.ui.common
 
+import moe.huiguang.pixiv.design.components.movingHeader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -87,7 +88,7 @@ fun SecondaryTopBar(
     val colors = CouiPageDefaults.themeColors()
     val dark = CouiTheme.isDark
     TopAppBarSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.movingHeader().fillMaxWidth(),
         backdrop = backdrop,
         backgroundAlpha = 1f,
         gradientColor = colors.background,

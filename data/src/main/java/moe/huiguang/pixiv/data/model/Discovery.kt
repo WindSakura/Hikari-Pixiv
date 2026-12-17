@@ -263,14 +263,23 @@ enum class SearchDateRange {
     }
 }
 
+/** Remaining candidates from the same Web page. An empty list resumes at the next page. */
+data class BookmarkContinuation(
+    val candidates: List<SearchItem>,
+    val hasMorePages: Boolean,
+)
+
 /** Result of a single independent search stream page (artworks or novels). */
 data class SearchStreamPage(
     val items: List<SearchItem>,
-    /** True when upstream still has more pages regardless of client-side filtering. */
+    /** True when this stream still has candidates or upstream pages to check. */
     val hasMore: Boolean,
     val nextPage: Int,
     /** Raw item count returned by the endpoint before client-side category/rating/AI/bookmark filtering. */
     val rawCount: Int = items.size,
+    val bookmarkContinuation: BookmarkContinuation? = null,
+    /** Excludes works discarded solely because they belong to another tab. */
+    val filteredByConditions: Boolean = rawCount > items.size,
 )
 
 /** Autocomplete tag candidate returned by Pixiv search suggestions. */
