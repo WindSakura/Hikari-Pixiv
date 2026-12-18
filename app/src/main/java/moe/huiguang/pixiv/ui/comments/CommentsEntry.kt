@@ -1,0 +1,284 @@
+package moe.huiguang.pixiv.ui.comments
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import coil3.compose.AsyncImage
+import com.itos.coui.effect.couiButtonFeedback
+import com.itos.coui.icon.Icon
+import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
+import com.itos.coui.theme.CouiTheme
+import java.text.NumberFormat
+import kotlinx.coroutines.CancellationException
+import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.data.model.PixivComment
+import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.PixivException
+import moe.huiguang.pixiv.design.components.NextChevron
+import moe.huiguang.pixiv.design.components.RetryableImage
+import moe.huiguang.pixiv.design.components.controlSource
+import moe.huiguang.pixiv.design.components.rememberControlAnchor
+import moe.huiguang.pixiv.design.components.withMotion
+import moe.huiguang.pixiv.design.icons.LucideThin
+import moe.huiguang.pixiv.design.shape.CachedCouiShape
+
+private val EntryActionShape = CachedCouiShape(12.dp, 3f)
+private val PreviewStampShape = CachedCouiShape(10.dp, 3f)
+
+/** Owned by the detail page, so scrolling the lazy card out of view does not refetch it. */
+internal class CommentPreview(signedIn: Boolean) {
+    var request by mutableIntStateOf(0)
+    var refreshOnReturn = false
+    var first by mutableStateOf<PixivComment?>(null)
+    var total by mutableStateOf<Int?>(null)
+    var hint by mutableStateOf<Int?>(if (signedIn) R.string.search_loading else R.string.comments_login)
+    var emojiMap by mutableStateOf<Map<String, String>>(emptyMap())
+}
+
+@Composable
+internal fun rememberCommentPreview(
+    api: PixivApi,
+    workId: String,
+    novel: Boolean,
+    account: String?,
+): CommentPreview {
+    val preview = remember(api, workId, novel, account) { CommentPreview(account != null) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (preview.refreshOnReturn) {
+            preview.refreshOnReturn = false
+            preview.request++
+        }
+    }
+    LaunchedEffect(preview, preview.request) {
+        if (account == null || preview.request == 0) return@LaunchedEffect
+        try {
+            val page = api.comments(workId, novel)
+            preview.first = page.comments.firstOrNull()
+            preview.total = page.total?.takeIf { it > 0 || preview.first == null }
+            preview.hint = when {
+                preview.first != null -> null
+                page.nextCursor != null || (page.total ?: 0) > 0 -> R.string.preview_unavailable
+                else -> R.string.preview_empty
+            }
+            if (preview.emojiMap.isEmpty()) {
+                val loaded = runCatching { api.commentEmojis() }.getOrDefault(emptyList())
+                if (loaded.isNotEmpty()) preview.emojiMap = loaded.asSlugMap()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            preview.first = null
+            preview.total = null
+            preview.hint = if ((e as? PixivException)?.code == 401) R.string.comments_login else R.string.preview_unavailable
+        }
+    }
+    return preview
+}
+
+@Composable
+internal fun CommentsEntry(
+    preview: CommentPreview,
+    onOpenComments: (replyId: String?, focus: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    workId: String = "",
+) {
+    LaunchedEffect(preview) { if (preview.request == 0) preview.request++ }
+    val haptics = LocalHapticFeedback.current
+    val dark = CouiTheme.isDark
+    val colors = CouiPageDefaults.themeColors()
+    val first = preview.first
+    val total = preview.total
+    val empty = preview.hint == R.string.preview_empty
+    val formattedCount = remember(total) { total?.let { NumberFormat.getIntegerInstance().format(it) } }
+    val buttonAnchor = rememberControlAnchor("comments-entry-$workId", 12.dp)
+    val rowAnchor = rememberControlAnchor("comments-preview-$workId", 12.dp)
+    fun open(replyId: String?, focus: Boolean) {
+        preview.refreshOnReturn = true
+        onOpenComments(replyId, focus)
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(CouiPageDefaults.shape)
+            .background(colors.card)
+            .padding(CouiPageDefaults.rowPadding),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(if (first == null) R.string.preview_title else R.string.preview_latest),
+                kind = CouiTextKind.ItemTitle,
+                color = colors.title,
+            )
+            if (first != null && formattedCount != null) {
+                Text(
+                    text = "($formattedCount)",
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.summary,
+                )
+            }
+        }
+        if (first != null) {
+            PreviewRow(
+                comment = first,
+                emojiMap = preview.emojiMap,
+                modifier = Modifier.controlSource(rowAnchor, colors.card),
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    rowAnchor.withMotion { open(null, false) }
+                },
+            )
+        } else {
+            preview.hint?.let {
+                Text(text = stringResource(it), kind = CouiTextKind.ItemSummary, color = colors.summary)
+            }
+        }
+        val buttonInteraction = remember { MutableInteractionSource() }
+        val actionBg = if (dark) colors.title.copy(alpha = 0.09f) else colors.background
+        val actionSourceBg = if (dark) androidx.compose.ui.graphics.Color(0xFF28282A) else colors.background
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 36.dp)
+                .controlSource(buttonAnchor, actionSourceBg)
+                .clip(EntryActionShape)
+                .background(actionBg)
+                .couiButtonFeedback(dark, buttonInteraction)
+                .clickable(buttonInteraction, indication = null, role = Role.Button) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    buttonAnchor.withMotion { open(null, empty) }
+                }
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = if (empty) CouiIcons.Outlined.Pen else LucideThin.MessageCircle,
+                contentDescription = null,
+                tint = colors.summary,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = when {
+                    empty -> stringResource(R.string.preview_write)
+                    first == null || total == null -> stringResource(R.string.preview_view)
+                    else -> pluralStringResource(R.plurals.preview_view_count, total, total)
+                },
+                kind = CouiTextKind.ItemSummary,
+                color = if (empty) colors.summary else colors.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(4.dp))
+            NextChevron()
+        }
+    }
+}
+
+@Composable
+private fun PreviewRow(
+    comment: PixivComment,
+    emojiMap: Map<String, String>,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val dark = CouiTheme.isDark
+    val colors = CouiPageDefaults.themeColors()
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(EntryActionShape)
+            .couiButtonFeedback(dark, interaction, list = true)
+            .clickable(interaction, indication = null, onClick = onClick)
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AsyncImage(
+            model = comment.user.avatarUrl.ifBlank { null },
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(colors.background),
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = comment.user.name.ifBlank { stringResource(R.string.unknown_author) },
+                    modifier = Modifier.weight(1f, fill = false),
+                    kind = CouiTextKind.Search,
+                    color = colors.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (comment.date.isNotBlank()) {
+                    Text(
+                        text = commentDate(comment.date),
+                        kind = CouiTextKind.GroupFooter,
+                        color = colors.summary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (comment.text.isNotBlank()) {
+                CommentBodyText(
+                    text = comment.text,
+                    emojiMap = emojiMap,
+                    color = colors.title.copy(alpha = 0.86f),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (comment.stampUrl.isNotBlank()) {
+                RetryableImage(
+                    url = comment.stampUrl,
+                    contentDescription = stringResource(R.string.comments_stamp),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(68.dp).clip(PreviewStampShape),
+                )
+            } else if (comment.stampId != null) {
+                Text(text = stringResource(R.string.comments_stamp), kind = CouiTextKind.ItemSummary, color = colors.summary)
+            }
+        }
+    }
+}

@@ -85,12 +85,12 @@ internal fun Modifier.cardCapture(
         onDispose { anchor.cardCapture = null }
     }
     return drawWithContent {
-        val frame = capture.request
-        if (frame == null || frame.drawn.isCompleted) {
-            drawContent()
-        } else {
+        // The export layer can be released before the render thread presents this frame.
+        // Keep the visible card independent of it, even if capture is cancelled mid-press.
+        drawContent()
+        val frame = capture.request ?: return@drawWithContent
+        if (!frame.drawn.isCompleted) {
             frame.layer.record { this@drawWithContent.drawContent() }
-            drawLayer(frame.layer)
             frame.drawn.complete(Unit)
         }
     }

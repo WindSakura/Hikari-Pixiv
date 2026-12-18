@@ -40,6 +40,7 @@ import moe.huiguang.pixiv.data.store.ReadingStore
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.data.store.SharedPreferencesStore
 import java.util.concurrent.ConcurrentHashMap
+import moe.huiguang.pixiv.nav.PendingCover
 import moe.huiguang.pixiv.notifications.DownloadForegroundWorker
 import moe.huiguang.pixiv.notifications.HikariNotificationManager
 import moe.huiguang.pixiv.notifications.PixivNotificationPollWorker
@@ -87,6 +88,7 @@ class AppContainer(context: Context) {
 
     /** Recently opened works, so detail ↔ viewer transitions never refetch. */
     val artworkCache: ArtworkCache = ArtworkCache()
+    internal val pendingCover = PendingCover<MemoryCache.Key>()
 
     /** Cached profile card for the signed-in account. */
     val selfProfileCache: SelfProfileCache = SelfProfileCache()
@@ -304,6 +306,7 @@ class AppContainer(context: Context) {
         api.clearSeriesCache()
         selfProfileCache.clear()
         bookmarksCache.clear()
+        pendingCover.clear()
         artworkCache.clear()
         novelCache.clear()
         searchCache.clear()
@@ -322,6 +325,7 @@ class AppContainer(context: Context) {
         api.clearPaginationCaches()
         selfProfileCache.clear()
         bookmarksCache.clear()
+        pendingCover.clear()
         artworkCache.clear()
         novelCache.clear()
         searchCache.clear()
@@ -373,6 +377,7 @@ class AppContainer(context: Context) {
         api.clearPaginationCaches()
         selfProfileCache.clear()
         bookmarksCache.clear()
+        pendingCover.clear()
         artworkCache.clear()
         novelCache.clear()
         searchCache.clear()

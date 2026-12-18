@@ -69,6 +69,7 @@ private val DEV_MOCK_PAGES = listOf(
     DevMockPageSpec("bookmarks", R.string.dev_page_bookmarks, R.string.dev_page_bookmarks_desc),
     DevMockPageSpec("author", R.string.dev_page_author, R.string.dev_page_author_desc),
     DevMockPageSpec("detail", R.string.dev_page_detail, R.string.dev_page_detail_desc),
+    DevMockPageSpec("comments", R.string.dev_page_comments, R.string.dev_page_comments_desc),
     DevMockPageSpec("search_results", R.string.dev_page_search_results, R.string.dev_page_search_results_desc),
     DevMockPageSpec("tag", R.string.dev_page_tag, R.string.dev_page_tag_desc),
 )

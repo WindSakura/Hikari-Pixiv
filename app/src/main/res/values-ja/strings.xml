@@ -403,7 +403,7 @@
     <string name="license_notes_expand">展開</string>
     <string name="license_notes_collapse">折りたたむ</string>
     <string name="license_hikari_notes">Hikari 独自のソースコードは Mozilla Public License 2.0（MPL-2.0）のもと GitHub（silorny/Hikari-Pixiv、Copyright (c) 2026 silorny and Hikari Contributors）にて公開されています。アプリアイコン（ic_launcher_foreground_art.png を含む）および専用グラフィック素材の著作権はプロジェクト作者（Copyright (c) 2026 silorny）に帰属し、すべての権利が留保されており、コード部分の MPL-2.0 再配布対象外です。</string>
-    <string name="license_coui_notes">COUI-Kit（coui および coui-icons 17.0.1）の独自ソースコードは Mozilla Public License 2.0（MPL-2.0）が適用され、MPL-2.0 第 3.2(a) 条に基づき上記 GitHub リポジトリより入手可能です。含まれる一部 Skia シャドウ演算には BSD-3-Clause、AndroidX 検索ベクターアイコン（Copyright 2025 The Android Open Source Project）には Apache License 2.0 が適用され、参照システムベクターおよび画像アセットの権利は OPPO / HeyTap / Android の原権利者に帰属します。</string>
+    <string name="license_coui_notes">COUI-Kit（coui および coui-icons 17.0.2-alpha2）の独自ソースコードは Mozilla Public License 2.0（MPL-2.0）が適用され、MPL-2.0 第 3.2(a) 条に基づき上記 GitHub リポジトリより入手可能です。含まれる一部 Skia シャドウ演算には BSD-3-Clause、AndroidX 検索ベクターアイコン（Copyright 2025 The Android Open Source Project）には Apache License 2.0 が適用され、参照システムベクターおよび画像アセットの権利は OPPO / HeyTap / Android の原権利者に帰属します。</string>
     <string name="license_view_bsd_text">Skia BSD-3-Clause 原文を表示</string>
     <string name="license_view_coui_notice">COUI-Kit NOTICE 原文を表示</string>
     <string name="about_ack_intro">Hikari の開発を支えてくださっている以下のオープンソースプロジェクト・クリエイター・コミュニティの皆様に心より感謝申し上げます：</string>
@@ -588,6 +588,7 @@
     <string name="dev_page_bookmarks">ブックマーク画面</string>
     <string name="dev_page_author">作者詳細画面</string>
     <string name="dev_page_detail">作品詳細画面</string>
+    <string name="dev_page_comments">コメント一覧</string>
     <string name="dev_page_search_results">検索結果画面</string>
     <string name="dev_page_tag">タグ画面</string>
     <string name="dev_page_onboarding_desc">起動時プライバシー声明（76dp アイコン＋2 ボタン）</string>
@@ -599,6 +600,7 @@
     <string name="dev_page_bookmarks_desc">公開 / 非公開ブックマーク + ボトムバートップ戻る</string>
     <string name="dev_page_author_desc">アプリアイコン + 作者名 + 各種外部リンクボタン</string>
     <string name="dev_page_detail_desc">複数ページプレビュー + R-18G / R-18 / AI カラーバッジ</string>
+    <string name="dev_page_comments_desc">作者バッジ / ネスト返信 / 絵文字・スタンプパネル</string>
     <string name="dev_page_search_results_desc">キーワード作品グリッド / ユーザー検索結果</string>
     <string name="dev_page_tag_desc">イラスト / マンガ / 小説 / ユーザー 4 タブボトムバー</string>
     <string name="dev_exit_mode">開発者モードを終了</string>
@@ -635,7 +637,7 @@
     <string name="dev_mock_tag_sky">青空</string>
     <string name="dev_mock_tag_fantasy">ファンタジー</string>
     <string name="dev_mock_tag_light">光と影の練習</string>
-    <string name="update_current_release_notes">Hikari v0.3.3 リリースノート\n✨ 新機能\n• 検索結果 4 タブ化とインライン検索バー：検索結果を「イラスト / マンガ / 小説 / 作者」の 4 タブに統合し（横画面トップバー切替、縦画面ボトムバー切替とダブルタップ先頭移動に対応）、読み込み状態とスクロール位置を個別に保持します。結果画面上部の検索バーを展開して検索語やタグ組み合わせをその場で編集できるようになりました。\n• 複数タグ検索とタグバブル入力：スペース入力で自動的に #タグ バブルを作成し、2 段階の確認で誤削除を防ぎます。複数タグ選択時は検索バー下部に選択中タグバーを展開し、タップで除外（-）の切替や削除が行え、結果画面ヘッダーでも同様に操作できます。\n• スマート検索候補とダイレクトオープン：キーワード入力中に一致する作者（代表作付き）や作品をリアルタイム提案し、お気に入り・人気・履歴・Pixiv タグ候補（カバー画像・作品数付き）を + ボタンで複数タグへ直接追加できます。各種 Pixiv リンクや Pixivision 特集リンクの直接認識にも対応しました。\n• 検索の並び替えと絞り込み拡充：人気順（非プレミアムでもプレビュー可）、ブックマーク数フィルター（100+〜10000+）、AI 作品フィルター（AI のみ / AI を除外）、期間指定（過去1週間 / 1か月 / 1年）、現在の結果の更新を追加しました。絞り込みで件数が少ない場合は自動で次ページを読み込み、リセット入口も備えています。\n• アバター・背景画像のフルスクリーン表示：「マイページ」や「作者詳細」でアイコンや背景カバー画像をタップするとフルスクリーン表示が開き、拡大や原画保存ができます。\n\n🔧 改善と修正\n• 検索の高速化と表示品質向上：タグ検索でのブックマーク数絞り込み時の検索速度とヒット効率を大幅に向上しました。人気タグのカバー画質を一覧画質設定に連動させ、カード・リスト・候補・読み込み画面のローディング表示を滑らかなリングアニメーションに統一しました。\n• 検索操作とアニメーションの洗練：検索バーの展開・折りたたみおよびカプセル切り替えのアニメーションを滑らかに整え、戻る操作や閉じるボタンで元の検索語へ戻せるようになりました。\n• セキュリティと細部の調整：アカウント認証用 Cookie の送信先ホスト制限を強化し、最後のアカウント削除時にも端末内の残存セッションキャッシュを確実に消去するようにしました。あわせてボタンや進捗バーの文字折り返しと視認性を改善しています。</string>
+    <string name="update_current_release_notes">Hikari v0.3.6 リリースノート\n✨ 新機能\n• 作品コメントとコメント一覧画面：イラスト・マンガ・小説の詳細画面に最新コメントのプレビューカードと一覧への入口を追加し、ページング閲覧、作者バッジ表示、アイコンからの作者プロフィール遷移、手動更新に対応しました。\n• ネストされた返信スレッド表示：コメントへの返信を手動で展開・折りたたみでき、ツリー状のガイドライン、返信先表示、返信の追加読み込みに対応しました。\n• コメントの投稿・返信・削除機能：新規投稿や特定コメント・スレッドへの返信に対応し、pixiv 公式絵文字・スタンプ選択パネル、キーボードとの滑らかな切り替え、再送確認および削除確認を備えています。\n\n🐛 不具合修正\n• 詳細画面のプレビューと画面遷移を改善：作品一覧から開く際にサムネイルを即時プレビューとして維持し、詳細画面のタグ・作者の他作品・コメント画面の遷移（予測型戻るジェスチャー対応）を滑らかにしました。</string>
     <string name="process_text_open_with_huiguang">Hikari で開く</string>
     <string name="external_link_resolving">リンクを解析中…</string>
     <string name="external_link_unsupported">対応する Pixiv リンクまたは ID が見つかりません</string>

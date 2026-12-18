@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -110,9 +112,14 @@ import moe.huiguang.pixiv.design.components.StatValue
 import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.captureBeforePress
 import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.rememberControlAnchor
 import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.nav.rememberDetailPreview
+import moe.huiguang.pixiv.ui.comments.CommentsEntry
+import moe.huiguang.pixiv.ui.comments.rememberCommentPreview
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.IntroCard
 import moe.huiguang.pixiv.ui.common.LinkedWorksSection
@@ -142,6 +149,7 @@ fun NovelDetailScreen(
     engagement: EngagementRepository,
     onBack: () -> Unit,
     onStartReading: () -> Unit,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
@@ -168,6 +176,7 @@ fun NovelDetailScreen(
 
     val cached = remember(novelId) { cache.get(novelId) }
     var novel by remember(novelId) { mutableStateOf(cached) }
+    val preview = rememberDetailPreview()
     var loading by remember { mutableStateOf(cached == null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
@@ -467,6 +476,14 @@ fun NovelDetailScreen(
                 Spacer(Modifier.height(statusTop + 52.dp + 8.dp))
 
                 if (current == null && loading) {
+                    if (preview != null) {
+                        CenteredReadableBox(maxWidth = AdaptiveTokens.ReadableMaxWidth) {
+                            Image(
+                                painter = preview, contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp).novelCover(),
+                            )
+                        }
+                    }
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -500,6 +517,7 @@ fun NovelDetailScreen(
                 } else {
                     NovelDetailContent(
                         novel = current,
+                        preview = preview,
                         avatar = avatar,
                         colors = colors,
                         backdrop = staticBackdrop,
@@ -510,6 +528,8 @@ fun NovelDetailScreen(
                         onToggleFollow = { toggleFollow() },
                         onFollowLongClick = { openFollowVisibilityPicker() },
                         collapseProgress = { collapseProgress },
+                        commentAccount = settingsState.session?.takeIf { it.isOAuth }?.userId,
+                        onOpenComments = onOpenComments,
                         onOpenAuthor = onOpenAuthor,
                         onOpenSeries = onOpenSeries,
                         onOpenLinked = onOpenLinked,
@@ -819,9 +839,12 @@ private fun NovelTopBar(
     }
 }
 
+private fun Modifier.novelCover(): Modifier = width(120.dp).height(170.dp).clip(CouiShape(16.dp, 3f))
+
 @Composable
 private fun NovelDetailContent(
     novel: NovelDetail,
+    preview: Painter?,
     avatar: String?,
     colors: CouiPageColors,
     backdrop: CouiBackdrop,
@@ -832,6 +855,8 @@ private fun NovelDetailContent(
     onToggleFollow: () -> Unit,
     onFollowLongClick: () -> Unit,
     collapseProgress: () -> Float,
+    commentAccount: String?,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
@@ -854,13 +879,10 @@ private fun NovelDetailContent(
         Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
             AsyncImage(
                 model = novel.coverUrl,
+                placeholder = preview,
                 contentDescription = novel.title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .width(120.dp)
-                    .height(170.dp)
-                    .clip(CouiShape(16.dp, 3f))
-                    .background(colors.card),
+                modifier = Modifier.novelCover().background(colors.card),
             )
             Spacer(Modifier.width(16.dp))
             Box(Modifier.weight(1f)) {
@@ -1020,20 +1042,37 @@ private fun NovelDetailContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 tagChips.forEach { chip ->
-                    val tintPair = chip.badgeKind?.let {
-                        moe.huiguang.pixiv.design.components.contentTagColors(it, CouiTheme.isDark)
+                    androidx.compose.runtime.key(chip.label, chip.searchTag) {
+                        val tintPair = chip.badgeKind?.let {
+                            moe.huiguang.pixiv.design.components.contentTagColors(it, CouiTheme.isDark)
+                        }
+                        val chipAnchor = rememberControlAnchor(chip.label to chip.searchTag, 20.dp)
+                        TagButton(
+                            modifier = Modifier
+                                .artworkSource(chipAnchor)
+                                .captureBeforePress(chipAnchor),
+                            text = chip.label,
+                            onClick = { chipAnchor.withMotion { onSearchTag(chip.searchTag) } },
+                            onLongClick = { onToggleBlockTag(chip.searchTag) },
+                            backdrop = backdrop,
+                            colored = tintPair?.first,
+                            textColor = tintPair?.second,
+                        )
                     }
-                    TagButton(
-                        text = chip.label,
-                        onClick = { onSearchTag(chip.searchTag) },
-                        onLongClick = { onToggleBlockTag(chip.searchTag) },
-                        backdrop = backdrop,
-                        colored = tintPair?.first,
-                        textColor = tintPair?.second,
-                    )
                 }
             }
         }
+        CommentsEntry(
+            preview = rememberCommentPreview(
+                api,
+                novel.id,
+                novel = true,
+                account = commentAccount,
+            ),
+            onOpenComments = { id, focus -> onOpenComments(id, focus, novel.userId) },
+            modifier = Modifier.padding(horizontal = 20.dp).padding(top = 18.dp),
+            workId = novel.id,
+        )
         }
     }
 }

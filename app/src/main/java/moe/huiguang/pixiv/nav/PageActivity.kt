@@ -4,7 +4,9 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
+import coil3.memory.MemoryCache
 import moe.huiguang.pixiv.App
 import moe.huiguang.pixiv.HikariActivity
 import moe.huiguang.pixiv.ui.PageContent
@@ -20,6 +22,8 @@ import moe.huiguang.pixiv.ui.PageContent
 class PageActivity : HikariActivity() {
 
     private var route: Route? = null
+    internal var coverPreviewKey: MemoryCache.Key? = null
+        private set
     internal var visibleViewerPage: Int? = null
         private set
 
@@ -43,6 +47,7 @@ class PageActivity : HikariActivity() {
             return
         }
         route = decoded
+        coverPreviewKey = (application as App).container.pendingCover.take(decoded, SystemClock.elapsedRealtime())
         super.onCreate(savedInstanceState)
     }
 

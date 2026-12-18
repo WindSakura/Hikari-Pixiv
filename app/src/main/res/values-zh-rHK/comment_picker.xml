@@ -1,0 +1,15 @@
+<resources>
+    <string name="comments_emoji">表情符號</string>
+    <string name="comments_keyboard">鍵盤</string>
+    <string name="comments_picker_title">表情</string>
+    <string name="comments_tab_emoji">繪文字</string>
+    <string name="comments_tab_stamps">表情貼圖</string>
+    <string name="comments_emojis_failed">無法載入表情</string>
+    <string name="comments_emojis_empty">暫無可用表情</string>
+    <string name="comments_clear_stamp">移除貼圖</string>
+    <string name="comments_stamp_number">貼圖 %1$d</string>
+    <string name="comments_stamps_failed">無法載入貼圖</string>
+    <string name="comments_stamps_empty">暫無可用貼圖</string>
+    <string name="comments_text_blocks_stamp">已有文字內容，無法新增表情貼圖</string>
+    <string name="comments_stamp_blocks_text">已選擇表情貼圖，移除後才可輸入文字或表情</string>
+</resources>

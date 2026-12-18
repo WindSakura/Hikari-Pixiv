@@ -402,7 +402,7 @@
     <string name="license_notes_expand">展開</string>
     <string name="license_notes_collapse">收起</string>
     <string name="license_hikari_notes">Hikari 自有原始碼依據 Mozilla Public License 2.0（MPL-2.0）開源發佈於 GitHub（silorny/Hikari-Pixiv，Copyright (c) 2026 silorny and Hikari Contributors）。應用程式啟動圖示（含 ic_launcher_foreground_art.png）及專案專屬美術素材版權歸專案作者（Copyright (c) 2026 silorny）所有，保留全部權利，不適用程式碼區的 MPL-2.0 再分發授權。</string>
-    <string name="license_coui_notes">COUI-Kit（coui 與 coui-icons 17.0.1）自有原始碼適用 Mozilla Public License 2.0（MPL-2.0），依據 MPL-2.0 第 3.2(a) 條可透過上述 GitHub 倉庫取得對應版本原始碼。其內部包含的部分 Skia 陰影幾何演算法適用 BSD-3-Clause 許可，AndroidX 搜尋向量圖示（Copyright 2025 The Android Open Source Project）適用 Apache License 2.0；其餘參考系統向量與圖像素材保留 OPPO / HeyTap / Android 原權利人權利，不因 MPL-2.0 而改變其原有許可歸屬。</string>
+    <string name="license_coui_notes">COUI-Kit（coui 與 coui-icons 17.0.2-alpha2）自有原始碼適用 Mozilla Public License 2.0（MPL-2.0），依據 MPL-2.0 第 3.2(a) 條可透過上述 GitHub 倉庫取得對應版本原始碼。其內部包含的部分 Skia 陰影幾何演算法適用 BSD-3-Clause 許可，AndroidX 搜尋向量圖示（Copyright 2025 The Android Open Source Project）適用 Apache License 2.0；其餘參考系統向量與圖像素材保留 OPPO / HeyTap / Android 原權利人權利，不因 MPL-2.0 而改變其原有許可歸屬。</string>
     <string name="license_view_bsd_text">查看 Skia BSD-3-Clause 原文</string>
     <string name="license_view_coui_notice">查看 COUI-Kit NOTICE 原文</string>
     <string name="about_ack_intro">感謝以下開源專案、創作者與社群為「繪光」提供的技術基石與支援：</string>
@@ -587,6 +587,7 @@
     <string name="dev_page_bookmarks">收藏頁</string>
     <string name="dev_page_author">作者詳情頁</string>
     <string name="dev_page_detail">作品詳情頁</string>
+    <string name="dev_page_comments">評論區頁</string>
     <string name="dev_page_search_results">搜尋結果頁</string>
     <string name="dev_page_tag">標籤頁</string>
     <string name="dev_page_onboarding_desc">啟動隱私聲明（76dp 應用圖示與雙按鈕）</string>
@@ -598,6 +599,7 @@
     <string name="dev_page_bookmarks_desc">公開 / 非公開收藏 + 底欄快速回頂</string>
     <string name="dev_page_author_desc">應用圖示 + 應用名稱 + 全平台多彩外鏈按鈕</string>
     <string name="dev_page_detail_desc">多頁預覽 + R-18G / R-18 / AI 彩色前置標籤</string>
+    <string name="dev_page_comments_desc">作者徽章 / 樓中樓回覆 / 表情與貼圖彈窗</string>
     <string name="dev_page_search_results_desc">關鍵字作品瀑布流 / 作者搜尋結果</string>
     <string name="dev_page_tag_desc">插畫 / 漫畫 / 小說 / 作者四欄切換底欄</string>
     <string name="dev_exit_mode">退出開發者模式</string>
@@ -634,7 +636,7 @@
     <string name="dev_mock_tag_sky">青空</string>
     <string name="dev_mock_tag_fantasy">幻想</string>
     <string name="dev_mock_tag_light">光影練習</string>
-    <string name="update_current_release_notes">繪光 v0.3.3 更新說明\n✨ 新增功能\n• 搜尋結果四分區與行內搜尋欄：搜尋結果頁統一為「插畫 / 漫畫 / 小說 / 作者」四個分區（橫向螢幕可於頂欄切換，直向螢幕支援底部導覽列切換與雙擊回頂），各自保留獨立載入與捲動位置；結果頁頂部新增可展開搜尋框，無須返回即可修改搜尋詞或切換標籤組合。\n• 多標籤組合與氣泡輸入：支援以 #標籤 氣泡自由組合多個標籤，輸入空白鍵自動產生氣泡，按退格鍵先高亮提示再刪除；多標籤時於搜尋框下方展開已選標籤浮層，支援點擊切換包含或排除（-）及單獨移除，結果頁頂部同步提供多標籤管理卡片。\n• 智慧聯想與連結直達：輸入關鍵詞時即時聯想符合的 Pixiv 作者（含近期代表作）與相關作品，同時聯想收藏標籤、熱門標籤、歷史搜尋與 Pixiv 標籤（附封面與作品數量），點擊 + 可加入多標籤篩選；搜尋框支援直接辨識並開啟插畫/漫畫/小說、標籤、作者、收藏、系列及 Pixivision 特輯連結。\n• 更豐富的搜尋排序與篩選：右上角選單新增熱門排序（無會員亦可預覽熱門結果）、收藏數篩選（100+ 至 10000+）、AI 作品篩選（僅 AI / 過濾 AI）、時間範圍（最近一週 / 一月 / 一年）及重新整理目前結果；結果被隱藏時支援自動向後載入並提供重設篩選入口。\n• 頭像與背景大圖預覽：於「我的」與「作者詳情」頁點擊使用者頭像或背景封面圖即可全螢幕檢視，支援縮放與儲存原圖。\n\n🔧 優化與改進\n• 搜尋效率與視覺體驗：標籤搜尋啟用收藏數篩選時顯著提升檢索速度與命中效率；推薦標籤封面跟隨清單畫質設定載入，並於清單、卡片與載入畫面中統一使用環形載入指示。\n• 搜尋互動與動效打磨：搜尋欄展開、收起及模式切換動畫更加流暢跟手，支援透過返回鍵或關閉按鈕收起並還原目前搜尋詞。\n• 安全與細節優化：進一步收緊帳號憑證允許網域範圍，並於移除最後一個已登入帳號時徹底清理本機殘留工作階段快取；優化按鈕與進度條的換行及對比度表現。</string>
+    <string name="update_current_release_notes">繪光 v0.3.6 更新說明\n✨ 新增功能\n• 作品留言預覽與全部留言頁：插畫、漫畫與小說詳情頁新增最新留言預覽卡與全部留言入口；全部留言頁支援分頁瀏覽、作者徽章標示、頭像跳轉作者主頁及右上角手動重新整理。\n• 樓中樓回覆展示：支援手動展開或收起留言下的多級回覆、顯示回覆對象與層級引導線，並支援分頁載入更多回覆。\n• 發表、回覆與刪除留言：支援發表留言及回覆指定評論或樓中樓，整合 Pixiv 官方繪文字與表情貼圖選擇面板，支援鍵盤與表情面板平滑切換、傳送異常防重複確認及刪除確認。\n\n🐛 Bug 修復\n• 優化詳情頁瀏覽與轉場體驗：點擊作品進入詳情時保留清單縮圖作為即時預覽，並為標籤按鈕、作者其他作品及進出留言頁補充連貫轉場與預測性返回動效。</string>
     <string name="process_text_open_with_huiguang">用繪光開啟</string>
     <string name="external_link_resolving">正在解析連結…</string>
     <string name="external_link_unsupported">未識別到支援的 Pixiv 連結或 ID</string>

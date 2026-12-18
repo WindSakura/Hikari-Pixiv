@@ -10,6 +10,7 @@ import android.content.res.Resources
 import android.widget.Toast
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -67,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -140,13 +142,16 @@ import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.ContentBadgeRow
 import moe.huiguang.pixiv.design.components.DetailActionBar
 import moe.huiguang.pixiv.design.components.DetailActionItem
+import moe.huiguang.pixiv.design.components.DetailContentMaxWidth
 import moe.huiguang.pixiv.design.components.DetailSkeleton
+import moe.huiguang.pixiv.design.components.detailCoverHeight
 import moe.huiguang.pixiv.design.components.FollowChip
 import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.artworkSource
 import moe.huiguang.pixiv.design.components.captureBeforePress
+import moe.huiguang.pixiv.design.components.cardCapture
 import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
 import moe.huiguang.pixiv.design.components.ArtworkAnchor
 import moe.huiguang.pixiv.design.components.CoverImage
@@ -171,6 +176,9 @@ import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
+import moe.huiguang.pixiv.nav.rememberDetailPreview
+import moe.huiguang.pixiv.ui.comments.CommentsEntry
+import moe.huiguang.pixiv.ui.comments.rememberCommentPreview
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.IntroCard
 import moe.huiguang.pixiv.ui.common.LinkedWorksSection
@@ -671,7 +679,7 @@ fun rememberArtworkDetailController(
  *
  * Order follows the agreed reading flow: cover -> type/PID -> author -> compact stats ->
  * caption -> optional type-specific extras -> series/linked works -> tags ->
- * author's other works -> related waterfall.
+ * author's other works -> comment preview -> related waterfall.
  */
 @Composable
 fun ArtworkDetailScaffold(
@@ -680,6 +688,7 @@ fun ArtworkDetailScaffold(
     api: PixivApi,
     onBack: () -> Unit,
     onOpenViewer: (Int) -> Unit,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
@@ -699,6 +708,7 @@ fun ArtworkDetailScaffold(
     val windowBackdrop = rememberCouiWindowBackdrop()
     val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null
     val current = controller.detail
+    val preview = rememberDetailPreview()
     val pages = controller.pages
     val settingsState = controller.settingsState
 
@@ -735,11 +745,12 @@ fun ArtworkDetailScaffold(
         )
         Crossfade(
             targetState = detailPhase,
-            animationSpec = tween(200),
+            // Crossfading two translucent copies of the same cover briefly exposes the page background.
+            animationSpec = tween(if (preview == null) 200 else 0),
             label = "detailState",
         ) { phase ->
             when (phase) {
-                0 -> DetailSkeleton(topPadding = statusTop + 52.dp + 8.dp)
+                0 -> DetailSkeleton(topPadding = statusTop + 52.dp + 8.dp, preview = preview)
 
                 1 -> RetryErrorState(
                     error = controller.error,
@@ -784,6 +795,15 @@ fun ArtworkDetailScaffold(
                     val visibleRelatedWorks = remember(controller.relatedWorks, contentFilter) {
                         controller.relatedWorks.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType, it.tags) }
                     }
+                    val commentPreview = rememberCommentPreview(
+                        api,
+                        workDetail.id,
+                        novel = false,
+                        account = settingsState.session?.takeIf { it.isOAuth }?.userId,
+                    )
+                    // Header and comment preview always span one row each, even without other works.
+                    val firstRelLayoutIndex = 2 + (if (visibleAuthorWorks.size > 1) 1 else 0) +
+                        (if (visibleRelatedWorks.isNotEmpty() || controller.relatedLoading) 1 else 0)
                     var pastOtherWorks by remember(controller.workId) { mutableStateOf(false) }
                     var scrollTopActive by remember(controller.workId) { mutableStateOf(false) }
                     var autoScrollingToTop by remember(controller.workId) { mutableStateOf(false) }
@@ -792,6 +812,7 @@ fun ArtworkDetailScaffold(
                     val defaultOtherWorksHeightPx = with(density) { 180.dp.toPx() }
                     val knownHeaderHeightPx = remember(controller.workId, isExpanded) { floatArrayOf(defaultHeaderHeightPx) }
                     val knownOtherWorksHeightPx = remember(controller.workId, isExpanded) { floatArrayOf(defaultOtherWorksHeightPx) }
+                    val knownPreviewHeightPx = remember(controller.workId, isExpanded) { floatArrayOf(0f) }
 
                     val scrollAnchorState by remember(
                         gridState,
@@ -834,9 +855,6 @@ fun ArtworkDetailScaffold(
                                 (headerBottomY != null && headerBottomY >= viewportH * 0.5f) ||
                                     (headerTopY != null && headerTopY >= -statusTopPx)
                             }
-                            val firstRelLayoutIndex = 1 +
-                                (if (hasAuthorOtherWorks) 1 else 0) +
-                                (if (visibleRelatedWorks.isNotEmpty() || controller.relatedLoading) 1 else 0)
                             val leftRelItem = visible
                                 .filter { it.key.toString().startsWith("rel-") && it.lane == 0 }
                                 .minByOrNull { it.offset.y }
@@ -852,6 +870,7 @@ fun ArtworkDetailScaffold(
                                 topLeftRelRow = topLeftRelRow,
                                 headerHeight = headerItem?.size?.height ?: 0,
                                 otherWorksHeight = authorWorksItem?.size?.height ?: 0,
+                                previewHeight = visible.firstOrNull { it.key == "comment-preview" }?.size?.height ?: 0,
                             )
                         }
                     }
@@ -859,6 +878,7 @@ fun ArtworkDetailScaffold(
                         val snap = scrollAnchorState
                         if (snap.headerHeight > 0) knownHeaderHeightPx[0] = snap.headerHeight.toFloat()
                         if (snap.otherWorksHeight > 0) knownOtherWorksHeightPx[0] = snap.otherWorksHeight.toFloat()
+                        if (snap.previewHeight > 0) knownPreviewHeightPx[0] = snap.previewHeight.toFloat()
                         if (!pastOtherWorks && snap.leftAuthorWorksDown) {
                             pastOtherWorks = true
                         } else if (pastOtherWorks && snap.authorWorksAtMiddle) {
@@ -940,12 +960,13 @@ fun ArtworkDetailScaffold(
                             verticalItemSpacing = 12.dp,
                         ) {
                             item(span = StaggeredGridItemSpan.FullLine, key = "detail-header-body") {
-                                CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else 640.dp) {
+                                CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else DetailContentMaxWidth) {
                                     Column(Modifier.fillMaxWidth()) {
                                         if (includeCoverInGrid) {
                                             Spacer(Modifier.height(statusTop + 52.dp + 8.dp))
                                             CoverPager(
                                                 anchors = coverAnchors,
+                                                preview = preview,
                                                 detail = workDetail,
                                                 pages = pages,
                                                 localPageUris = localPageUris,
@@ -1071,15 +1092,21 @@ fun ArtworkDetailScaffold(
                                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
                                                 tagChips.forEach { chip ->
-                                                    val tintPair = chip.badgeKind?.let { contentTagColors(it, dark) }
-                                                    TagButton(
-                                                        text = chip.label,
-                                                        onClick = { onSearchTag(chip.searchTag) },
-                                                        onLongClick = { controller.toggleBlockedTag(chip.searchTag) },
-                                                        backdrop = staticBackdrop,
-                                                        colored = tintPair?.first,
-                                                        textColor = tintPair?.second,
-                                                    )
+                                                    androidx.compose.runtime.key(chip.label, chip.searchTag) {
+                                                        val tintPair = chip.badgeKind?.let { contentTagColors(it, dark) }
+                                                        val chipAnchor = rememberControlAnchor(chip.label to chip.searchTag, 20.dp)
+                                                        TagButton(
+                                                            modifier = Modifier
+                                                                .artworkSource(chipAnchor)
+                                                                .captureBeforePress(chipAnchor),
+                                                            text = chip.label,
+                                                            onClick = { chipAnchor.withMotion { onSearchTag(chip.searchTag) } },
+                                                            onLongClick = { controller.toggleBlockedTag(chip.searchTag) },
+                                                            backdrop = staticBackdrop,
+                                                            colored = tintPair?.first,
+                                                            textColor = tintPair?.second,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1089,7 +1116,7 @@ fun ArtworkDetailScaffold(
 
                             if (visibleAuthorWorks.size > 1) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "author-other-works") {
-                                    CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else 640.dp) {
+                                    CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else DetailContentMaxWidth) {
                                         Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                             Text(
                                                 text = stringResource(R.string.detail_author_other_works),
@@ -1115,6 +1142,18 @@ fun ArtworkDetailScaffold(
                                 }
                             }
 
+                            item(span = StaggeredGridItemSpan.FullLine, key = "comment-preview") {
+                                CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else DetailContentMaxWidth) {
+                                    // The grid already supplies 12.dp between full-width items.
+                                    CommentsEntry(
+                                        preview = commentPreview,
+                                        onOpenComments = { id, focus -> onOpenComments(id, focus, workDetail.userId) },
+                                        modifier = Modifier.padding(top = 6.dp),
+                                        workId = workDetail.id,
+                                    )
+                                }
+                            }
+
                             if (visibleRelatedWorks.isNotEmpty() || controller.relatedLoading) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "related-works-header") {
                                     Box(
@@ -1125,7 +1164,7 @@ fun ArtworkDetailScaffold(
                                             text = stringResource(R.string.detail_related_works),
                                             kind = CouiTextKind.GroupTitle,
                                             color = colors.summary,
-                                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 2.dp),
+                                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
                                         )
                                     }
                                 }
@@ -1230,6 +1269,7 @@ fun ArtworkDetailScaffold(
                                 ) {
                                     CoverPager(
                                         anchors = coverAnchors,
+                                        preview = preview,
                                         detail = workDetail,
                                         pages = pages,
                                         localPageUris = localPageUris,
@@ -1352,9 +1392,6 @@ fun ArtworkDetailScaffold(
                                     scrollTopActive = false
                                     scope.launch {
                                         try {
-                                            val firstRelLayoutIndex = 1 +
-                                                (if (visibleAuthorWorks.size > 1) 1 else 0) +
-                                                (if (visibleRelatedWorks.isNotEmpty() || controller.relatedLoading) 1 else 0)
                                             smoothScrollDetailToTop(
                                                 gridState = gridState,
                                                 densityPx = density.density,
@@ -1363,6 +1400,7 @@ fun ArtworkDetailScaffold(
                                                 hasAuthorOtherWorks = visibleAuthorWorks.size > 1,
                                                 knownHeaderHeightPx = knownHeaderHeightPx[0],
                                                 knownOtherWorksHeightPx = knownOtherWorksHeightPx[0],
+                                                knownPreviewHeightPx = knownPreviewHeightPx[0],
                                             )
                                         } finally {
                                             autoScrollingToTop = false
@@ -1512,6 +1550,7 @@ private data class DetailScrollSnapshot(
     val topLeftRelRow: Int,
     val headerHeight: Int = 0,
     val otherWorksHeight: Int = 0,
+    val previewHeight: Int = 0,
 )
 
 private suspend fun smoothScrollDetailToTop(
@@ -1522,6 +1561,7 @@ private suspend fun smoothScrollDetailToTop(
     hasAuthorOtherWorks: Boolean,
     knownHeaderHeightPx: Float,
     knownOtherWorksHeightPx: Float,
+    knownPreviewHeightPx: Float,
 ) {
     val safeCols = columns.coerceAtLeast(1)
     val defaultCardHeightPx = 220f * densityPx
@@ -1541,6 +1581,12 @@ private suspend fun smoothScrollDetailToTop(
                     val pastAuthor = (-(authorItem.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f)
                     knownHeaderHeightPx + pastAuthor
                 } else {
+                    val abovePreview = knownHeaderHeightPx + (if (hasAuthorOtherWorks) knownOtherWorksHeightPx else 0f)
+                    val preview = visible.firstOrNull { it.key == "comment-preview" }
+                    if (preview != null) {
+                        return@smoothScrollStaggeredGridToTop abovePreview +
+                            (-(preview.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f)
+                    }
                     val relItems = visible.filter { it.key.toString().startsWith("rel-") }
                     val avgCardH = if (relItems.isNotEmpty()) {
                         relItems.sumOf { it.size.height }.toFloat() / relItems.size
@@ -1557,8 +1603,7 @@ private suspend fun smoothScrollDetailToTop(
                     val partialAbove = firstRel?.let { (-(it.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f) }
                         ?: relHeader?.let { (-(it.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f) }
                         ?: 0f
-                    knownHeaderHeightPx +
-                        (if (hasAuthorOtherWorks) knownOtherWorksHeightPx else 0f) +
+                    abovePreview + knownPreviewHeightPx +
                         rowsAbove * avgCardH +
                         partialAbove
                 }
@@ -1683,6 +1728,7 @@ private fun DetailTopBar(
 @Composable
 private fun CoverPager(
     anchors: MutableMap<Int, ArtworkAnchor>,
+    preview: Painter?,
     detail: IllustDetail,
     pages: List<IllustPage>,
     localPageUris: Map<Int, String> = emptyMap(),
@@ -1743,7 +1789,7 @@ private fun CoverPager(
         val coverHeight = if (fillPane) {
             maxHeight
         } else {
-            (maxWidth / ratio).coerceIn(180.dp, 520.dp)
+            detailCoverHeight(maxWidth, ratio)
         }
         Box(
             Modifier
@@ -1764,7 +1810,11 @@ private fun CoverPager(
                             .fillMaxSize()
                             .background(colors.card)
                             .clickable { onOpenViewer(index) },
-                    )
+                    ) {
+                        if (index == 0 && preview != null) {
+                            Image(preview, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        }
+                    }
                 } else {
                     val coverUrl = image.url
                     val anchor = rememberArtworkAnchor(index to coverUrl, 20.dp, enabled = coverUrl.isNotBlank())
@@ -1781,6 +1831,7 @@ private fun CoverPager(
                     }
                     RetryableImage(
                         url = coverUrl,
+                        loadingPreview = if (index == 0) preview else null,
                         onReadyChanged = anchor?.let { a -> { a.ready = it } },
                         contentDescription = detail.title,
                         contentScale = ContentScale.Fit,
@@ -1957,13 +2008,14 @@ private fun AuthorOtherWorksRow(
                     modifier = Modifier
                         .width(cardWidth)
                         .clip(OtherWorkCardShape)
-                        .captureBeforePress(anchor)
+                        .captureBeforePress(anchor, dwell = true)
                         .clickable(enabled = !isCurrent) { anchor.withMotion { onOpenWork(item) } },
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
+                            .cardCapture(anchor, maskBlur, if (isCurrent) emptyList() else badges, dark)
                             .artworkSource(anchor)
                             .clip(OtherWorkCardShape)
                             .background(colors.card)

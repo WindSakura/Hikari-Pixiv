@@ -27,6 +27,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import moe.huiguang.pixiv.data.model.BookmarkContinuation
 import moe.huiguang.pixiv.data.model.BookmarkItem
+import moe.huiguang.pixiv.data.model.CommentEmoji
+import moe.huiguang.pixiv.data.model.CommentPage
+import moe.huiguang.pixiv.data.model.CommentStamp
+import moe.huiguang.pixiv.data.model.CommentWriteResult
 import moe.huiguang.pixiv.data.model.HomeFeed
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.IllustDetail
@@ -993,6 +997,56 @@ class PixivApi(
             language = b.optString("language"),
             isBookmarkPrivate = b.optJSONObject("bookmarkData")?.takeIf { it.has("private") }?.optBoolean("private"),
         )
+    }
+
+    // -------------------------------------------------------------- comments
+
+    /** Pass [parentCommentId] to load a thread instead of the work's main list. */
+    suspend fun comments(
+        workId: String,
+        novel: Boolean = false,
+        nextCursor: String? = null,
+        parentCommentId: String? = null,
+    ): CommentPage = withContext(Dispatchers.IO) {
+        if (!useAppApi()) throw PixivException("Comments require login", 401)
+        appApi.comments(workId, novel, nextCursor, parentCommentId)
+    }
+
+    @Volatile
+    private var cachedCommentEmojis: List<CommentEmoji>? = null
+
+    suspend fun commentStamps(): List<CommentStamp> = withContext(Dispatchers.IO) {
+        if (!useAppApi()) throw PixivException("Comments require login", 401)
+        appApi.commentStamps()
+    }
+
+    suspend fun commentEmojis(): List<CommentEmoji> = withContext(Dispatchers.IO) {
+        if (!useAppApi()) throw PixivException("Comments require login", 401)
+        cachedCommentEmojis?.takeIf { it.isNotEmpty() } ?: appApi.commentEmojis().also { loaded ->
+            if (loaded.isNotEmpty()) cachedCommentEmojis = loaded
+        }
+    }
+
+    suspend fun addComment(
+        workId: String,
+        text: String,
+        novel: Boolean = false,
+        parentCommentId: String? = null,
+        expectedUserId: String? = null,
+        stampId: Int? = null,
+    ): CommentWriteResult = withContext(Dispatchers.IO) {
+        if (!useAppApi()) return@withContext CommentWriteResult.Failure(401, "login required")
+        appApi.addComment(workId, novel, text, parentCommentId, expectedUserId, stampId)
+    }
+
+    suspend fun deleteComment(
+        workId: String,
+        commentId: String,
+        novel: Boolean = false,
+        expectedUserId: String? = null,
+    ): CommentWriteResult = withContext(Dispatchers.IO) {
+        if (!useAppApi()) return@withContext CommentWriteResult.Failure(401, "login required")
+        appApi.deleteComment(workId, novel, commentId, expectedUserId)
     }
 
     // ------------------------------------------------------------- bookmarks

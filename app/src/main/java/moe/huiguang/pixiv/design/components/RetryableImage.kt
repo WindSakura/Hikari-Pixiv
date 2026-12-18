@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
+import coil3.memory.MemoryCache
 import coil3.compose.rememberConstraintsSizeResolver
 import coil3.request.ImageRequest
 import coil3.request.allowRgb565
@@ -62,6 +64,8 @@ fun RetryableImage(
     spinnerStrokeWidth: Dp = 2.dp,
     onReadyChanged: ((Boolean) -> Unit)? = null,
     onIntrinsicAspectRatio: ((Float) -> Unit)? = null,
+    loadingPreview: Painter? = null,
+    onCacheKey: ((MemoryCache.Key?) -> Unit)? = null,
 ) {
     if (url == LOCAL_APP_ICON_URI) {
         Box(
@@ -115,14 +119,16 @@ fun RetryableImage(
 
     val painter = rememberAsyncImagePainter(
         model = request,
-        placeholder = placeholderPainter,
+        placeholder = loadingPreview ?: placeholderPainter,
         contentScale = contentScale,
         onLoading = {
+            onCacheKey?.invoke(null)
             onReadyChanged?.invoke(false)
             if (!isLoading) isLoading = true
             if (isError) isError = false
         },
         onSuccess = { success ->
+            onCacheKey?.invoke(success.result.memoryCacheKey)
             onReadyChanged?.invoke(true)
             if (isLoading) isLoading = false
             if (isError) isError = false
@@ -135,6 +141,7 @@ fun RetryableImage(
             }
         },
         onError = { errState ->
+            onCacheKey?.invoke(null)
             onReadyChanged?.invoke(false)
             if (isLoading) isLoading = false
             isTimedOut = isTimeoutThrowable(errState.result.throwable)

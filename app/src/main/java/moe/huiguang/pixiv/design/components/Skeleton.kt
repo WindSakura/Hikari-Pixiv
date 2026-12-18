@@ -1,12 +1,18 @@
 package moe.huiguang.pixiv.design.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +24,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.itos.coui.layout.CouiPageDefaults
@@ -126,11 +135,16 @@ private fun SkeletonColumn(
     }
 }
 
+internal val DetailContentMaxWidth = 640.dp
+
+internal fun detailCoverHeight(width: Dp, ratio: Float): Dp = (width / ratio).coerceIn(180.dp, 520.dp)
+
 /** Detail page skeleton placeholder for cover, title, author and stats capsule. */
 @Composable
 fun DetailSkeleton(
     topPadding: Dp,
     modifier: Modifier = Modifier,
+    preview: Painter? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val placeholder = CouiTheme.colorScheme.outlineVariant
@@ -144,12 +158,16 @@ fun DetailSkeleton(
                 .padding(top = topPadding),
             horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(440.dp)
-                    .background(placeholder, SkeletonDetailCoverShape),
-            )
+            if (preview != null) {
+                val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                Image(
+                    painter = preview, contentDescription = null, contentScale = ContentScale.Fit,
+                    modifier = Modifier.weight(1f).fillMaxHeight().padding(bottom = 24.dp + bottom)
+                        .clip(SkeletonDetailCoverShape).background(colors.card),
+                )
+            } else {
+                Box(Modifier.weight(1f).height(440.dp).background(placeholder, SkeletonDetailCoverShape))
+            }
             Column(Modifier.weight(1f)) {
                 DetailMetaSkeleton(cardColor = colors.card, placeholder = placeholder)
             }
@@ -164,15 +182,22 @@ fun DetailSkeleton(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = AdaptiveTokens.ReadableMaxWidth)
+                    .widthIn(max = if (preview == null) AdaptiveTokens.ReadableMaxWidth else DetailContentMaxWidth)
                     .fillMaxWidth(),
             ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(300.dp)
-                        .background(placeholder, SkeletonDetailCoverShape),
-                )
+                if (preview != null) {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val size = preview.intrinsicSize
+                        val height = detailCoverHeight(maxWidth, size.width / size.height)
+                        Image(
+                            painter = preview, contentDescription = null, contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth().height(height)
+                                .clip(SkeletonDetailCoverShape).background(colors.card),
+                        )
+                    }
+                } else {
+                    Box(Modifier.fillMaxWidth().height(300.dp).background(placeholder, SkeletonDetailCoverShape))
+                }
                 Spacer(Modifier.height(16.dp))
                 DetailMetaSkeleton(cardColor = colors.card, placeholder = placeholder)
             }

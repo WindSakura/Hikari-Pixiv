@@ -41,8 +41,10 @@ import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.EyeOff
 import com.composables.icons.lucide.FileOutput
 import com.composables.icons.lucide.Folder
+import com.composables.icons.lucide.Keyboard
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Maximize2
+import com.composables.icons.lucide.MessageCircle
 import com.composables.icons.lucide.Minus
 import com.composables.icons.lucide.Moon
 import com.composables.icons.lucide.Pause
@@ -50,6 +52,7 @@ import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.Search
+import com.composables.icons.lucide.Smile
 import com.composables.icons.lucide.Sun
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.X
@@ -78,7 +81,9 @@ object LucideThin {
     val EyeOff: ImageVector = Lucide.EyeOff.withStrokeWidth(STROKE_WIDTH)
     val FileOutput: ImageVector = Lucide.FileOutput.withStrokeWidth(STROKE_WIDTH)
     val Folder: ImageVector = Lucide.Folder.withStrokeWidth(STROKE_WIDTH)
+    val Keyboard: ImageVector = Lucide.Keyboard.withStrokeWidth(STROKE_WIDTH)
     val Maximize2: ImageVector = Lucide.Maximize2.withStrokeWidth(STROKE_WIDTH)
+    val MessageCircle: ImageVector = Lucide.MessageCircle.withStrokeWidth(STROKE_WIDTH)
     val Minus: ImageVector = Lucide.Minus.withStrokeWidth(STROKE_WIDTH)
     val Moon: ImageVector = Lucide.Moon.withStrokeWidth(STROKE_WIDTH)
     val Pause: ImageVector = Lucide.Pause.withStrokeWidth(STROKE_WIDTH)
@@ -86,6 +91,7 @@ object LucideThin {
     val Plus: ImageVector = Lucide.Plus.withStrokeWidth(STROKE_WIDTH)
     val RotateCcw: ImageVector = Lucide.RotateCcw.withStrokeWidth(STROKE_WIDTH)
     val Search: ImageVector = Lucide.Search.withStrokeWidth(STROKE_WIDTH)
+    val Smile: ImageVector = Lucide.Smile.withStrokeWidth(STROKE_WIDTH)
     val Sun: ImageVector = Lucide.Sun.withStrokeWidth(STROKE_WIDTH)
     val Trash2: ImageVector = Lucide.Trash2.withStrokeWidth(STROKE_WIDTH)
     val X: ImageVector = Lucide.X.withStrokeWidth(STROKE_WIDTH)

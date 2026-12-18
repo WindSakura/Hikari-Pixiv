@@ -43,6 +43,13 @@ sealed interface Route {
     data class SearchResults(val query: String, val mode: String) : Route
     /** [kind] is `illust`, `manga` or `novel`. */
     data class Detail(val kind: String, val id: String) : Route
+    data class Comments(
+        val kind: String,
+        val id: String,
+        val replyId: String? = null,
+        val compose: Boolean = false,
+        val authorId: String? = null,
+    ) : Route
     data class Author(val id: String) : Route
     data class Series(val kind: String, val seriesId: String, val startId: String) : Route
     data class Reader(val novelId: String) : Route
@@ -96,6 +103,11 @@ object RouteCodec {
         Route.DeveloperOptions -> "devoptions"
         is Route.DevMockPage -> "devmock|${encodeComponent(route.page)}"
         is Route.Detail -> "detail|${encodeComponent(route.kind)}|${encodeComponent(route.id)}"
+        is Route.Comments -> "comments|${encodeComponent(route.kind)}|${encodeComponent(route.id)}" + when {
+            route.replyId != null -> "|reply|${encodeComponent(route.replyId)}"
+            route.compose -> "|write"
+            else -> ""
+        } + (route.authorId?.takeIf(::isNumericId)?.let { "|author|${encodeComponent(it)}" }.orEmpty())
         is Route.SearchResults -> "results|${encodeComponent(route.query)}|${encodeComponent(route.mode)}"
         is Route.Author -> "author|${encodeComponent(route.id)}"
         is Route.Series ->
@@ -150,10 +162,14 @@ object RouteCodec {
             } else {
                 null
             }
-            "detail" -> if (parts.size == 3) {
+            "detail", "comments" -> if (parts.size >= 3) {
                 val kind = decodeComponent(parts[1])
                 val id = decodeComponent(parts[2])
-                if (isValidWorkKind(kind) && isNumericId(id)) Route.Detail(kind, id) else null
+                when {
+                    !isValidWorkKind(kind) || !isNumericId(id) -> null
+                    parts[0] == "detail" -> if (parts.size == 3) Route.Detail(kind, id) else null
+                    else -> decodeCommentsRoute(kind, id, parts.drop(3))
+                }
             } else {
                 null
             }
@@ -235,6 +251,32 @@ object RouteCodec {
             }
             else -> null
         }
+    }
+
+    private fun decodeCommentsRoute(kind: String, id: String, tail: List<String>): Route.Comments? {
+        var index = 0
+        var replyId: String? = null
+        var compose = false
+        var authorId: String? = null
+        when {
+            index < tail.size && tail[index] == "write" -> {
+                compose = true
+                index++
+            }
+            index + 1 < tail.size && tail[index] == "reply" -> {
+                val decoded = decodeComponent(tail[index + 1])
+                if (!isNumericId(decoded) || decoded.none { it != '0' }) return null
+                replyId = decoded
+                index += 2
+            }
+        }
+        if (index + 1 < tail.size && tail[index] == "author") {
+            val decoded = decodeComponent(tail[index + 1])
+            if (!isNumericId(decoded)) return null
+            authorId = decoded
+            index += 2
+        }
+        return if (index == tail.size) Route.Comments(kind, id, replyId, compose, authorId) else null
     }
 
     private fun isNumericId(value: String): Boolean =

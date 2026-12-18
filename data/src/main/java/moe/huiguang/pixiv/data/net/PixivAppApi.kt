@@ -14,6 +14,11 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 import moe.huiguang.pixiv.data.model.BookmarkItem
+import moe.huiguang.pixiv.data.model.COMMENT_TEXT_LIMIT
+import moe.huiguang.pixiv.data.model.CommentEmoji
+import moe.huiguang.pixiv.data.model.CommentPage
+import moe.huiguang.pixiv.data.model.CommentStamp
+import moe.huiguang.pixiv.data.model.CommentWriteResult
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.HomeFeed
 import moe.huiguang.pixiv.data.model.IllustDetail
@@ -47,6 +52,8 @@ import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -512,6 +519,113 @@ internal class PixivAppApi(
             if (resolved != null) return@withContext parsed.copy(series = resolved)
         }
         parsed
+    }
+
+    // -------------------------------------------------------------- comments
+
+    suspend fun comments(
+        workId: String,
+        novel: Boolean,
+        nextCursor: String?,
+        parentCommentId: String?,
+    ): CommentPage {
+        if (!workId.isCommentId() || parentCommentId?.isCommentId() == false) {
+            throw PixivException("Invalid comment target", 400)
+        }
+        val feed = CommentFeed(workId, novel, parentCommentId)
+        val (code, body) = getAppJson(feed.path(nextCursor))
+        if (code != 200) throw PixivException("HTTP $code", code)
+        return feed.parse(body, nextCursor, userIdProvider())
+    }
+
+    suspend fun commentStamps(): List<CommentStamp> {
+        val (code, body) = getAppJson("/v1/stamps")
+        if (code != 200) throw PixivException("HTTP $code", code)
+        return parseCommentStamps(body)
+    }
+
+    suspend fun commentEmojis(): List<CommentEmoji> {
+        val (code, body) = getAppJson("/v1/emoji")
+        if (code != 200) throw PixivException("HTTP $code", code)
+        return parseCommentEmojis(body)
+    }
+
+    suspend fun addComment(
+        workId: String,
+        novel: Boolean,
+        text: String,
+        parentCommentId: String?,
+        expectedUserId: String?,
+        stampId: Int?,
+    ): CommentWriteResult {
+        val message = text.trim()
+        if (!workId.isCommentId() || parentCommentId?.isCommentId() == false ||
+            (message.isEmpty() && stampId == null) || (stampId != null && stampId <= 0) ||
+            message.codePointCount(0, message.length) > COMMENT_TEXT_LIMIT
+        ) {
+            return CommentWriteResult.Failure(400)
+        }
+        val form = FormBody.Builder()
+            .add(if (novel) "novel_id" else "illust_id", workId)
+            .add("comment", message)
+            .apply { if (stampId != null) add("stamp_id", stampId.toString()) }
+            .apply { if (parentCommentId != null) add("parent_comment_id", parentCommentId) }
+            .build()
+        return postComment(novel, form, expectedUserId, delete = false, parentId = parentCommentId)
+    }
+
+    suspend fun deleteComment(
+        workId: String,
+        novel: Boolean,
+        commentId: String,
+        expectedUserId: String?,
+    ): CommentWriteResult {
+        if (!workId.isCommentId() || !commentId.isCommentId()) return CommentWriteResult.Failure(400)
+        val form = FormBody.Builder().add("comment_id", commentId).build()
+        return postComment(novel, form, expectedUserId, delete = true)
+    }
+
+    private val commentClient by lazy {
+        client.newBuilder().retryOnConnectionFailure(false).followRedirects(false).build()
+    }
+
+    private suspend fun postComment(
+        novel: Boolean,
+        form: FormBody,
+        expectedUserId: String?,
+        delete: Boolean,
+        parentId: String? = null,
+    ): CommentWriteResult {
+        val account = expectedUserId ?: userIdProvider()
+        if (account != userIdProvider()) return CommentWriteResult.Failure(401)
+        val token = try {
+            ensureAccessToken() ?: return CommentWriteResult.Failure(401)
+        } catch (e: IOException) {
+            // The comment request has not started yet.
+            return CommentWriteResult.Failure((e as? PixivException)?.code ?: -1)
+        }
+        val kind = if (novel) "novel" else "illust"
+        val action = if (delete) "delete" else "add"
+        val url = "$appApiBaseUrl/v1/$kind/comment/$action"
+        // OkHttp can follow a 503 with Retry-After: 0 even when connection retries are disabled.
+        val once = object : RequestBody() {
+            override fun contentType() = form.contentType()
+            override fun contentLength() = form.contentLength()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) = form.writeTo(sink)
+        }
+        return requestSemaphore.withPermit {
+            if (account != userIdProvider()) return CommentWriteResult.Failure(401)
+            if (clockMillis() < rateLimitUntilMs) return CommentWriteResult.RateLimited()
+            val request = appRequest(url, "application/json", token).post(once).build()
+            val response = try {
+                commentClient.newCall(request).awaitHttpTextResponse()
+            } catch (_: IOException) {
+                return CommentWriteResult.Unknown
+            }
+            if (response.code == 429) recordRateLimit(url.startsWith("http://"), response.retryAfterSeconds)
+            response.commentResult(delete, account, parentId)
+        }
     }
 
     // ------------------------------------------------------------- engagement
@@ -1996,6 +2110,31 @@ internal class PixivAppApi(
         }
     }
 
+    private fun appRequest(url: String, accept: String, token: String): Request.Builder {
+        val clientTime = PixivOAuthClient.formatClientTime(clockMillis())
+        return Request.Builder()
+            .url(url)
+            .header("Accept", accept)
+            .header("Accept-Language", appApiAcceptLanguage())
+            .header("Authorization", "Bearer $token")
+            .header("User-Agent", PixivOAuthClient.APP_USER_AGENT)
+            .header("App-OS", "android")
+            .header("App-OS-Version", "14")
+            .header("App-Version", PixivOAuthClient.APP_VERSION)
+            .header("X-Client-Time", clientTime)
+            .header("X-Client-Hash", PixivOAuthClient.computeClientHash(clientTime))
+    }
+
+    private fun recordRateLimit(isLoopback: Boolean, retryAfterSeconds: Long?) {
+        val cooldownMs = if (isLoopback) {
+            LOOPBACK_RATE_LIMIT_COOLDOWN_MS
+        } else {
+            (retryAfterSeconds?.times(1000L) ?: DEFAULT_RATE_LIMIT_COOLDOWN_MS)
+                .coerceIn(MIN_RATE_LIMIT_COOLDOWN_MS, MAX_RATE_LIMIT_COOLDOWN_MS)
+        }
+        rateLimitUntilMs = maxOf(rateLimitUntilMs, clockMillis() + cooldownMs)
+    }
+
     private suspend fun executeAppRequestRaw(
         url: String,
         accept: String,
@@ -2016,19 +2155,7 @@ internal class PixivAppApi(
             }
 
             repeat(2) { attempt ->
-                val clientTime = PixivOAuthClient.formatClientTime(clockMillis())
-                val clientHash = PixivOAuthClient.computeClientHash(clientTime)
-                val builder = Request.Builder()
-                    .url(url)
-                    .header("Accept", accept)
-                    .header("Accept-Language", appApiAcceptLanguage())
-                    .header("Authorization", "Bearer $token")
-                    .header("User-Agent", PixivOAuthClient.APP_USER_AGENT)
-                    .header("App-OS", "android")
-                    .header("App-OS-Version", "14")
-                    .header("App-Version", PixivOAuthClient.APP_VERSION)
-                    .header("X-Client-Time", clientTime)
-                    .header("X-Client-Hash", clientHash)
+                val builder = appRequest(url, accept, token)
                 if (formBody != null) builder.post(formBody) else builder.get()
 
                 val resp = try {
@@ -2063,13 +2190,7 @@ internal class PixivAppApi(
                         delay(waitMs)
                         return@repeat
                     }
-                    val cooldownMs = if (isLoopback) {
-                        LOOPBACK_RATE_LIMIT_COOLDOWN_MS
-                    } else {
-                        (retryAfterMs ?: DEFAULT_RATE_LIMIT_COOLDOWN_MS)
-                            .coerceIn(MIN_RATE_LIMIT_COOLDOWN_MS, MAX_RATE_LIMIT_COOLDOWN_MS)
-                    }
-                    rateLimitUntilMs = maxOf(rateLimitUntilMs, clockMillis() + cooldownMs)
+                    recordRateLimit(isLoopback, resp.retryAfterSeconds)
                     return code to body
                 }
 

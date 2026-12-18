@@ -22,6 +22,14 @@ class RouteCodecTest {
             Route.DeveloperOptions, Route.DevMockPage("home"),
             Route.Detail("illust", "150930584"),
             Route.Detail("novel", "29404946"),
+            Route.Comments("illust", "42"),
+            Route.Comments("manga", "42"),
+            Route.Comments("novel", "42"),
+            Route.Comments("illust", "42", replyId = "97"),
+            Route.Comments("novel", "42", compose = true),
+            Route.Comments("illust", "42", authorId = "3215185"),
+            Route.Comments("manga", "42", replyId = "97", authorId = "3215185"),
+            Route.Comments("novel", "42", compose = true, authorId = "3215185"),
             Route.Author("3215185"),
             Route.Series("illust", "900", "776"),
             Route.Reader("29404946"),
@@ -46,6 +54,16 @@ class RouteCodecTest {
         assertNull(RouteCodec.decode(""))
         assertNull(RouteCodec.decode("detail|illust"))
         assertNull(RouteCodec.decode("detail|illust|777/../../etc"))
+        assertNull(RouteCodec.decode("comments|author|42"))
+        assertNull(RouteCodec.decode("comments|novel|"))
+        assertNull(RouteCodec.decode("comments|manga|42%2F3"))
+        assertNull(RouteCodec.decode("comments|illust|42|extra"))
+        assertNull(RouteCodec.decode("comments|illust|42|reply|0"))
+        assertNull(RouteCodec.decode("comments|illust|42|reply|bad"))
+        assertNull(RouteCodec.decode("comments|illust|42|reply|12|extra"))
+        assertNull(RouteCodec.decode("comments|illust|42|author|bad"))
+        assertNull(RouteCodec.decode("comments|illust|42|author|12|extra"))
+        assertNull(RouteCodec.decode("detail|illust|42|write"))
         assertNull(RouteCodec.decode("author|12|34"))
         assertNull(RouteCodec.decode("aboutdoc|../secret"))
         assertNull(RouteCodec.decode("viewer|150930584|-1"))

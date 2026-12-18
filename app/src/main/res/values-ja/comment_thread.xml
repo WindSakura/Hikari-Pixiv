@@ -1,0 +1,6 @@
+<resources>
+    <string name="thread_reply_to">\@%1$s さんへの返信：%2$s</string>
+    <string name="thread_all_replies">すべての返信を見る</string>
+    <string name="thread_reply_count">返信をすべて見る（%1$d件）</string>
+    <string name="thread_more_replies">さらに返信を読み込む</string>
+</resources>

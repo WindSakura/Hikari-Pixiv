@@ -19,6 +19,7 @@ import moe.huiguang.pixiv.ui.account.AccountInfoScreen
 import moe.huiguang.pixiv.ui.account.AccountManagementScreen
 import moe.huiguang.pixiv.ui.author.AuthorScreen
 import moe.huiguang.pixiv.ui.bookmarks.BookmarksScreen
+import moe.huiguang.pixiv.ui.comments.CommentsScreen
 import moe.huiguang.pixiv.ui.dev.DevMockPageScreen
 import moe.huiguang.pixiv.ui.dev.DeveloperOptionsScreen
 import moe.huiguang.pixiv.ui.common.PlaceholderScreen
@@ -76,6 +77,19 @@ fun PageContent(
                 onLogin = { onOpen(Route.Login) },
             )
 
+            is Route.Comments -> CommentsScreen(
+                workId = route.id,
+                novel = route.kind == "novel",
+                initialReplyId = route.replyId,
+                initialCompose = route.compose,
+                api = container.api,
+                settings = container.settings,
+                onBack = onBack,
+                onLogin = { onOpen(Route.Login) },
+                onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
+                authorId = route.authorId,
+            )
+
             is Route.Detail -> when (route.kind) {
                 "novel" -> NovelDetailScreen(
                     novelId = route.id,
@@ -86,6 +100,9 @@ fun PageContent(
                     engagement = container.engagement,
                     onBack = onBack,
                     onStartReading = { onOpen(Route.Reader(route.id)) },
+                    onOpenComments = { id, focus, authorId ->
+                        onOpen(Route.Comments(route.kind, route.id, id, focus && id == null, authorId))
+                    },
                     onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
                     onOpenSeries = { seriesId, startId ->
                         onOpen(Route.Series("novel", seriesId, startId))
@@ -106,6 +123,9 @@ fun PageContent(
                     settings = container.settings,
                     onBack = onBack,
                     onOpenViewer = { page -> onOpen(Route.Viewer(route.id, page)) },
+                    onOpenComments = { id, focus, authorId ->
+                        onOpen(Route.Comments(route.kind, route.id, id, focus && id == null, authorId))
+                    },
                     onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
                     onOpenSeries = { seriesId, startId ->
                         onOpen(Route.Series("manga", seriesId, startId))
@@ -125,6 +145,9 @@ fun PageContent(
                     settings = container.settings,
                     onBack = onBack,
                     onOpenViewer = { page -> onOpen(Route.Viewer(route.id, page)) },
+                    onOpenComments = { id, focus, authorId ->
+                        onOpen(Route.Comments(route.kind, route.id, id, focus && id == null, authorId))
+                    },
                     onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
                     onOpenSeries = { seriesKind, seriesId, startId ->
                         onOpen(Route.Series(seriesKind, seriesId, startId))

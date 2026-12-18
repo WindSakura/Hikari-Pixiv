@@ -5,7 +5,7 @@
 # 繪光 · Hikari
 
 **純粹、優雅的第三方 Pixiv Android 客戶端**  
-基於原生 Jetpack Compose 與 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`17.0.1`）構建 · 遵循純正 COUI 凝光視覺與互動規範
+基於原生 Jetpack Compose 與 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`17.0.2-alpha2`）構建 · 遵循純正 COUI 凝光視覺與互動規範
 
 <p>
   <a href="README.md">简体中文</a> ·
@@ -18,7 +18,7 @@
   <a href="https://github.com/silorny/Hikari-Pixiv/releases"><img src="https://img.shields.io/github/v/release/silorny/Hikari-Pixiv?style=flat-square&label=Release&color=007AFF" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-orange?style=flat-square" alt="MPL-2.0 License" /></a>
   <img src="https://img.shields.io/badge/Android-14%2B%20(API%2034%2B)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 14+" />
-  <img src="https://img.shields.io/badge/COUI--Kit-17.0.1-5E5CE6?style=flat-square" alt="COUI-Kit 17.0.1" />
+  <img src="https://img.shields.io/badge/COUI--Kit-17.0.2--alpha2-5E5CE6?style=flat-square" alt="COUI-Kit 17.0.2-alpha2" />
   <img src="https://img.shields.io/badge/Kotlin-2.4.20-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4.20" />
   <a href="https://github.com/silorny/Hikari-Pixiv"><img src="https://img.shields.io/github/stars/silorny/Hikari-Pixiv?style=flat-square" alt="GitHub Stars" /></a>
 </p>
@@ -101,7 +101,7 @@
 
 | 模組 | 亮點功能 |
 | :--- | :--- |
-| **🎨 純正 COUI 凝光美學** | 全應用不依賴 Material 3，嚴格遵循 `COUI-Kit 17.0.1` 視覺與動效契約；支援「跟隨系統 / 淺色 / 深色」外觀、「凝光輪廓光」獨立開關與「慣用左手」懸浮操作欄適配。 |
+| **🎨 純正 COUI 凝光美學** | 全應用不依賴 Material 3，嚴格遵循 `COUI-Kit 17.0.2-alpha2` 視覺與動效契約；支援「跟隨系統 / 淺色 / 深色」外觀、「凝光輪廓光」獨立開關與「慣用左手」懸浮操作欄適配。 |
 | **🏠 首頁瀑布流與離線緩存** | 整合「推薦」「排行榜」「關注新作」「收藏」分區與 Pixivision 橫向特輯；未登入提供精選標籤兜底，依帳號隔離本機首頁緩存（`HomeFeedCache`），支援畫質分級及 R-18 / R-18G / AI 內容過濾。 |
 | **🔎 多標籤組合與外鏈接管** | 支援插畫 / 漫畫 / 小說 / 作者四分區搜尋、多標籤氣泡與包含/排除（`-`）切換、智能聯想、熱門排序與收藏數（`100+`–`10000+`）/ AI / 時間範圍篩選；支援劃詞「用繪光打開」及 Pixiv / Pixivision / `pixiv.me` 短鏈跳轉。 |
 | **🖼️ 檢視器與下載歸檔中心** | 全螢幕大圖檢視器支援縱向連續與左右翻頁切換、多段雙擊與雙指縮放、頭像/封面大圖預覽；下載中心支援即時進度與網速、暫停/繼續/重試、自訂命名格式、自動分類資料夾與並發數配置，已下載作品支援斷網離線瀏覽。 |
@@ -114,7 +114,7 @@
 
 - **系統需求**：Android 14 及以上（`minSdk = 34`，`targetSdk = 37`）
 - **應用包名**：`moe.huiguang.pixiv`
-- **當前版本**：`0.3.5.1`
+- **當前版本**：`0.3.6`
 
 1. 前往 [GitHub Releases](https://github.com/silorny/Hikari-Pixiv/releases) 下載最新已簽名 `app-release.apk` 並安裝。
 2. 首次啟動須閱讀並同意「用戶協議與隱私聲明」後方會放行網絡與背景通知輪詢。
@@ -239,7 +239,7 @@ Hikari-Pixiv/
 - **Telegram 群組**：[加入交流群](https://t.me/+PYSc-rhPaWs4Mjhl)
 - **Telegram 頻道**：[@Hikari_Pixiv](https://t.me/Hikari_Pixiv)
 - **Discord 社群**：[加入伺服器](https://discord.gg/KM2HwUMbNP)
-- **上游 UI 致謝**：介面設計體系基於 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`17.0.1` · MPL-2.0）構建；圖示與基礎組件鳴謝 `Lucide Icons`、`Coil 3`、`OkHttp` 與 `JetBrains Compose`。
+- **上游 UI 致謝**：介面設計體系基於 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`17.0.2-alpha2` · MPL-2.0）構建；圖示與基礎組件鳴謝 `Lucide Icons`、`Coil 3`、`OkHttp` 與 `JetBrains Compose`。
 
 ---
 

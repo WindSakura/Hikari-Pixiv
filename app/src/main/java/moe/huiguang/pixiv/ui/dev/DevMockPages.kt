@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
@@ -85,6 +86,7 @@ import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.topappbar.TopAppBarSurface
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.HistoryEntry
@@ -119,6 +121,9 @@ import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.author.ProfileHeader
+import moe.huiguang.pixiv.ui.comments.CommentsEntry
+import moe.huiguang.pixiv.ui.comments.CommentsView
+import moe.huiguang.pixiv.ui.comments.CommentsViewModel
 import moe.huiguang.pixiv.ui.common.IntroCard
 import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
 import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
@@ -132,7 +137,7 @@ private fun showOfflinePreviewToast(context: Context, message: String) {
 }
 
 /**
- * Hosts any of the 11 developer-mode simulated screens completely offline,
+ * Hosts any of the 12 developer-mode simulated screens completely offline,
  * rendering procedural vector placeholders and localized mock copy.
  */
 @Composable
@@ -257,7 +262,14 @@ fun DevMockPageScreen(
             leftHanded = state.leftHanded,
             onBack = onBack,
             onOpenAuthor = { onOpenMockPage("author") },
+            onOpenComments = { onOpenMockPage("comments") },
             onSearchTag = { onOpenMockPage("tag") },
+            onOfflineNotice = { showOfflinePreviewToast(context, offlineHint) },
+        )
+        "comments" -> MockCommentsScreen(
+            appName = appName,
+            onBack = onBack,
+            onOpenAuthor = { onOpenMockPage("author") },
             onOfflineNotice = { showOfflinePreviewToast(context, offlineHint) },
         )
         "search_results" -> MockTabbedCollectionScreen(
@@ -1063,6 +1075,7 @@ private fun MockDetailScreen(
     leftHanded: Boolean,
     onBack: () -> Unit,
     onOpenAuthor: () -> Unit,
+    onOpenComments: () -> Unit,
     onSearchTag: () -> Unit,
     onOfflineNotice: () -> Unit,
 ) {
@@ -1078,6 +1091,7 @@ private fun MockDetailScreen(
     val scope = rememberCoroutineScope()
 
     val (detail, pages) = remember(resources, appName, works) { buildMockDetail(resources, appName, works) }
+    val commentPreview = remember(appName) { MockCommentSession(appName).preview() }
     val gridState = rememberLazyStaggeredGridState()
     val density = LocalDensity.current
     val columns = rememberAdaptiveGridColumns()
@@ -1252,6 +1266,13 @@ private fun MockDetailScreen(
                             }
                         }
                     }
+                }
+                item(span = StaggeredGridItemSpan.FullLine, key = "mock-detail-comments") {
+                    CommentsEntry(
+                        preview = commentPreview,
+                        onOpenComments = { _, _ -> onOpenComments() },
+                        workId = MOCK_UID,
+                    )
                 }
                 item(span = StaggeredGridItemSpan.FullLine, key = "mock-detail-rel-hdr") {
                     Text(
@@ -1518,4 +1539,31 @@ private fun MockTabbedCollectionScreen(
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
+}
+
+@Composable
+private fun MockCommentsScreen(
+    appName: String,
+    onBack: () -> Unit,
+    onOpenAuthor: () -> Unit,
+    onOfflineNotice: () -> Unit,
+) {
+    val vm: CommentsViewModel = viewModel(key = "dev-mock-comments-$appName") {
+        val session = MockCommentSession(appName)
+        CommentsViewModel(
+            accounts = flowOf(MOCK_READER_UID),
+            fetch = { cursor, parent -> session.fetch(cursor, parent) },
+            fetchStamps = { session.stamps() },
+            fetchEmojis = { session.emojis() },
+            post = { text, parent, account, stampId -> session.post(text, parent, account, stampId) },
+            delete = { id, account -> session.delete(id, account) },
+        )
+    }
+    CommentsView(
+        vm = vm,
+        onBack = onBack,
+        onLogin = onOfflineNotice,
+        onOpenAuthor = { onOpenAuthor() },
+        authorId = MOCK_UID,
+    )
 }

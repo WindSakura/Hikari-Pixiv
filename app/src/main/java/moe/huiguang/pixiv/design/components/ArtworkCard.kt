@@ -1,5 +1,6 @@
 package moe.huiguang.pixiv.design.components
 
+import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.background
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +36,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.booleanResource
@@ -54,6 +57,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.memory.MemoryCache
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.effect.SpotlightPreset
 import com.itos.coui.effect.couiButtonFeedback
@@ -66,6 +70,7 @@ import com.itos.coui.theme.CouiColor
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
 import kotlin.math.roundToInt
+import moe.huiguang.pixiv.App
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.SearchCategory
@@ -236,6 +241,9 @@ fun ArtworkCard(
     val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType, item.tags, maskBlockedTags)
     val contentBadges = contentFilter.activeBadges(item.xRestrict, item.aiType, item.tags, maskBlockedTags)
     val imageUrl = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, imageQuality)
+    val pendingCover = (LocalContext.current.applicationContext as? App)?.container?.pendingCover
+    // Only the click reads the key, so loading thumbnails never recompose the grid.
+    val coverKey = remember(item.id, imageUrl) { mutableStateOf<MemoryCache.Key?>(null) }
     // A covered image must include the blur, mask and badges but exclude the navigation bar.
     val anchor = rememberArtworkAnchor(item.id to imageUrl, CardImageRadius, imageUrl.isNotBlank())
     val description = remember(item.title, item.userName) {
@@ -256,6 +264,7 @@ fun ArtworkCard(
                 role = Role.Button,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    pendingCover?.offer(item.id, isNovel, coverKey.value, maskBlur, SystemClock.elapsedRealtime())
                     anchor.withMotion(onClick)
                 },
             )
@@ -278,6 +287,7 @@ fun ArtworkCard(
                 maxDecodeSizePx = if (maskBlur) 64 else waterfallMaxDecodeSizePx(imageQuality),
                 showLoadingSpinner = !maskBlur,
                 onReadyChanged = anchor?.let { source -> { source.ready = it } },
+                onCacheKey = { coverKey.value = it },
                 spinnerColor = colors.accent.copy(alpha = 0.72f),
                 spinnerSize = 24.dp,
                 modifier = Modifier
