@@ -835,6 +835,43 @@ class StoreTest {
         reloaded.removeBookmark("42", "bm-1")
         assertEquals(1, ReadingStore(kv).bookmarksFor("42").size)
     }
+
+    @Test
+    fun `translation scope engines and novel title toggle persist across reloads`() {
+        val kv = InMemoryKeyValueStore()
+        val settings = SettingsStore(kv)
+        // Defaults: novel uses CUSTOM_LLM, title/caption/comment use GOOGLE, novel title toggle off
+        assertEquals(moe.huiguang.pixiv.data.net.TranslationProvider.CUSTOM_LLM, settings.current.translationNovelEngine)
+        assertEquals(moe.huiguang.pixiv.data.net.TranslationProvider.GOOGLE, settings.current.translationTitleEngine)
+        assertEquals(moe.huiguang.pixiv.data.net.TranslationProvider.GOOGLE, settings.current.translationCaptionEngine)
+        assertEquals(moe.huiguang.pixiv.data.net.TranslationProvider.GOOGLE, settings.current.translationCommentEngine)
+        assertFalse(settings.current.translateNovelTitle)
+
+        settings.setTranslationEngine(
+            moe.huiguang.pixiv.data.net.TranslationScope.NOVEL_BODY,
+            moe.huiguang.pixiv.data.net.TranslationProvider.GOOGLE,
+        )
+        settings.setTranslationEngine(
+            moe.huiguang.pixiv.data.net.TranslationScope.CAPTION,
+            moe.huiguang.pixiv.data.net.TranslationProvider.CUSTOM_LLM,
+        )
+        settings.setTranslationEngine(
+            moe.huiguang.pixiv.data.net.TranslationScope.COMMENT,
+            moe.huiguang.pixiv.data.net.TranslationProvider.OFF,
+        )
+        settings.setTranslationEngine(
+            moe.huiguang.pixiv.data.net.TranslationScope.TITLE,
+            moe.huiguang.pixiv.data.net.TranslationProvider.CUSTOM_LLM,
+        )
+        settings.setTranslateNovelTitle(true)
+
+        val reloaded = SettingsStore(kv).current
+        assertEquals(moe.huiguang.pixiv.data.net.TranslationProvider.GOOGLE, reloaded.translationNovelEngine)
+        assertEquals(moe.huiguang.pixiv.data.net.TranslationProvider.CUSTOM_LLM, reloaded.translationCaptionEngine)
+        assertEquals(moe.huiguang.pixiv.data.net.TranslationProvider.OFF, reloaded.translationCommentEngine)
+        assertEquals(moe.huiguang.pixiv.data.net.TranslationProvider.CUSTOM_LLM, reloaded.translationTitleEngine)
+        assertTrue(reloaded.translateNovelTitle)
+    }
 }
 
 class UrlTest {

@@ -318,6 +318,7 @@ internal class PixivAppApi(
         page: Int,
         rankingMode: RankingMode,
         paging: HomePaging?,
+        rankingDate: String? = null,
     ): List<SearchItem> = withContext(Dispatchers.IO) {
         when (section) {
             1 -> {
@@ -332,7 +333,7 @@ internal class PixivAppApi(
                     5 -> SearchCategory.MANGA
                     else -> null
                 }
-                rankingPage(page = page, category = cat, mode = mode)
+                rankingPage(page = page, category = cat, mode = mode, date = rankingDate)
             }
 
             2 -> {
@@ -387,7 +388,9 @@ internal class PixivAppApi(
         page: Int,
         category: SearchCategory?,
         mode: RankingMode,
+        date: String? = null,
     ): List<SearchItem> = withContext(Dispatchers.IO) {
+        val validDate = date?.trim()?.takeIf { PixivApi.RANKING_DATE_ISO_REGEX.matches(it) }
         val offset = ((page - 1).coerceAtLeast(0)) * 30
         val appMode = when (category) {
             SearchCategory.MANGA -> when (mode) {
@@ -404,9 +407,11 @@ internal class PixivAppApi(
                 RankingMode.ROOKIE -> "day_rookie"
             }
         }
+        val dateSuffix = validDate?.let { "&date=$it" }.orEmpty()
         val (code, body) = getAppJson(
-            "/v1/illust/ranking?mode=$appMode&filter=for_android&offset=$offset",
+            "/v1/illust/ranking?mode=$appMode&filter=for_android&offset=$offset$dateSuffix",
         )
+        if (code == 404 && validDate != null) return@withContext emptyList()
         if (code != 200) throw PixivException("HTTP $code", code)
         val json = JSONObject(body)
         parseIllustList(json.optJSONArray("illusts"), forcedCategory = category)
@@ -1114,10 +1119,17 @@ internal class PixivAppApi(
         val rawArr = json.optJSONArray("novels")
         val rawCount = rawArr?.length() ?: 0
         val hasMore = !isPreview && hasAppSearchNextPage(json, rawCount)
-        val filtered = filterSearchResults(parseNovelList(rawArr), rating, aiFilter, minBookmarks).let { list ->
+        val parsed = parseNovelList(rawArr)
+        val filtered = filterSearchResults(parsed, rating, aiFilter, minBookmarks).let { list ->
             if (limit > 0) list.take(limit) else list
         }
-        SearchStreamPage(items = filtered, hasMore = hasMore, nextPage = page + 1, rawCount = rawCount)
+        SearchStreamPage(
+            items = filtered,
+            hasMore = hasMore,
+            nextPage = page + 1,
+            rawCount = rawCount,
+            filteredByConditions = filtered.size < parsed.size,
+        )
     }
 
     suspend fun searchPage(

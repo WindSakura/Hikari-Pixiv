@@ -117,10 +117,10 @@ class SearchApiHttpTest {
                 "海", SearchMode.TAG, category = SearchCategory.ILLUST, aiFilter = SearchAiFilter.HIDE_AI, minBookmarks = 1000,
             )
             assertEquals(listOf("1"), first.items.map { it.id })
-            assertEquals((1..3).toList(), lookedUp.sorted())
+            assertEquals((1..6).toList(), lookedUp.sorted())
             assertTrue(first.hasMore)
             var tail = first
-            repeat(4) {
+            repeat(2) {
                 tail = api.searchArtworksPage(
                     "海", SearchMode.TAG, page = tail.nextPage, category = SearchCategory.ILLUST,
                     aiFilter = SearchAiFilter.HIDE_AI, minBookmarks = 1000, bookmarkContinuation = tail.bookmarkContinuation,
@@ -137,6 +137,86 @@ class SearchApiHttpTest {
             assertEquals(listOf("1", "14"), stricter.items.map { it.id })
             // Only the inaccessible work should require a second request.
             assertEquals(listOf(4), lookedUp.drop(13))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `web bookmark check skips single item 500 error and keeps verified matches`() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/ajax/search/") { ex ->
+                val body = """{"body":{"illust":{"data":[{"id":1},{"id":2},{"id":3}],"total":3}}}""".toByteArray()
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            createContext("/ajax/illust/") { ex ->
+                val id = ex.requestURI.path.substringAfterLast('/').toInt()
+                if (id == 2) {
+                    val body = """{"error":true}""".toByteArray()
+                    ex.sendResponseHeaders(500, body.size.toLong())
+                    ex.responseBody.use { it.write(body) }
+                } else {
+                    val body = """{"body":{"bookmarkCount":${if (id == 3) 2000 else 100}}}""".toByteArray()
+                    ex.sendResponseHeaders(200, body.size.toLong())
+                    ex.responseBody.use { it.write(body) }
+                }
+            }
+            start()
+        }
+        try {
+            val api = PixivApi(baseUrl = "http://127.0.0.1:${server.address.port}")
+            val result = api.searchArtworksPage(
+                "海", SearchMode.TAG, category = SearchCategory.ILLUST, minBookmarks = 1000,
+            )
+            assertEquals(listOf("3"), result.items.map { it.id })
+            assertTrue(result.filteredByConditions)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `app api searchNovelsPage marks filteredByConditions when client filter drops items`() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/search/novel") { ex ->
+                val body = """
+                    {
+                      "novels": [
+                        {
+                          "id": "901",
+                          "title": "Low",
+                          "x_restrict": 0,
+                          "total_bookmarks": 50,
+                          "text_length": 1000,
+                          "tags": [],
+                          "image_urls": {"medium": "https://i.pximg.net/n901.jpg"},
+                          "user": {"id": "1", "name": "U"}
+                        }
+                      ],
+                      "next_url": "https://app-api.pixiv.net/v1/search/novel?offset=30"
+                    }
+                """.trimIndent().toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val url = "http://127.0.0.1:${server.address.port}"
+            val api = PixivApi(
+                baseUrl = url,
+                appApiBaseUrl = url,
+                oauthTokenProvider = { "oauth-token" },
+                oauthRefreshTokenProvider = { "refresh-token" },
+                oauthExpiresAtProvider = { Long.MAX_VALUE },
+                oauthUserIdProvider = { "1001" },
+            )
+            val result = api.searchNovelsPage("海", SearchMode.TAG, minBookmarks = 1000)
+            assertTrue(result.items.isEmpty())
+            assertTrue(result.hasMore)
+            assertTrue(result.filteredByConditions)
         } finally {
             server.stop(0)
         }

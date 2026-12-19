@@ -29,6 +29,7 @@ import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.NovelBlocks
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.net.PixivOAuthClient
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.repo.EngagementEvent
 import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
@@ -70,6 +71,10 @@ class AppContainer(context: Context) {
 
     val oauthClient: PixivOAuthClient = PixivOAuthClient()
     val api: PixivApi = PixivApi(debugLogging = BuildConfig.DEBUG, oauthClient = oauthClient)
+    val translation: TranslationService = TranslationService(
+        cacheFile = app.filesDir.resolve("translation_cache/entries.json"),
+        legacyCacheFile = app.cacheDir.resolve("translation_cache.json"),
+    )
     private val mainHandler = Handler(Looper.getMainLooper())
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

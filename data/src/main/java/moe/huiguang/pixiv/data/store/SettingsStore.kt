@@ -18,6 +18,10 @@ import moe.huiguang.pixiv.data.net.OAuthTokenResponse
 import moe.huiguang.pixiv.data.net.Session
 import moe.huiguang.pixiv.data.net.SessionHolder
 import moe.huiguang.pixiv.data.net.StoredAccount
+import moe.huiguang.pixiv.data.net.TranslationConfig
+import moe.huiguang.pixiv.data.net.TranslationProvider
+import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.data.net.TranslationTargetLanguage
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -271,8 +275,36 @@ data class SettingsState(
     val searchHistoryFilter: Int = 0,
     val historyFilter: Int = 0,
     val downloadHistoryFilter: Int = 0,
+    val translationProvider: TranslationProvider = TranslationProvider.OFF,
+    val translationTargetLanguage: TranslationTargetLanguage = TranslationTargetLanguage.FOLLOW_APP,
+    val translationLlmBaseUrl: String = "",
+    val translationLlmApiKey: String = "",
+    val translationLlmModel: String = "",
+    val translationLlmPrompt: String = "",
+    val translationNovelEngine: TranslationProvider = TranslationProvider.CUSTOM_LLM,
+    val translationTitleEngine: TranslationProvider = TranslationProvider.GOOGLE,
+    val translationCaptionEngine: TranslationProvider = TranslationProvider.GOOGLE,
+    val translationCommentEngine: TranslationProvider = TranslationProvider.GOOGLE,
+    val translateNovelTitle: Boolean = false,
+    val autoTranslate: Boolean = false,
+    val immersiveViewing: Boolean = false,
     val reader: ReaderStyle = ReaderStyle(),
 ) {
+    val translationConfig: TranslationConfig
+        get() = TranslationConfig(
+            provider = translationProvider,
+            targetLanguage = translationTargetLanguage,
+            llmBaseUrl = translationLlmBaseUrl,
+            llmApiKey = translationLlmApiKey,
+            llmModel = translationLlmModel,
+            llmSystemPrompt = translationLlmPrompt,
+            autoTranslate = autoTranslate,
+            novelEngine = translationNovelEngine,
+            titleEngine = translationTitleEngine,
+            captionEngine = translationCaptionEngine,
+            commentEngine = translationCommentEngine,
+            translateNovelTitle = translateNovelTitle,
+        )
     val activeAccount: StoredAccount?
         get() = session?.userId?.let { uid -> accounts.firstOrNull { it.userId == uid } }
     val revealR18: Boolean get() = r18Filter == ContentFilterPolicy.SHOW
@@ -1096,6 +1128,80 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(viewerVertical = vertical)
     }
 
+    fun setTranslationProvider(provider: TranslationProvider) {
+        store.putString(KEY_TRANSLATION_PROVIDER, provider.key)
+        _state.value = _state.value.copy(translationProvider = provider)
+    }
+
+    fun setTranslationTargetLanguage(target: TranslationTargetLanguage) {
+        store.putString(KEY_TRANSLATION_TARGET_LANG, target.key)
+        _state.value = _state.value.copy(translationTargetLanguage = target)
+    }
+
+    fun setTranslationLlmBaseUrl(baseUrl: String) {
+        val trimmed = baseUrl.trim()
+        if (trimmed.isEmpty()) store.remove(KEY_TRANSLATION_LLM_BASE_URL)
+        else store.putString(KEY_TRANSLATION_LLM_BASE_URL, trimmed)
+        _state.value = _state.value.copy(translationLlmBaseUrl = trimmed)
+    }
+
+    fun setTranslationLlmApiKey(apiKey: String) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isEmpty()) store.remove(KEY_TRANSLATION_LLM_API_KEY)
+        else store.putString(KEY_TRANSLATION_LLM_API_KEY, trimmed)
+        _state.value = _state.value.copy(translationLlmApiKey = trimmed)
+    }
+
+    fun setTranslationLlmModel(model: String) {
+        val trimmed = model.trim()
+        if (trimmed.isEmpty()) store.remove(KEY_TRANSLATION_LLM_MODEL)
+        else store.putString(KEY_TRANSLATION_LLM_MODEL, trimmed)
+        _state.value = _state.value.copy(translationLlmModel = trimmed)
+    }
+
+    fun setTranslationLlmPrompt(prompt: String) {
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) store.remove(KEY_TRANSLATION_LLM_PROMPT)
+        else store.putString(KEY_TRANSLATION_LLM_PROMPT, trimmed)
+        _state.value = _state.value.copy(translationLlmPrompt = trimmed)
+    }
+
+    fun setAutoTranslate(enabled: Boolean) {
+        store.putBoolean(KEY_AUTO_TRANSLATE, enabled)
+        _state.value = _state.value.copy(autoTranslate = enabled)
+    }
+
+    fun setImmersiveViewing(enabled: Boolean) {
+        store.putBoolean(KEY_IMMERSIVE_VIEWING, enabled)
+        _state.value = _state.value.copy(immersiveViewing = enabled)
+    }
+
+    fun setTranslationEngine(scope: TranslationScope, provider: TranslationProvider) {
+        when (scope) {
+            TranslationScope.NOVEL_BODY -> {
+                store.putString(KEY_TRANSLATION_NOVEL_ENGINE, provider.key)
+                _state.value = _state.value.copy(translationNovelEngine = provider)
+            }
+            TranslationScope.TITLE -> {
+                store.putString(KEY_TRANSLATION_TITLE_ENGINE, provider.key)
+                _state.value = _state.value.copy(translationTitleEngine = provider)
+            }
+            TranslationScope.CAPTION -> {
+                store.putString(KEY_TRANSLATION_CAPTION_ENGINE, provider.key)
+                _state.value = _state.value.copy(translationCaptionEngine = provider)
+            }
+            TranslationScope.COMMENT -> {
+                store.putString(KEY_TRANSLATION_COMMENT_ENGINE, provider.key)
+                _state.value = _state.value.copy(translationCommentEngine = provider)
+            }
+        }
+    }
+
+    fun setTranslateNovelTitle(enabled: Boolean) {
+        store.putBoolean(KEY_TRANSLATE_NOVEL_TITLE, enabled)
+        _state.value = _state.value.copy(translateNovelTitle = enabled)
+    }
+
     // --------------------------------------------------------------- history
 
     /** Newest first, de-duplicated by (pid, kind), capped at [MAX_HISTORY]. */
@@ -1354,6 +1460,27 @@ class SettingsStore(private val store: KeyValueStore) {
             searchHistoryFilter = readInt(KEY_SEARCH_HISTORY_FILTER, 0).coerceIn(0, 3),
             historyFilter = readInt(KEY_HISTORY_FILTER, 0).coerceIn(0, 3),
             downloadHistoryFilter = readInt(KEY_DOWNLOAD_HISTORY_FILTER, 0).coerceIn(0, 2),
+            translationProvider = TranslationProvider.fromKey(store.getString(KEY_TRANSLATION_PROVIDER)),
+            translationTargetLanguage = TranslationTargetLanguage.fromKey(store.getString(KEY_TRANSLATION_TARGET_LANG)),
+            translationLlmBaseUrl = store.getString(KEY_TRANSLATION_LLM_BASE_URL).orEmpty(),
+            translationLlmApiKey = store.getString(KEY_TRANSLATION_LLM_API_KEY).orEmpty(),
+            translationLlmModel = store.getString(KEY_TRANSLATION_LLM_MODEL).orEmpty(),
+            translationLlmPrompt = store.getString(KEY_TRANSLATION_LLM_PROMPT).orEmpty(),
+            translationNovelEngine = store.getString(KEY_TRANSLATION_NOVEL_ENGINE)
+                ?.let(TranslationProvider::fromKey)
+                ?: TranslationProvider.CUSTOM_LLM,
+            translationTitleEngine = store.getString(KEY_TRANSLATION_TITLE_ENGINE)
+                ?.let(TranslationProvider::fromKey)
+                ?: TranslationProvider.GOOGLE,
+            translationCaptionEngine = store.getString(KEY_TRANSLATION_CAPTION_ENGINE)
+                ?.let(TranslationProvider::fromKey)
+                ?: TranslationProvider.GOOGLE,
+            translationCommentEngine = store.getString(KEY_TRANSLATION_COMMENT_ENGINE)
+                ?.let(TranslationProvider::fromKey)
+                ?: TranslationProvider.GOOGLE,
+            translateNovelTitle = store.getBoolean(KEY_TRANSLATE_NOVEL_TITLE, false),
+            autoTranslate = store.getBoolean(KEY_AUTO_TRANSLATE, false),
+            immersiveViewing = store.getBoolean(KEY_IMMERSIVE_VIEWING, false),
             reader = ReaderStyle(
                 fontSize = store.getString(KEY_READER_FONT)?.toIntOrNull()?.coerceIn(MIN_FONT, MAX_FONT) ?: 17,
                 weight = store.getString(KEY_READER_WEIGHT)?.toIntOrNull() ?: 400,
@@ -1711,6 +1838,19 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_SEARCH_HISTORY_FILTER = "search_history_filter"
         private const val KEY_HISTORY_FILTER = "history_filter"
         private const val KEY_DOWNLOAD_HISTORY_FILTER = "download_history_filter"
+        private const val KEY_TRANSLATION_PROVIDER = "translation_provider"
+        private const val KEY_TRANSLATION_TARGET_LANG = "translation_target_lang"
+        private const val KEY_TRANSLATION_LLM_BASE_URL = "translation_llm_base_url"
+        private const val KEY_TRANSLATION_LLM_API_KEY = "translation_llm_api_key"
+        private const val KEY_TRANSLATION_LLM_MODEL = "translation_llm_model"
+        private const val KEY_TRANSLATION_LLM_PROMPT = "translation_llm_prompt"
+        private const val KEY_TRANSLATION_NOVEL_ENGINE = "translation_novel_engine"
+        private const val KEY_TRANSLATION_TITLE_ENGINE = "translation_title_engine"
+        private const val KEY_TRANSLATION_CAPTION_ENGINE = "translation_caption_engine"
+        private const val KEY_TRANSLATION_COMMENT_ENGINE = "translation_comment_engine"
+        private const val KEY_TRANSLATE_NOVEL_TITLE = "translate_novel_title"
+        private const val KEY_AUTO_TRANSLATE = "auto_translate"
+        private const val KEY_IMMERSIVE_VIEWING = "immersive_viewing"
         const val KEY_NOTIF_SEEN_FOLLOWERS = "notif_seen_followers"
         const val KEY_NOTIF_SEEN_MYPIXIV = "notif_seen_mypixiv"
         const val KEY_NOTIF_SEEN_FOLLOW_WORKS = "notif_seen_follow_works"

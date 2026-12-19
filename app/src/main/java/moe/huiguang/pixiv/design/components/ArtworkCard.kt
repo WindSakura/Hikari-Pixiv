@@ -9,7 +9,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -241,7 +242,8 @@ fun ArtworkCard(
     val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType, item.tags, maskBlockedTags)
     val contentBadges = contentFilter.activeBadges(item.xRestrict, item.aiType, item.tags, maskBlockedTags)
     val imageUrl = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, imageQuality)
-    val pendingCover = (LocalContext.current.applicationContext as? App)?.container?.pendingCover
+    val appContainer = (LocalContext.current.applicationContext as? App)?.container
+    val pendingCover = appContainer?.pendingCover
     // Only the click reads the key, so loading thumbnails never recompose the grid.
     val coverKey = remember(item.id, imageUrl) { mutableStateOf<MemoryCache.Key?>(null) }
     // A covered image must include the blur, mask and badges but exclude the navigation bar.
@@ -339,8 +341,31 @@ fun ArtworkCard(
             }
         }
         Spacer(Modifier.height(7.dp))
-        val titleText = item.title.ifBlank { stringResource(R.string.untitled_work) }
-        val seriesText = if (isNovel && !item.seriesTitle.isNullOrBlank()) item.seriesTitle.orEmpty() else null
+        val rawTitleText = item.title.ifBlank { stringResource(R.string.untitled_work) }
+        val novelTranslationConfig = if (isNovel && appContainer != null) {
+            appContainer.settings.state.collectAsState().value.translationConfig
+        } else {
+            null
+        }
+        val titleText = if (isNovel && item.title.isNotBlank() && appContainer != null && novelTranslationConfig != null) {
+            moe.huiguang.pixiv.ui.common.rememberTranslatedNovelTitle(
+                title = item.title,
+                service = appContainer.translation,
+                config = novelTranslationConfig,
+            ).ifBlank { rawTitleText }
+        } else {
+            rawTitleText
+        }
+        val rawSeriesText = if (isNovel && !item.seriesTitle.isNullOrBlank()) item.seriesTitle.orEmpty() else null
+        val seriesText = if (rawSeriesText != null && appContainer != null && novelTranslationConfig != null) {
+            moe.huiguang.pixiv.ui.common.rememberTranslatedNovelTitle(
+                title = rawSeriesText,
+                service = appContainer.translation,
+                config = novelTranslationConfig,
+            ).ifBlank { rawSeriesText }
+        } else {
+            rawSeriesText
+        }
         val descText = if (isNovel && item.description.isNotBlank()) item.description else null
         val authorText = if (showAuthor && item.userName.isNotBlank()) item.userName else null
         if (!showFavoriteButton) {

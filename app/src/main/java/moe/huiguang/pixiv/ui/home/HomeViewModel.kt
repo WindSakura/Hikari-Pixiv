@@ -34,6 +34,12 @@ sealed interface HomeUiState {
     data class Error(val message: String) : HomeUiState
 }
 
+/** Key identifying a ranking stream by tab (`0..5`) and optional ISO date (`yyyy-MM-dd`). */
+data class RankingBucketKey(
+    val tab: Int,
+    val date: String? = null,
+)
+
 /**
  * Snapshot of one bookmark visibility stream ("公开收藏" or "非公开收藏")
  * stored separately as [artworks] and [novels] so Home's multi-select work
@@ -66,12 +72,24 @@ class HomeViewModel(
     )
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
-    /** Extra ranking tabs (1=weekly, 2=monthly, 3=rookie, 4=illust, 5=manga); tab 0 uses feed.ranking. */
-    private val _rankingBuckets = MutableStateFlow<Map<Int, List<SearchItem>>>(emptyMap())
-    val rankingBuckets: StateFlow<Map<Int, List<SearchItem>>> = _rankingBuckets.asStateFlow()
+    /** Extra or historical ranking streams keyed by (tab, date); (0, null) uses feed.ranking. */
+    private val _rankingBuckets = MutableStateFlow<Map<RankingBucketKey, List<SearchItem>>>(emptyMap())
+    val rankingBuckets: StateFlow<Map<RankingBucketKey, List<SearchItem>>> = _rankingBuckets.asStateFlow()
 
-    private val _rankingErrors = MutableStateFlow<Map<Int, String>>(emptyMap())
-    val rankingErrors: StateFlow<Map<Int, String>> = _rankingErrors.asStateFlow()
+    private val _rankingErrors = MutableStateFlow<Map<RankingBucketKey, String>>(emptyMap())
+    val rankingErrors: StateFlow<Map<RankingBucketKey, String>> = _rankingErrors.asStateFlow()
+
+    private val _rankingLoadingMore = MutableStateFlow<Set<RankingBucketKey>>(emptySet())
+    val rankingLoadingMore: StateFlow<Set<RankingBucketKey>> = _rankingLoadingMore.asStateFlow()
+
+    private val _rankingLoadMoreErrors = MutableStateFlow<Set<RankingBucketKey>>(emptySet())
+    val rankingLoadMoreErrors: StateFlow<Set<RankingBucketKey>> = _rankingLoadMoreErrors.asStateFlow()
+
+    private val _rankingLoadMoreErrorMessages = MutableStateFlow<Map<RankingBucketKey, String>>(emptyMap())
+    val rankingLoadMoreErrorMessages: StateFlow<Map<RankingBucketKey, String>> = _rankingLoadMoreErrorMessages.asStateFlow()
+
+    private val _rankingEndReached = MutableStateFlow<Set<RankingBucketKey>>(emptySet())
+    val rankingEndReached: StateFlow<Set<RankingBucketKey>> = _rankingEndReached.asStateFlow()
 
     /** Cached bookmark streams keyed by `privateOnly` (`false` = public, `true` = private). */
     private val _bookmarkBuckets = MutableStateFlow<Map<Boolean, HomeBookmarkFeed>>(emptyMap())
@@ -150,6 +168,9 @@ class HomeViewModel(
     private var pixivisionJob: Job? = null
     private var pixivisionFetched = false
     private val bucketJobs = HashMap<Pair<Int, Int>, Job>()
+    private val rankingPageByKey = HashMap<RankingBucketKey, Int>()
+    private val rankingDryBatches = HashMap<RankingBucketKey, Int>()
+    private val rankingJobs = HashMap<RankingBucketKey, Job>()
     /** Tracks whether the user has scrolled down the Recommend waterfall, so background refresh waits safely. */
     private var recommendScrolledAway = false
     /** A cached feed paints instantly, then refreshes once per process. */
@@ -232,10 +253,16 @@ class HomeViewModel(
         sessionId: String?,
         activeSection: Int = HOME_SECTION_RECOMMEND,
         bookmarkPrivate: Boolean = false,
+        rankingTab: Int = 0,
+        rankingDate: String? = null,
     ) {
         owner = sessionId
         if (activeSection == HOME_SECTION_BOOKMARKS && _state.value is HomeUiState.Content) {
             refreshBookmarkSection(sessionId, bookmarkPrivate)
+            return
+        }
+        if (activeSection == HOME_SECTION_RANKING && !rankingDate.isNullOrBlank() && _state.value is HomeUiState.Content) {
+            refreshDatedRanking(RankingBucketKey(rankingTab, rankingDate))
             return
         }
         refreshPending = false
@@ -246,6 +273,42 @@ class HomeViewModel(
         loadJob?.cancel()
         resetPaginationState()
         load(manual = true)
+    }
+
+    private fun refreshDatedRanking(key: RankingBucketKey) {
+        rankingJobs[key]?.cancel()
+        rankingDryBatches.remove(key)
+        rankingPageByKey.remove(key)
+        _rankingErrors.value = _rankingErrors.value - key
+        _rankingLoadMoreErrors.value = _rankingLoadMoreErrors.value - key
+        _rankingLoadMoreErrorMessages.value = _rankingLoadMoreErrorMessages.value - key
+        _rankingEndReached.value = _rankingEndReached.value - key
+        _refreshing.value = true
+        _rankingLoadingMore.value = _rankingLoadingMore.value + key
+        rankingJobs[key] = viewModelScope.launch {
+            runCatching {
+                api.homeSectionMore(
+                    section = HOME_SECTION_RANKING,
+                    category = key.tab,
+                    page = 1,
+                    rankingDate = key.date,
+                )
+            }
+                .onSuccess { fetched ->
+                    val unique = fetched.distinctBy { it.category to it.id }
+                    _rankingBuckets.value = _rankingBuckets.value + (key to unique)
+                    rankingPageByKey[key] = 1
+                    if (unique.isEmpty()) {
+                        _rankingEndReached.value = _rankingEndReached.value + key
+                    }
+                }
+                .onFailure { err ->
+                    if (err is CancellationException) throw err
+                    _rankingErrors.value = _rankingErrors.value + (key to formatThrowableMarker(err))
+                }
+            _rankingLoadingMore.value = _rankingLoadingMore.value - key
+            _refreshing.value = false
+        }
     }
 
     private fun refreshBookmarkSection(sessionId: String?, privateOnly: Boolean) {
@@ -348,12 +411,20 @@ class HomeViewModel(
         paging = HomePaging()
         bucketJobs.values.forEach { it.cancel() }
         bucketJobs.clear()
+        rankingJobs.values.forEach { it.cancel() }
+        rankingJobs.clear()
+        rankingPageByKey.clear()
+        rankingDryBatches.clear()
         pageByBucket.clear()
         dryBatches.clear()
         relay = RecommendationRelay()
         _loadingMore.value = emptySet()
         _rankingBuckets.value = emptyMap()
         _rankingErrors.value = emptyMap()
+        _rankingLoadingMore.value = emptySet()
+        _rankingLoadMoreErrors.value = emptySet()
+        _rankingLoadMoreErrorMessages.value = emptyMap()
+        _rankingEndReached.value = emptySet()
         _bookmarkBuckets.value = emptyMap()
         _bookmarkErrors.value = emptyMap()
         _loadMoreErrors.value = emptySet()
@@ -370,26 +441,93 @@ class HomeViewModel(
         _state.value = HomeUiState.Content(feed)
     }
 
-    /** Loads page 1 on demand for non-default ranking tabs (`1..5`). */
-    fun ensureRankingTab(tab: Int, forceRetry: Boolean = false) {
-        if (tab == 0 || (tab in _rankingBuckets.value && !forceRetry)) return
-        val bucket = 1 to tab
-        if (bucket in _loadingMore.value || (!forceRetry && bucket in _endReached.value)) return
-        _rankingErrors.value = _rankingErrors.value - tab
-        if (forceRetry) _endReached.value = _endReached.value - bucket
-        _loadingMore.value = _loadingMore.value + bucket
-        bucketJobs[bucket] = viewModelScope.launch {
-            runCatching { api.homeSectionMore(section = 1, category = tab, page = 1) }
+    /** Loads page 1 on demand for non-default ranking tabs or historical dates. */
+    fun ensureRankingTab(tab: Int, date: String? = null, forceRetry: Boolean = false) {
+        val normalizedDate = date?.takeIf { it.isNotBlank() }
+        if (tab == 0 && normalizedDate == null) return
+        val key = RankingBucketKey(tab, normalizedDate)
+        if (key in _rankingBuckets.value && !forceRetry) return
+        if (key in _rankingLoadingMore.value || (!forceRetry && key in _rankingEndReached.value)) return
+        _rankingErrors.value = _rankingErrors.value - key
+        _rankingLoadMoreErrors.value = _rankingLoadMoreErrors.value - key
+        _rankingLoadMoreErrorMessages.value = _rankingLoadMoreErrorMessages.value - key
+        if (forceRetry) _rankingEndReached.value = _rankingEndReached.value - key
+        _rankingLoadingMore.value = _rankingLoadingMore.value + key
+        rankingJobs[key] = viewModelScope.launch {
+            runCatching {
+                api.homeSectionMore(
+                    section = HOME_SECTION_RANKING,
+                    category = tab,
+                    page = 1,
+                    rankingDate = normalizedDate,
+                )
+            }
                 .onSuccess { fetched ->
                     val unique = fetched.distinctBy { it.category to it.id }
-                    _rankingBuckets.value = _rankingBuckets.value + (tab to unique)
-                    pageByBucket[bucket] = 1
-                    if (unique.isEmpty()) _endReached.value = _endReached.value + bucket
+                    _rankingBuckets.value = _rankingBuckets.value + (key to unique)
+                    rankingPageByKey[key] = 1
+                    if (unique.isEmpty()) _rankingEndReached.value = _rankingEndReached.value + key
                 }
                 .onFailure { e ->
-                    _rankingErrors.value = _rankingErrors.value + (tab to formatThrowableMarker(e))
+                    if (e is CancellationException) throw e
+                    _rankingErrors.value = _rankingErrors.value + (key to formatThrowableMarker(e))
                 }
-            _loadingMore.value = _loadingMore.value - bucket
+            _rankingLoadingMore.value = _rankingLoadingMore.value - key
+        }
+    }
+
+    /** Appends the next page for a ranking stream identified by ([tab], [date]). */
+    fun loadMoreRanking(tab: Int, date: String? = null, retryFromError: Boolean = false) {
+        val current = (_state.value as? HomeUiState.Content)?.feed ?: return
+        val normalizedDate = date?.takeIf { it.isNotBlank() }
+        val key = RankingBucketKey(tab, normalizedDate)
+        if (key in _rankingLoadingMore.value || key in _rankingEndReached.value) return
+        if (!retryFromError && key in _rankingLoadMoreErrors.value) return
+        if (!(tab == 0 && normalizedDate == null) && key !in _rankingBuckets.value) {
+            ensureRankingTab(tab, normalizedDate, forceRetry = retryFromError)
+            return
+        }
+        _rankingLoadMoreErrors.value = _rankingLoadMoreErrors.value - key
+        _rankingLoadMoreErrorMessages.value = _rankingLoadMoreErrorMessages.value - key
+        val nextPage = (rankingPageByKey[key] ?: 1) + 1
+        _rankingLoadingMore.value = _rankingLoadingMore.value + key
+        rankingJobs[key] = viewModelScope.launch {
+            runCatching {
+                api.homeSectionMore(
+                    section = HOME_SECTION_RANKING,
+                    category = tab,
+                    page = nextPage,
+                    rankingDate = normalizedDate,
+                )
+            }.onSuccess { fetched ->
+                val latest = (_state.value as? HomeUiState.Content)?.feed ?: current
+                val targetList = if (tab == 0 && normalizedDate == null) {
+                    latest.ranking
+                } else {
+                    _rankingBuckets.value[key].orEmpty()
+                }
+                val fresh = filterFresh(targetList, fetched)
+                if (fresh.isNotEmpty()) {
+                    rankingDryBatches[key] = 0
+                    rankingPageByKey[key] = nextPage
+                    if (tab == 0 && normalizedDate == null) {
+                        _state.value = HomeUiState.Content(latest.copy(ranking = latest.ranking + fresh))
+                    } else {
+                        _rankingBuckets.value = _rankingBuckets.value + (key to (targetList + fresh))
+                    }
+                } else {
+                    val misses = (rankingDryBatches[key] ?: 0) + 1
+                    rankingDryBatches[key] = misses
+                    if (fetched.isEmpty() || misses >= 3) {
+                        _rankingEndReached.value = _rankingEndReached.value + key
+                    }
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                _rankingLoadMoreErrors.value = _rankingLoadMoreErrors.value + key
+                _rankingLoadMoreErrorMessages.value = _rankingLoadMoreErrorMessages.value + (key to formatThrowableMarker(err))
+            }
+            _rankingLoadingMore.value = _rankingLoadingMore.value - key
         }
     }
 
@@ -488,8 +626,8 @@ class HomeViewModel(
         val bucket = section to category
         if (bucket in _loadingMore.value || bucket in _endReached.value) return
         if (!retryFromError && bucket in _loadMoreErrors.value) return
-        if (section == HOME_SECTION_RANKING && category != 0 && category !in _rankingBuckets.value) {
-            ensureRankingTab(category)
+        if (section == HOME_SECTION_RANKING) {
+            loadMoreRanking(category, date = null, retryFromError = retryFromError)
             return
         }
         if (section == HOME_SECTION_BOOKMARKS) {
@@ -557,34 +695,6 @@ class HomeViewModel(
                 } catch (e: Exception) {
                     _loadMoreErrors.value += bucket
                     _loadMoreErrorMessages.value += bucket to formatThrowableMarker(e)
-                }
-            } else if (section == 1) {
-                val result = runCatching {
-                    fetchSectionBatch(section = 1, category = category, nextPage = nextPage)
-                }
-                result.onSuccess { fetched ->
-                    val latest = (_state.value as? HomeUiState.Content)?.feed ?: current
-                    val targetList = if (category == 0) latest.ranking else _rankingBuckets.value[category].orEmpty()
-                    val fresh = filterFresh(targetList, fetched)
-                    if (fresh.isNotEmpty()) {
-                        dryBatches[bucket] = 0
-                        pageByBucket[bucket] = nextPage
-                        if (category != 0) {
-                            _rankingBuckets.value = _rankingBuckets.value + (category to (targetList + fresh))
-                        } else {
-                            _state.value = HomeUiState.Content(latest.copy(ranking = latest.ranking + fresh))
-                        }
-                    } else {
-                        val misses = (dryBatches[bucket] ?: 0) + 1
-                        dryBatches[bucket] = misses
-                        if (fetched.isEmpty() || misses >= 3) {
-                            _endReached.value = _endReached.value + bucket
-                        }
-                    }
-                }.onFailure {
-                    if (it is CancellationException) throw it
-                    _loadMoreErrors.value = _loadMoreErrors.value + bucket
-                    _loadMoreErrorMessages.value = _loadMoreErrorMessages.value + (bucket to formatThrowableMarker(it))
                 }
             } else {
                 val showIllust = (category and HOME_FILTER_ILLUST) != 0

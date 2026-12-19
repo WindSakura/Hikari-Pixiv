@@ -881,6 +881,7 @@ fun AboutDocScreen(
                             DocSection(R.string.about_agreement_sec_service_title, R.string.about_agreement_sec_service_body),
                             DocSection(R.string.about_agreement_sec_network_title, R.string.about_agreement_sec_network_body),
                             DocSection(R.string.about_agreement_sec_storage_title, R.string.about_agreement_sec_storage_body),
+                            DocSection(R.string.about_agreement_sec_translation_title, R.string.about_agreement_sec_translation_body),
                             DocSection(R.string.about_agreement_sec_privacy_title, R.string.about_agreement_sec_privacy_body),
                         ),
                     )
@@ -890,6 +891,7 @@ fun AboutDocScreen(
                         sections = listOf(
                             DocSection(R.string.about_copyright_sec_works_title, R.string.about_copyright_sec_works_body),
                             DocSection(R.string.about_copyright_sec_ui_title, R.string.about_copyright_sec_ui_body),
+                            DocSection(R.string.about_copyright_sec_translation_title, R.string.about_copyright_sec_translation_body),
                             DocSection(R.string.about_copyright_sec_disclaimer_title, R.string.about_copyright_sec_disclaimer_body),
                         ),
                     )

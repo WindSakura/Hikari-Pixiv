@@ -96,6 +96,7 @@ internal class CookieEncryptingKeyValueStore(
         const val KEY_PENDING_PKCE_VERIFIER = "pending_pkce_verifier"
         const val KEY_USER_ID = "user_id"
         const val KEY_USER_NAME = "session_user_name"
+        const val KEY_TRANSLATION_LLM_API_KEY = "translation_llm_api_key"
         val SENSITIVE_KEYS = setOf(
             KEY_SESSION_COOKIE,
             KEY_STORED_ACCOUNTS,
@@ -104,6 +105,7 @@ internal class CookieEncryptingKeyValueStore(
             KEY_PENDING_PKCE_VERIFIER,
             KEY_USER_ID,
             KEY_USER_NAME,
+            KEY_TRANSLATION_LLM_API_KEY,
         )
         const val KEY_ALIAS = "huiguang_session_cookie_v1"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"

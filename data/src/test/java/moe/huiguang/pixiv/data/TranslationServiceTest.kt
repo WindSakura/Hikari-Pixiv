@@ -1,0 +1,949 @@
+package moe.huiguang.pixiv.data
+
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
+import moe.huiguang.pixiv.data.net.TranslationConfig
+import moe.huiguang.pixiv.data.net.TranslationException
+import moe.huiguang.pixiv.data.net.TranslationProvider
+import moe.huiguang.pixiv.data.net.TranslationService
+import moe.huiguang.pixiv.data.net.TranslationTargetLanguage
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicInteger
+
+class TranslationServiceTest {
+
+    @Test
+    fun `google gtx parses multi-segment output, detects source language, and caches repeats`() = runBlocking {
+        val calls = AtomicInteger()
+        var lastMethod = ""
+        var lastQuery = ""
+        var lastBody = ""
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/translate_a/single") { ex ->
+                calls.incrementAndGet()
+                lastMethod = ex.requestMethod
+                lastQuery = ex.requestURI.rawQuery.orEmpty()
+                lastBody = ex.requestBody.bufferedReader().readText()
+                val body = """[[["你好，","こんにちは、",null,null,10],["世界！","世界！",null,null,10]],null,"ja"]"""
+                    .toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(
+                googleEndpoint = "http://127.0.0.1:${server.address.port}/translate_a/single",
+                allowLoopbackForTest = true,
+            )
+            val config = TranslationConfig(
+                provider = TranslationProvider.GOOGLE,
+                targetLanguage = TranslationTargetLanguage.ZH_CN,
+            )
+            val first = service.translate("こんにちは、世界！", config, appLocaleTag = "zh-CN")
+            assertEquals("你好，世界！", first.translatedText)
+            assertEquals("ja", first.detectedSourceLang)
+            assertFalse(first.fromCache)
+            assertEquals("POST", lastMethod)
+            assertTrue(lastQuery.contains("tl=zh-CN"))
+            assertTrue(lastBody.contains("q="))
+            assertEquals(1, calls.get())
+
+            val second = service.translate("こんにちは、世界！", config, appLocaleTag = "zh-CN")
+            assertEquals("你好，世界！", second.translatedText)
+            assertTrue(second.fromCache)
+            assertEquals(1, calls.get())
+
+            service.clearCache()
+            val third = service.translate("こんにちは、世界！", config, appLocaleTag = "zh-CN")
+            assertFalse(third.fromCache)
+            assertEquals(2, calls.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `custom llm sends openai chat completions payload with bearer auth and normalizes url`() = runBlocking {
+        val capturedPaths = mutableListOf<String>()
+        var capturedAuth = ""
+        var capturedJson: JSONObject? = null
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                capturedPaths += ex.requestURI.rawPath
+                capturedAuth = ex.requestHeaders.getFirst("Authorization").orEmpty()
+                capturedJson = JSONObject(ex.requestBody.bufferedReader().readText())
+                val body = """
+                    {
+                      "choices": [
+                        {
+                          "message": {
+                            "role": "assistant",
+                            "content": "感谢观看新作！"
+                          }
+                        }
+                      ]
+                    }
+                """.trimIndent().toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}/v1"
+            val service = TranslationService(allowLoopbackForTest = true)
+            val config = TranslationConfig(
+                provider = TranslationProvider.CUSTOM_LLM,
+                targetLanguage = TranslationTargetLanguage.ZH_CN,
+                llmBaseUrl = "$baseUrl/",
+                llmApiKey = "sk-test-secret-1234",
+                llmModel = "gpt-4o-mini",
+                llmSystemPrompt = "Translate accurately.",
+            )
+            val res = service.translate("新作を見てくれてありがとう！", config, appLocaleTag = "zh-CN")
+            assertEquals("感谢观看新作！", res.translatedText)
+            assertEquals("/v1/chat/completions", capturedPaths.single())
+            assertEquals("Bearer sk-test-secret-1234", capturedAuth)
+            assertEquals("gpt-4o-mini", capturedJson?.optString("model"))
+            val messages = capturedJson?.optJSONArray("messages")
+            assertEquals(2, messages?.length())
+            assertEquals("system", messages?.getJSONObject(0)?.optString("role"))
+            assertEquals("Translate accurately.", messages?.getJSONObject(0)?.optString("content"))
+            assertEquals("user", messages?.getJSONObject(1)?.optString("role"))
+
+            assertEquals(
+                "https://api.example.com/v1/chat/completions",
+                TranslationService.normalizeChatCompletionsUrl("https://api.example.com/v1/"),
+            )
+            assertEquals(
+                "https://api.example.com/v1/chat/completions",
+                TranslationService.normalizeChatCompletionsUrl("https://api.example.com/v1/chat/completions"),
+            )
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `rejects cleartext http endpoint when loopback test mode is disabled`() = runBlocking {
+        val service = TranslationService()
+        val config = TranslationConfig(
+            provider = TranslationProvider.CUSTOM_LLM,
+            llmBaseUrl = "http://example.com/v1",
+            llmApiKey = "sk-123456",
+            llmModel = "gpt-4o-mini",
+        )
+        val ex = runCatching { service.translate("hello", config, "zh-CN") }.exceptionOrNull()
+        assertTrue(ex is TranslationException)
+        assertTrue(ex!!.message.orEmpty().contains("HTTPS"))
+    }
+
+    @Test
+    fun `redacts api key from error payloads`() = runBlocking {
+        val secretKey = "sk-super-secret-value-9999"
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val body = """{"error":{"message":"Incorrect API key provided: $secretKey"}}""".toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(401, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(allowLoopbackForTest = true)
+            val config = TranslationConfig(
+                provider = TranslationProvider.CUSTOM_LLM,
+                llmBaseUrl = "http://127.0.0.1:${server.address.port}/v1",
+                llmApiKey = secretKey,
+                llmModel = "gpt-4o-mini",
+            )
+            val ex = runCatching { service.translate("hello", config, "zh-CN") }.exceptionOrNull()
+            assertTrue(ex is TranslationException)
+            assertFalse(ex!!.message.orEmpty().contains(secretKey))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `target language resolves follow_app locale codes accurately`() {
+        assertEquals("zh-TW", TranslationTargetLanguage.resolveGoogleCode(TranslationTargetLanguage.FOLLOW_APP, "zh-HK"))
+        assertEquals("zh-TW", TranslationTargetLanguage.resolveGoogleCode(TranslationTargetLanguage.FOLLOW_APP, "zh-Hant-TW"))
+        assertEquals("zh-CN", TranslationTargetLanguage.resolveGoogleCode(TranslationTargetLanguage.FOLLOW_APP, "zh-CN"))
+        assertEquals("en", TranslationTargetLanguage.resolveGoogleCode(TranslationTargetLanguage.FOLLOW_APP, "en-US"))
+        assertEquals("ja", TranslationTargetLanguage.resolveGoogleCode(TranslationTargetLanguage.FOLLOW_APP, "ja-JP"))
+        assertEquals("en", TranslationTargetLanguage.resolveGoogleCode(TranslationTargetLanguage.EN, "zh-CN"))
+    }
+
+    @Test
+    fun `needsTranslation skips same-language, emojis, urls, handles, and laughter`() {
+        val emojis = setOf("(smile)", "(happy)", "(heart)")
+
+        // Chinese text
+        assertFalse(TranslationService.needsTranslation("画得太好看了！", "zh-CN"))
+        assertTrue(TranslationService.needsTranslation("画得太好看了！", "zh-TW"))
+        assertTrue(TranslationService.needsTranslation("这个 OC 很棒", "zh-TW"))
+        assertFalse(TranslationService.needsTranslation("這個 OC 很棒", "zh-TW"))
+        assertTrue(TranslationService.needsTranslation("這個 OC 很棒", "zh-CN"))
+        assertFalse(TranslationService.needsTranslation("皇后在公里外的山谷游泳", "zh-TW"))
+        assertFalse(TranslationService.needsTranslation("太好了(smile)", "zh-CN", emojis))
+        assertTrue(TranslationService.needsTranslation("画得太好看了！", "en"))
+        assertTrue(TranslationService.needsTranslation("画得太好看了！", "ja"))
+
+        // Japanese text
+        assertTrue(TranslationService.needsTranslation("すごく可愛い！", "zh-CN"))
+        assertTrue(TranslationService.needsTranslation("ありがとう(happy)", "en", emojis))
+        assertFalse(TranslationService.needsTranslation("すごく可愛い！", "ja"))
+        assertFalse(TranslationService.needsTranslation("ありがとう(happy)", "ja", emojis))
+
+        // English text
+        assertTrue(TranslationService.needsTranslation("Amazing lighting and colors!", "zh-CN"))
+        assertTrue(TranslationService.needsTranslation("Amazing lighting and colors!", "ja"))
+        assertFalse(TranslationService.needsTranslation("Amazing lighting and colors!", "en"))
+
+        // Non-linguistic / ignored tokens
+        for (target in listOf("zh-CN", "zh-TW", "ja", "en")) {
+            assertFalse(TranslationService.needsTranslation("https://pixiv.net/artworks/123", target))
+            assertFalse(TranslationService.needsTranslation("23333", target))
+            assertFalse(TranslationService.needsTranslation("!!!", target))
+            assertFalse(TranslationService.needsTranslation("(smile)(heart)", target, emojis))
+            assertFalse(TranslationService.needsTranslation("wwwww", target))
+            assertFalse(TranslationService.needsTranslation("@artist_name", target))
+        }
+    }
+
+    @Test
+    fun `google gtx zh-TW sends sl=zh-CN and converts echoed simplified text to traditional`() = runBlocking {
+        var lastQuery = ""
+        val echoed = "画得太好看了，这个 OC 很棒"
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/translate_a/single") { ex ->
+                lastQuery = ex.requestURI.rawQuery.orEmpty()
+                val body = """[[["$echoed","$echoed",null,null,10]],null,"zh-CN"]"""
+                    .toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(
+                googleEndpoint = "http://127.0.0.1:${server.address.port}/translate_a/single",
+                allowLoopbackForTest = true,
+            )
+            val config = TranslationConfig(
+                provider = TranslationProvider.GOOGLE,
+                targetLanguage = TranslationTargetLanguage.ZH_TW,
+            )
+            val res = service.translate(echoed, config, appLocaleTag = "zh-HK")
+            assertTrue("expected sl=zh-CN in query: $lastQuery", lastQuery.contains("sl=zh-CN"))
+            assertTrue("expected tl=zh-TW in query: $lastQuery", lastQuery.contains("tl=zh-TW"))
+            assertEquals("畫得太好看了，這個 OC 很棒", res.translatedText)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `sanitizeLlmTranslation strips think blocks and outer code fences`() {
+        val rawThink = "<think>First analyze tone\nand terms.</think>\n\n你好。\n欢迎来到绘光。"
+        assertEquals("你好。\n欢迎来到绘光。", TranslationService.sanitizeLlmTranslation(rawThink))
+
+        val rawFence = "```text\n第一段。\n第二段。\n```"
+        assertEquals("第一段。\n第二段。", TranslationService.sanitizeLlmTranslation(rawFence))
+
+        val rawBoth = "<think>reasoning</think>\n```\n訳文です。\n```"
+        assertEquals("訳文です。", TranslationService.sanitizeLlmTranslation(rawBoth))
+    }
+
+    @Test
+    fun `normalizeModelsUrl handles trailing slashes and chat completions suffix`() {
+        assertEquals(
+            "https://api.example.com/v1/models",
+            TranslationService.normalizeModelsUrl("https://api.example.com/v1"),
+        )
+        assertEquals(
+            "https://api.example.com/v1/models",
+            TranslationService.normalizeModelsUrl("https://api.example.com/v1/"),
+        )
+        assertEquals(
+            "https://api.example.com/v1/models",
+            TranslationService.normalizeModelsUrl("https://api.example.com/v1/chat/completions"),
+        )
+    }
+
+    @Test
+    fun `fetchModels parses sorted unique model ids and redacts secret on error`() = runBlocking {
+        val secret = "sk-models-secret-12345"
+        var failMode = false
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/models") { ex ->
+                val body = if (failMode) {
+                    """{"error":{"message":"Invalid key $secret"}}""".toByteArray()
+                } else {
+                    """{"data":[{"id":"gpt-4o"},{"id":"deepseek-chat"},{"id":"gpt-4o"}]}""".toByteArray()
+                }
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(if (failMode) 401 else 200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(allowLoopbackForTest = true)
+            val config = TranslationConfig(
+                provider = TranslationProvider.CUSTOM_LLM,
+                llmBaseUrl = "http://127.0.0.1:${server.address.port}/v1/chat/completions",
+                llmApiKey = secret,
+                llmModel = "gpt-4o-mini",
+            )
+            assertEquals(listOf("deepseek-chat", "gpt-4o"), service.fetchModels(config))
+
+            failMode = true
+            val ex = runCatching { service.fetchModels(config) }.exceptionOrNull()
+            assertTrue(ex is TranslationException)
+            assertFalse(ex!!.message.orEmpty().contains(secret))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `translateBatch batches llm segments, caches results, and falls back when marker is missing`() = runBlocking {
+        val calls = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/chat/completions") { ex ->
+                val callNum = calls.incrementAndGet()
+                val reqJson = JSONObject(ex.requestBody.bufferedReader().readText())
+                val userText = reqJson.getJSONArray("messages").getJSONObject(1).getString("content")
+                val reply = when {
+                    // Omit SEG_1 on the batch call to exercise single-segment fallback.
+                    callNum == 1 -> "<<<SEG_0>>>\n第一章 晨光\n<<<SEG_2>>>\n晚安。"
+                    userText.contains("おはようございます") -> "早上好。"
+                    else -> "回退译文"
+                }
+                val body = JSONObject().put(
+                    "choices",
+                    org.json.JSONArray().put(
+                        JSONObject().put(
+                            "message",
+                            JSONObject().put("role", "assistant").put("content", reply),
+                        ),
+                    ),
+                ).toString().toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(allowLoopbackForTest = true)
+            val config = TranslationConfig(
+                provider = TranslationProvider.CUSTOM_LLM,
+                targetLanguage = TranslationTargetLanguage.ZH_CN,
+                llmBaseUrl = "http://127.0.0.1:${server.address.port}/v1",
+                llmApiKey = "sk-batch-key",
+                llmModel = "deepseek-chat",
+            )
+            val input = listOf("第一章 朝光", "", "おはようございます", "おやすみ。")
+            val out = service.translateBatch(input, config, appLocaleTag = "zh-CN", contextHint = "奇幻轻小说")
+            assertEquals(listOf("第一章 晨光", "", "早上好。", "晚安。"), out)
+            // 1 batch call + 1 fallback call for the omitted segment
+            assertEquals(2, calls.get())
+
+            // Second call should hit cache entirely (0 extra HTTP calls)
+            val cached = service.translateBatch(input, config, appLocaleTag = "zh-CN")
+            assertEquals(out, cached)
+            assertEquals(2, calls.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `translateBatch google gtx batches segments and normalizes to traditional chinese`() = runBlocking {
+        val calls = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/translate_a/single") { ex ->
+                calls.incrementAndGet()
+                val joined = "###0###\n画得太好看了\n\n###1###\n这个故事很棒"
+                val escaped = JSONObject.quote(joined)
+                val body = """[[[$escaped,$escaped,null,null,10]],null,"zh-CN"]"""
+                    .toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(
+                googleEndpoint = "http://127.0.0.1:${server.address.port}/translate_a/single",
+                allowLoopbackForTest = true,
+            )
+            val config = TranslationConfig(
+                provider = TranslationProvider.GOOGLE,
+                targetLanguage = TranslationTargetLanguage.ZH_TW,
+            )
+            val out = service.translateBatch(
+                listOf("画得太好看了", "这个故事很棒"),
+                config,
+                appLocaleTag = "zh-HK",
+            )
+            assertEquals(listOf("畫得太好看了", "這個故事很棒"), out)
+            assertEquals(1, calls.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `isContentFilterError and isLlmRefusal catch safety blocks without false positives`() {
+        assertTrue(TranslationService.isContentFilterError(400, "Content Exists Risk"))
+        assertTrue(TranslationService.isContentFilterError(400, "content_filter triggered"))
+        assertTrue(TranslationService.isContentFilterError(400, "error code 1301 sensitive content"))
+        assertTrue(TranslationService.isContentFilterError(400, "Gemini SAFETY block"))
+        assertTrue(TranslationService.isContentFilterError(451, "Unavailable"))
+        assertFalse(TranslationService.isContentFilterError(401, "Invalid API key"))
+        assertFalse(TranslationService.isContentFilterError(429, "Rate limit exceeded"))
+        assertFalse(TranslationService.isContentFilterError(403, "Forbidden"))
+
+        assertTrue(TranslationService.isLlmRefusal("I cannot translate sexually explicit content.", "ベッドシーン"))
+        assertTrue(TranslationService.isLlmRefusal("抱歉，我无法翻译涉及成人内容的文本。", "彼女は微笑んだ。"))
+        assertTrue(TranslationService.isLlmRefusal("申し訳ありませんが、この内容は翻訳できません。", "彼女は微笑んだ。"))
+        // Normal novel dialogue must NOT be flagged as a refusal.
+        assertFalse(TranslationService.isLlmRefusal("对不起，我无法原谅你的背叛。", "ごめん、あなたの裏切りは許せない。"))
+        assertFalse(TranslationService.isLlmRefusal("抱歉，我来晚了。", "ごめん、遅れた。"))
+    }
+
+    @Test
+    fun `hasUnexpectedKanaResidue detects bare kana names while ignoring parenthetical furigana`() {
+        assertTrue(TranslationService.hasUnexpectedKanaResidue("アリス对レム微笑着说。", "zh-CN"))
+        assertTrue(TranslationService.hasUnexpectedKanaResidue("さくら走过来了。", "zh-TW"))
+        assertFalse(TranslationService.hasUnexpectedKanaResidue("樱（さくら）走过来了。", "zh-CN"))
+        assertFalse(TranslationService.hasUnexpectedKanaResidue("爱丽丝(アリス)笑了。", "zh-CN"))
+        assertFalse(TranslationService.hasUnexpectedKanaResidue("アリスは微笑んだ。", "ja"))
+    }
+
+    @Test
+    fun `single segment llm degrades to google gtx on content filter or refusal, not on auth error`() = runBlocking {
+        var llmMode = "filter"
+        val gtxCalls = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/translate_a/single") { ex ->
+                gtxCalls.incrementAndGet()
+                val body = """[[["机翻保底译文","原文",null,null,10]],null,"ja"]""".toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            createContext("/v1/chat/completions") { ex ->
+                val (status, resp) = when (llmMode) {
+                    "filter" -> 400 to """{"error":{"message":"Content Exists Risk"}}"""
+                    "refusal" -> 200 to """{"choices":[{"message":{"role":"assistant","content":"抱歉，我无法翻译涉及成人内容的文本。"}}]}"""
+                    else -> 401 to """{"error":{"message":"Invalid API key"}}"""
+                }
+                val bytes = resp.toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(status, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(
+                googleEndpoint = "http://127.0.0.1:${server.address.port}/translate_a/single",
+                allowLoopbackForTest = true,
+            )
+            val config = TranslationConfig(
+                provider = TranslationProvider.CUSTOM_LLM,
+                targetLanguage = TranslationTargetLanguage.ZH_CN,
+                llmBaseUrl = "http://127.0.0.1:${server.address.port}/v1",
+                llmApiKey = "sk-test-key",
+                llmModel = "deepseek-chat",
+            )
+
+            val filterRes = service.translate("敏感な本文A", config, "zh-CN", useCache = false)
+            assertEquals("机翻保底译文", filterRes.translatedText)
+            assertTrue(filterRes.fallbackToMachine)
+            assertEquals(1, gtxCalls.get())
+
+            llmMode = "refusal"
+            val refusalRes = service.translate("敏感な本文B", config, "zh-CN", useCache = false)
+            assertEquals("机翻保底译文", refusalRes.translatedText)
+            assertTrue(refusalRes.fallbackToMachine)
+            assertEquals(2, gtxCalls.get())
+
+            llmMode = "auth"
+            val authEx = runCatching {
+                service.translate("本文C", config, "zh-CN", useCache = false)
+            }.exceptionOrNull()
+            assertTrue(authEx is TranslationException)
+            assertEquals(2, gtxCalls.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `batch llm splits blocked batch and degrades only blocked half to google gtx`() = runBlocking {
+        val gtxCalls = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/translate_a/single") { ex ->
+                gtxCalls.incrementAndGet()
+                val joined = "###0###\n保底4\n\n###1###\n保底5\n\n###2###\n保底6\n\n###3###\n保底7"
+                val escaped = JSONObject.quote(joined)
+                val body = """[[[$escaped,$escaped,null,null,10]],null,"ja"]""".toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            createContext("/v1/chat/completions") { ex ->
+                val req = JSONObject(ex.requestBody.bufferedReader().readText())
+                val userText = req.getJSONArray("messages").getJSONObject(1).getString("content")
+                if (userText.contains("R18_BLOCKED")) {
+                    val bytes = """{"error":{"message":"Content Exists Risk"}}""".toByteArray(Charsets.UTF_8)
+                    ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                    ex.sendResponseHeaders(400, bytes.size.toLong())
+                    ex.responseBody.use { it.write(bytes) }
+                } else {
+                    val reply = "<<<SEG_0>>>\n安全0\n<<<SEG_1>>>\n安全1\n<<<SEG_2>>>\n安全2\n<<<SEG_3>>>\n安全3"
+                    val bytes = JSONObject().put(
+                        "choices",
+                        org.json.JSONArray().put(
+                            JSONObject().put("message", JSONObject().put("role", "assistant").put("content", reply)),
+                        ),
+                    ).toString().toByteArray(Charsets.UTF_8)
+                    ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                    ex.sendResponseHeaders(200, bytes.size.toLong())
+                    ex.responseBody.use { it.write(bytes) }
+                }
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(
+                googleEndpoint = "http://127.0.0.1:${server.address.port}/translate_a/single",
+                allowLoopbackForTest = true,
+            )
+            val config = TranslationConfig(
+                provider = TranslationProvider.CUSTOM_LLM,
+                targetLanguage = TranslationTargetLanguage.ZH_CN,
+                llmBaseUrl = "http://127.0.0.1:${server.address.port}/v1",
+                llmApiKey = "sk-test-key",
+                llmModel = "deepseek-chat",
+            )
+            val input = listOf(
+                "安全0", "安全1", "安全2", "安全3",
+                "R18_BLOCKED_4", "R18_BLOCKED_5", "R18_BLOCKED_6", "R18_BLOCKED_7",
+            )
+            val out = service.translateBatch(input, config, "zh-CN")
+            assertEquals(listOf("安全0", "安全1", "安全2", "安全3", "保底4", "保底5", "保底6", "保底7"), out)
+            assertEquals(1, gtxCalls.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `batch llm replaces only refused segment inside an otherwise successful batch`() = runBlocking {
+        val gtxCalls = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/translate_a/single") { ex ->
+                gtxCalls.incrementAndGet()
+                val body = """[[["单段机翻保底","原文",null,null,10]],null,"ja"]""".toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            createContext("/v1/chat/completions") { ex ->
+                val reply = "<<<SEG_0>>>\n第一段正常译文。\n<<<SEG_1>>>\n抱歉，我无法翻译涉及成人内容的文本。"
+                val bytes = JSONObject().put(
+                    "choices",
+                    org.json.JSONArray().put(
+                        JSONObject().put("message", JSONObject().put("role", "assistant").put("content", reply)),
+                    ),
+                ).toString().toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(
+                googleEndpoint = "http://127.0.0.1:${server.address.port}/translate_a/single",
+                allowLoopbackForTest = true,
+            )
+            val config = TranslationConfig(
+                provider = TranslationProvider.CUSTOM_LLM,
+                targetLanguage = TranslationTargetLanguage.ZH_CN,
+                llmBaseUrl = "http://127.0.0.1:${server.address.port}/v1",
+                llmApiKey = "sk-test-key",
+                llmModel = "deepseek-chat",
+            )
+            val out = service.translateBatch(listOf("正常段落", "成人段落"), config, "zh-CN")
+            assertEquals(listOf("第一段正常译文。", "单段机翻保底"), out)
+            assertEquals(1, gtxCalls.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `batch llm refines residual bare kana names while preserving parenthetical furigana`() = runBlocking {
+        val calls = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/chat/completions") { ex ->
+                val callNum = calls.incrementAndGet()
+                val reply = if (callNum == 1) {
+                    "<<<SEG_0>>>\nアリス笑着对樱（さくら）说。\n<<<SEG_1>>>\n天气真好。"
+                } else {
+                    "<<<SEG_0>>>\n爱丽丝笑着对樱（さくら）说。"
+                }
+                val bytes = JSONObject().put(
+                    "choices",
+                    org.json.JSONArray().put(
+                        JSONObject().put("message", JSONObject().put("role", "assistant").put("content", reply)),
+                    ),
+                ).toString().toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(allowLoopbackForTest = true)
+            val config = TranslationConfig(
+                provider = TranslationProvider.CUSTOM_LLM,
+                targetLanguage = TranslationTargetLanguage.ZH_CN,
+                llmBaseUrl = "http://127.0.0.1:${server.address.port}/v1",
+                llmApiKey = "sk-test-key",
+                llmModel = "deepseek-chat",
+            )
+            val out = service.translateBatch(
+                listOf("アリスは桜（さくら）に笑った。", "いい天気だね。"),
+                config,
+                "zh-CN",
+            )
+            assertEquals(listOf("爱丽丝笑着对樱（さくら）说。", "天气真好。"), out)
+            assertEquals(2, calls.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `translateBatchStreaming streams SSE chunks, hides think blocks, and finalizes segments live`() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/chat/completions") { ex ->
+                ex.responseHeaders.add("Content-Type", "text/event-stream; charset=utf-8")
+                ex.sendResponseHeaders(200, 0)
+                ex.responseBody.bufferedWriter(Charsets.UTF_8).use { writer ->
+                    val chunks = listOf(
+                        "<think>analyze tone",
+                        " and names</think>\n",
+                        "<<<SEG_0>>>\n",
+                        "第一段正在流畅",
+                        "流式输出中。\n",
+                        "<<<SEG_1>>>\n",
+                        "第二段也完成了。",
+                    )
+                    for (piece in chunks) {
+                        val json = JSONObject().put(
+                            "choices",
+                            org.json.JSONArray().put(
+                                JSONObject().put(
+                                    "delta",
+                                    JSONObject().put("content", piece),
+                                ),
+                            ),
+                        ).toString()
+                        writer.write("data: $json\n\n")
+                        writer.flush()
+                    }
+                    writer.write("data: [DONE]\n\n")
+                    writer.flush()
+                }
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(allowLoopbackForTest = true)
+            val config = TranslationConfig(
+                provider = TranslationProvider.CUSTOM_LLM,
+                targetLanguage = TranslationTargetLanguage.ZH_CN,
+                llmBaseUrl = "http://127.0.0.1:${server.address.port}/v1",
+                llmApiKey = "sk-stream-key",
+                llmModel = "deepseek-reasoner",
+            )
+            val events = mutableListOf<Triple<Int, String, Boolean>>()
+            val out = service.translateBatchStreaming(
+                segments = listOf("一段目", "二段目"),
+                config = config,
+                appLocaleTag = "zh-CN",
+                onSegmentUpdate = { idx, text, isFinal ->
+                    events += Triple(idx, text, isFinal)
+                },
+            )
+            assertEquals(listOf("第一段正在流畅流式输出中。", "第二段也完成了。"), out)
+            // Think block must NEVER leak to UI callbacks.
+            assertTrue(events.none { it.second.contains("<think>") || it.second.contains("analyze tone") })
+            // Both segments must emit final callbacks.
+            assertTrue(events.any { it.first == 0 && it.third && it.second == "第一段正在流畅流式输出中。" })
+            assertTrue(events.any { it.first == 1 && it.third && it.second == "第二段也完成了。" })
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `prompt cache prefix stays byte-for-byte identical across batches sharing an anchor pair`() = runBlocking {
+        val capturedPrefixes = mutableListOf<List<String>>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/chat/completions") { ex ->
+                val req = JSONObject(ex.requestBody.bufferedReader().readText())
+                val msgs = req.getJSONArray("messages")
+                capturedPrefixes += listOf(
+                    msgs.getJSONObject(0).toString(),
+                    msgs.getJSONObject(1).toString(),
+                    msgs.getJSONObject(2).toString(),
+                )
+                val body = JSONObject().put(
+                    "choices",
+                    org.json.JSONArray().put(
+                        JSONObject().put(
+                            "message",
+                            JSONObject().put("role", "assistant").put("content", "<<<SEG_0>>>\n译文\n<<<SEG_1>>>\n译文二"),
+                        ),
+                    ),
+                ).toString().toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(allowLoopbackForTest = true)
+            val config = TranslationConfig(
+                provider = TranslationProvider.CUSTOM_LLM,
+                targetLanguage = TranslationTargetLanguage.ZH_CN,
+                llmBaseUrl = "http://127.0.0.1:${server.address.port}/v1",
+                llmApiKey = "sk-cache-key",
+                llmModel = "deepseek-chat",
+            )
+            val anchor = moe.huiguang.pixiv.data.net.PromptAnchorPair(
+                userPrompt = "<<<SEG_0>>>\n序章\n\n<<<SEG_1>>>\nアリスは笑った。",
+                assistantReply = "<<<SEG_0>>>\n序章\n\n<<<SEG_1>>>\n爱丽丝笑了。",
+            )
+            service.translateBatchStreaming(listOf("本文A", "本文B"), config, "zh-CN", anchorPair = anchor) { _, _, _ -> }
+            service.translateBatchStreaming(listOf("本文C", "本文D"), config, "zh-CN", anchorPair = anchor) { _, _, _ -> }
+
+            assertEquals(2, capturedPrefixes.size)
+            assertEquals(capturedPrefixes[0], capturedPrefixes[1])
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `persistent disk cache serves hits across service restarts and clears cleanly`() = runBlocking {
+        val calls = AtomicInteger()
+        val tempFile = java.io.File.createTempFile("translation-cache-test-", ".json").apply { delete() }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/translate_a/single") { ex ->
+                calls.incrementAndGet()
+                val body = """[[["你好世界","こんにちは世界",null,null,10]],null,"ja"]""".toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val endpoint = "http://127.0.0.1:${server.address.port}/translate_a/single"
+            val config = TranslationConfig(
+                provider = TranslationProvider.GOOGLE,
+                targetLanguage = TranslationTargetLanguage.ZH_CN,
+            )
+            val firstService = TranslationService(endpoint, allowLoopbackForTest = true, cacheFile = tempFile)
+            val first = firstService.translate("こんにちは世界", config, "zh-CN")
+            assertEquals("你好世界", first.translatedText)
+            assertFalse(first.fromCache)
+            assertEquals(1, calls.get())
+
+            // Wait for background debounced flush (600ms)
+            val deadline = System.currentTimeMillis() + 3000
+            while (!tempFile.exists() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50)
+            }
+            assertTrue("expected disk cache file to be flushed", tempFile.exists())
+
+            val restartedService = TranslationService(endpoint, allowLoopbackForTest = true, cacheFile = tempFile)
+            val hit = restartedService.translate("こんにちは世界", config, "zh-CN")
+            assertEquals("你好世界", hit.translatedText)
+            assertTrue(hit.fromCache)
+            assertEquals(1, calls.get())
+
+            restartedService.clearCache()
+            assertFalse(tempFile.exists())
+        } finally {
+            server.stop(0)
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun `translation config resolves per-scope defaults and unconfigured llm fallback`() {
+        val unconfigured = TranslationConfig(
+            provider = TranslationProvider.GOOGLE,
+        )
+        assertEquals(TranslationProvider.GOOGLE, unconfigured.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.NOVEL_BODY))
+        assertEquals(TranslationProvider.GOOGLE, unconfigured.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.CAPTION))
+        assertEquals(TranslationProvider.GOOGLE, unconfigured.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.COMMENT))
+        assertEquals(TranslationProvider.GOOGLE, unconfigured.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.TITLE))
+        assertFalse(unconfigured.shouldTranslateNovelTitle)
+
+        val configured = unconfigured.copy(
+            provider = TranslationProvider.CUSTOM_LLM,
+            llmBaseUrl = "https://api.example.com/v1",
+            llmModel = "deepseek-chat",
+            llmApiKey = "sk-ready",
+            translateNovelTitle = true,
+        )
+        assertEquals(TranslationProvider.CUSTOM_LLM, configured.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.NOVEL_BODY))
+        assertEquals(TranslationProvider.GOOGLE, configured.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.CAPTION))
+        assertEquals(TranslationProvider.GOOGLE, configured.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.COMMENT))
+        assertEquals(TranslationProvider.GOOGLE, configured.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.TITLE))
+        assertTrue(configured.shouldTranslateNovelTitle)
+
+        val disabled = configured.copy(provider = TranslationProvider.OFF)
+        assertEquals(TranslationProvider.OFF, disabled.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.NOVEL_BODY))
+        assertFalse(disabled.shouldTranslateNovelTitle)
+    }
+
+    @Test
+    fun `v2 disk cache persists stats, migrates legacy v1 cache, and clears cleanly`() = runBlocking {
+        val calls = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/translate_a/single") { ex ->
+                calls.incrementAndGet()
+                val body = """[[["测试译文","テスト文",null,null,10]],null,"ja"]""".toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        val dir = kotlin.io.path.createTempDirectory("hg-trans-cache").toFile()
+        val legacyFile = java.io.File(dir, "legacy.json")
+        val v2File = java.io.File(dir, "translation_cache/entries.json")
+        try {
+            val endpoint = "http://127.0.0.1:${server.address.port}/translate_a/single"
+            val config = TranslationConfig(
+                provider = TranslationProvider.GOOGLE,
+                targetLanguage = TranslationTargetLanguage.ZH_CN,
+            )
+
+            // Seed a legacy V1 flat cache file using a known key produced by first run.
+            val seeder = TranslationService(endpoint, allowLoopbackForTest = true, cacheFile = legacyFile)
+            seeder.translate("テスト文", config, "zh-CN")
+            val legacyDeadline = System.currentTimeMillis() + 3000
+            while (!legacyFile.exists() && System.currentTimeMillis() < legacyDeadline) {
+                Thread.sleep(50)
+            }
+            assertTrue(legacyFile.exists())
+            val v2Json = JSONObject(legacyFile.readText(Charsets.UTF_8))
+            assertEquals(2, v2Json.getInt("v"))
+            val entries = v2Json.getJSONArray("entries")
+            assertEquals(1, entries.length())
+            val legacyKey = entries.getJSONObject(0).getString("k")
+            val legacyVal = entries.getJSONObject(0).getString("t")
+            legacyFile.writeText(JSONObject().put(legacyKey, legacyVal).toString(), Charsets.UTF_8)
+
+            // New instance pointing at non-existent V2 path migrates legacy V1 file.
+            val migrated = TranslationService(
+                endpoint,
+                allowLoopbackForTest = true,
+                cacheFile = v2File,
+                legacyCacheFile = legacyFile,
+            )
+            val hit = migrated.translate("テスト文", config, "zh-CN")
+            assertEquals("测试译文", hit.translatedText)
+            assertTrue(hit.fromCache)
+            assertEquals(1, calls.get())
+
+            val v2Deadline = System.currentTimeMillis() + 3000
+            while (!v2File.exists() && System.currentTimeMillis() < v2Deadline) {
+                Thread.sleep(50)
+            }
+            assertTrue("expected migrated V2 cache file", v2File.exists())
+            assertFalse("expected legacy cache file removed after migration", legacyFile.exists())
+            val stats = migrated.cacheStats()
+            assertEquals(1, stats.entryCount)
+            assertTrue(stats.sizeBytes > 0L)
+
+            // Reload from V2 file preserving entry.
+            val reloaded = TranslationService(endpoint, allowLoopbackForTest = true, cacheFile = v2File)
+            val hit2 = reloaded.translate("テスト文", config, "zh-CN")
+            assertEquals("测试译文", hit2.translatedText)
+            assertTrue(hit2.fromCache)
+            assertEquals(1, calls.get())
+
+            reloaded.clearCache()
+            assertEquals(0, reloaded.cacheStats().entryCount)
+            assertFalse(v2File.exists())
+        } finally {
+            server.stop(0)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `llm client refuses redirects and never leaks api key to redirect target`() = runBlocking {
+        val targetHits = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/chat/completions") { ex ->
+                ex.responseHeaders.add("Location", "http://127.0.0.1:${address.port}/evil")
+                ex.sendResponseHeaders(302, -1)
+                ex.close()
+            }
+            createContext("/evil") { ex ->
+                targetHits.incrementAndGet()
+                ex.sendResponseHeaders(200, 0)
+                ex.close()
+            }
+            start()
+        }
+        try {
+            val service = TranslationService(allowLoopbackForTest = true)
+            val config = TranslationConfig(
+                provider = TranslationProvider.CUSTOM_LLM,
+                targetLanguage = TranslationTargetLanguage.ZH_CN,
+                llmBaseUrl = "http://127.0.0.1:${server.address.port}/v1",
+                llmApiKey = "sk-do-not-leak",
+                llmModel = "test-model",
+            )
+            val ex = runCatching {
+                service.translate("こんにちは", config, "zh-CN", useCache = false, allowMachineFallback = false)
+            }.exceptionOrNull()
+            assertTrue("expected TranslationException on 302 redirect", ex is TranslationException)
+            assertEquals(0, targetHits.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+}

@@ -4,7 +4,6 @@ import moe.huiguang.pixiv.design.components.movingHeader
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -106,7 +105,6 @@ import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.DetailActionBar
 import moe.huiguang.pixiv.design.components.FollowChip
 import moe.huiguang.pixiv.design.components.StatCapsule
-import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.StatValue
 import moe.huiguang.pixiv.design.components.formatUiError
@@ -128,6 +126,7 @@ import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PUBLIC
 import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_REMOVE
 import moe.huiguang.pixiv.ui.common.SeriesSection
 import moe.huiguang.pixiv.ui.common.VisibilityChoiceDialog
+import moe.huiguang.pixiv.ui.common.rememberTranslatedNovelTitle
 import moe.huiguang.pixiv.ui.common.WorkMetaHeader
 import moe.huiguang.pixiv.ui.common.buildVisibilityMenuItems
 import moe.huiguang.pixiv.ui.common.copyPlainText
@@ -156,6 +155,7 @@ fun NovelDetailScreen(
     onSearchTag: (String) -> Unit,
     onOpenAsIllust: (String) -> Unit,
     settings: moe.huiguang.pixiv.data.store.SettingsStore,
+    translation: moe.huiguang.pixiv.data.net.TranslationService? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val context = LocalContext.current
@@ -542,16 +542,23 @@ fun NovelDetailScreen(
                             pendingExternalUrl = url
                             externalLinkDialogVisible = true
                         },
+                        translation = translation,
+                        translationConfig = settingsState.translationConfig,
                     )
                 }
             }
         }
 
         val defaultWorkTemplate = stringResource(R.string.share_format_default_work)
+        val topBarTitle = rememberTranslatedNovelTitle(
+            title = current?.title.orEmpty(),
+            service = translation,
+            config = settingsState.translationConfig,
+        )
         NovelTopBar(
             backdrop = backdrop,
             dark = effectDark,
-            title = current?.title ?: "",
+            title = topBarTitle,
             isFavorite = isFavorite,
             isFavoritePrivate = isFavoritePrivate,
             hasNovel = current != null,
@@ -864,11 +871,17 @@ private fun NovelDetailContent(
     blockedTags: Collection<String> = emptyList(),
     onToggleBlockTag: (String) -> Unit = {},
     onExternalLink: (String) -> Unit,
+    translation: moe.huiguang.pixiv.data.net.TranslationService? = null,
+    translationConfig: moe.huiguang.pixiv.data.net.TranslationConfig? = null,
 ) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val density = LocalDensity.current
     val titleShiftPx = with(density) { 26.dp.toPx() }
-    val displayTitle = novel.title.ifBlank { stringResource(R.string.untitled_work) }
+    val displayTitle = rememberTranslatedNovelTitle(
+        title = novel.title,
+        service = translation,
+        config = translationConfig,
+    ).ifBlank { stringResource(R.string.untitled_work) }
     CenteredReadableBox(maxWidth = AdaptiveTokens.ReadableMaxWidth) {
         Column(
             Modifier
@@ -990,6 +1003,8 @@ private fun NovelDetailContent(
                     }
                 },
                 onExternalLink = onExternalLink,
+                translation = translation,
+                translationConfig = translationConfig,
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
         }
@@ -1004,6 +1019,8 @@ private fun NovelDetailContent(
                 api = api,
                 onOpenWork = { id -> onOpenLinked("novel", id) },
                 onOpenSeries = { onOpenSeries(series.seriesId, novel.id) },
+                translation = translation,
+                translationConfig = translationConfig,
             )
         }
 
@@ -1072,6 +1089,8 @@ private fun NovelDetailContent(
             onOpenComments = { id, focus -> onOpenComments(id, focus, novel.userId) },
             modifier = Modifier.padding(horizontal = 20.dp).padding(top = 18.dp),
             workId = novel.id,
+            translation = translation,
+            translationConfig = translationConfig,
         )
         }
     }

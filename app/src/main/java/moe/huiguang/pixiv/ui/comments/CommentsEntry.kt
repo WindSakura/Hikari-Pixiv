@@ -47,6 +47,9 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.PixivComment
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.net.PixivException
+import moe.huiguang.pixiv.data.net.TranslationConfig
+import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.controlSource
@@ -54,6 +57,8 @@ import moe.huiguang.pixiv.design.components.rememberControlAnchor
 import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
+import moe.huiguang.pixiv.ui.common.rememberInlineTranslation
+import moe.huiguang.pixiv.ui.common.resolvedTranslationTargetLabel
 
 private val EntryActionShape = CachedCouiShape(12.dp, 3f)
 private val PreviewStampShape = CachedCouiShape(10.dp, 3f)
@@ -114,6 +119,8 @@ internal fun CommentsEntry(
     onOpenComments: (replyId: String?, focus: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     workId: String = "",
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     LaunchedEffect(preview) { if (preview.request == 0) preview.request++ }
     val haptics = LocalHapticFeedback.current
@@ -158,6 +165,8 @@ internal fun CommentsEntry(
             PreviewRow(
                 comment = first,
                 emojiMap = preview.emojiMap,
+                translation = translation,
+                translationConfig = translationConfig,
                 modifier = Modifier.controlSource(rowAnchor, colors.card),
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -216,12 +225,21 @@ internal fun CommentsEntry(
 private fun PreviewRow(
     comment: PixivComment,
     emojiMap: Map<String, String>,
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val interaction = remember { MutableInteractionSource() }
+    val translator = rememberInlineTranslation(
+        sourceText = comment.text,
+        service = translation,
+        config = translationConfig,
+        ignoredTokens = emojiMap.keys,
+        translationScope = TranslationScope.COMMENT,
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -261,13 +279,25 @@ private fun PreviewRow(
                 }
             }
             if (comment.text.isNotBlank()) {
+                val showTranslated = translator.showingTranslated && !translator.translatedText.isNullOrBlank()
+                val displayText = if (showTranslated) translator.translatedText.orEmpty() else comment.text
                 CommentBodyText(
-                    text = comment.text,
+                    text = displayText,
                     emojiMap = emojiMap,
                     color = colors.title.copy(alpha = 0.86f),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (showTranslated) {
+                    val targetLabel = resolvedTranslationTargetLabel(translator.resolvedTargetCode)
+                    Text(
+                        text = stringResource(R.string.translation_translated_to, targetLabel),
+                        kind = CouiTextKind.GroupFooter,
+                        color = colors.summary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             if (comment.stampUrl.isNotBlank()) {
                 RetryableImage(

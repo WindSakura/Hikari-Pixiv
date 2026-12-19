@@ -61,10 +61,20 @@ import java.time.ZoneId
 import java.util.Date
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.PixivComment
+import moe.huiguang.pixiv.data.net.TranslationConfig
+import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
+import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
+import moe.huiguang.pixiv.ui.common.InlineTranslationController
+import moe.huiguang.pixiv.ui.common.TranslatedStatusNote
+import moe.huiguang.pixiv.ui.common.TranslationPillButton
+import moe.huiguang.pixiv.ui.common.rememberInlineTranslation
 
 private val ReplyCardShape = CachedCouiShape(14.dp, 3f)
 private val RootStampShape = CachedCouiShape(12.dp, 3f)
@@ -86,6 +96,8 @@ internal fun CommentThread(
     onMore: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val inset = CouiPageDefaults.rowPadding
@@ -110,6 +122,8 @@ internal fun CommentThread(
             onReply = { onReply(root) },
             canDelete = canDelete(root),
             onDelete = { onDelete(root) },
+            translation = translation,
+            translationConfig = translationConfig,
         )
         if (hasThreadArea) {
             val allReplies = replies?.items.orEmpty()
@@ -154,6 +168,8 @@ internal fun CommentThread(
                                         onReply = { onReply(reply) },
                                         canDelete = canDelete(reply),
                                         onDelete = { onDelete(reply) },
+                                        translation = translation,
+                                        translationConfig = translationConfig,
                                     )
                                 }
                             }
@@ -179,6 +195,8 @@ private fun RootCommentContent(
     onReply: () -> Unit,
     canDelete: Boolean,
     onDelete: () -> Unit,
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
@@ -186,9 +204,21 @@ private fun RootCommentContent(
     val haptics = LocalHapticFeedback.current
     val validAuthor = (user.id.toLongOrNull() ?: 0L) > 0
     val authorInteraction = remember { MutableInteractionSource() }
+    val avatarAnchor = rememberArtworkAnchor(
+        identity = comment.id to user.avatarUrl,
+        radius = 20.dp,
+        enabled = validAuthor && user.avatarUrl.isNotBlank(),
+    )
     val avatarFallback = if (dark) Color(0xFF2C2C2E) else colors.background
     val rootReplyBg = colors.title.copy(alpha = if (dark) 0.10f else 0.06f)
     val rootReplyText = colors.title.copy(alpha = 0.72f)
+    val translator = rememberInlineTranslation(
+        sourceText = comment.text,
+        service = translation,
+        config = translationConfig,
+        ignoredTokens = emojiMap.keys,
+        translationScope = TranslationScope.COMMENT,
+    )
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier
@@ -200,7 +230,7 @@ private fun RootCommentContent(
                             .couiButtonFeedback(dark, authorInteraction, list = true)
                             .clickable(authorInteraction, indication = null) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenAuthor(user.id)
+                                avatarAnchor.withMotion { onOpenAuthor(user.id) }
                             }
                     } else {
                         Modifier
@@ -212,10 +242,14 @@ private fun RootCommentContent(
         ) {
             AsyncImage(
                 model = user.avatarUrl.ifBlank { null },
+                onLoading = { avatarAnchor?.ready = false },
+                onSuccess = { avatarAnchor?.ready = true },
+                onError = { avatarAnchor?.ready = false },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(40.dp)
+                    .artworkSource(avatarAnchor)
                     .clip(CircleShape)
                     .background(avatarFallback),
             )
@@ -246,12 +280,25 @@ private fun RootCommentContent(
             }
         }
         if (comment.text.isNotBlank()) {
+            val bodyText = if (translator.showingTranslated && !translator.translatedText.isNullOrBlank()) {
+                translator.translatedText.orEmpty()
+            } else {
+                comment.text
+            }
             CommentBodyText(
-                text = comment.text,
+                text = bodyText,
                 emojiMap = emojiMap,
                 color = colors.title.copy(alpha = 0.86f),
                 modifier = Modifier.fillMaxWidth(),
             )
+            translator.errorMessage?.let { err ->
+                Text(
+                    text = stringResource(R.string.translation_inline_error, err),
+                    kind = CouiTextKind.GroupFooter,
+                    color = colors.summary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
         if (comment.stampUrl.isNotBlank()) {
             RetryableImage(
@@ -266,11 +313,18 @@ private fun RootCommentContent(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ReplyPillButton(
                 containerColor = rootReplyBg,
                 textColor = rootReplyText,
                 onClick = onReply,
+            )
+            CommentTranslationActionOrNote(
+                controller = translator,
+                containerColor = rootReplyBg,
+                textColor = rootReplyText,
+                summaryColor = colors.summary,
             )
             Spacer(Modifier.weight(1f))
             if (canDelete) {
@@ -290,6 +344,8 @@ private fun NestedReplyCard(
     onReply: () -> Unit,
     canDelete: Boolean,
     onDelete: () -> Unit,
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
@@ -297,10 +353,22 @@ private fun NestedReplyCard(
     val haptics = LocalHapticFeedback.current
     val validAuthor = (user.id.toLongOrNull() ?: 0L) > 0
     val authorInteraction = remember { MutableInteractionSource() }
+    val avatarAnchor = rememberArtworkAnchor(
+        identity = reply.id to user.avatarUrl,
+        radius = 16.dp,
+        enabled = validAuthor && user.avatarUrl.isNotBlank(),
+    )
     val nestedCardBg = if (dark) Color(0xFF252527) else Color(0xFFF3F4F6)
     val nestedAvatarFallback = if (dark) Color(0xFF333336) else colors.card
     val nestedReplyPillBg = colors.title.copy(alpha = if (dark) 0.14f else 0.09f)
     val nestedReplyPillText = colors.title.copy(alpha = 0.78f)
+    val translator = rememberInlineTranslation(
+        sourceText = reply.text,
+        service = translation,
+        config = translationConfig,
+        ignoredTokens = emojiMap.keys,
+        translationScope = TranslationScope.COMMENT,
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -311,10 +379,14 @@ private fun NestedReplyCard(
     ) {
         AsyncImage(
             model = user.avatarUrl.ifBlank { null },
+            onLoading = { avatarAnchor?.ready = false },
+            onSuccess = { avatarAnchor?.ready = true },
+            onError = { avatarAnchor?.ready = false },
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(32.dp)
+                .artworkSource(avatarAnchor)
                 .clip(CircleShape)
                 .background(nestedAvatarFallback)
                 .then(
@@ -323,7 +395,7 @@ private fun NestedReplyCard(
                             .couiButtonFeedback(dark, authorInteraction)
                             .clickable(authorInteraction, indication = null) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenAuthor(user.id)
+                                avatarAnchor.withMotion { onOpenAuthor(user.id) }
                             }
                     } else {
                         Modifier
@@ -335,39 +407,68 @@ private fun NestedReplyCard(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .then(
-                        if (validAuthor) {
-                            Modifier
-                                .couiButtonFeedback(dark, authorInteraction, list = true)
-                                .clickable(authorInteraction, indication = null) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenAuthor(user.id)
-                                }
-                        } else {
-                            Modifier
-                        },
-                    ),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = user.name.ifBlank { stringResource(R.string.unknown_author) },
-                    modifier = Modifier.weight(1f, fill = false),
-                    kind = CouiTextKind.ItemValue,
-                    color = colors.title,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (isWorkAuthor) AuthorBadge()
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(
+                            if (validAuthor) {
+                                Modifier
+                                    .couiButtonFeedback(dark, authorInteraction, list = true)
+                                    .clickable(authorInteraction, indication = null) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        avatarAnchor.withMotion { onOpenAuthor(user.id) }
+                                    }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = user.name.ifBlank { stringResource(R.string.unknown_author) },
+                        modifier = Modifier.weight(1f, fill = false),
+                        kind = CouiTextKind.ItemValue,
+                        color = colors.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (isWorkAuthor) AuthorBadge()
+                }
+                if (reply.date.isNotBlank()) {
+                    Text(
+                        text = commentDate(reply.date),
+                        kind = CouiTextKind.GroupFooter,
+                        color = colors.summary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             if (reply.text.isNotBlank() || !replyTo.isNullOrBlank()) {
+                val bodyText = if (translator.showingTranslated && !translator.translatedText.isNullOrBlank()) {
+                    translator.translatedText.orEmpty()
+                } else {
+                    reply.text
+                }
                 CommentBodyText(
-                    text = reply.text,
+                    text = bodyText,
                     emojiMap = emojiMap,
                     replyTo = replyTo,
                     color = colors.title.copy(alpha = 0.84f),
                     kind = CouiTextKind.ItemSummary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            translator.errorMessage?.let { err ->
+                Text(
+                    text = stringResource(R.string.translation_inline_error, err),
+                    kind = CouiTextKind.GroupFooter,
+                    color = colors.summary,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -384,26 +485,23 @@ private fun NestedReplyCard(
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (reply.date.isNotBlank()) {
-                    Text(
-                        text = commentDate(reply.date),
-                        kind = CouiTextKind.GroupFooter,
-                        color = colors.summary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (canDelete) {
-                    DeleteTextAction(onDelete)
-                }
-                Spacer(Modifier.weight(1f))
                 ReplyPillButton(
                     containerColor = nestedReplyPillBg,
                     textColor = nestedReplyPillText,
                     onClick = onReply,
                 )
+                CommentTranslationActionOrNote(
+                    controller = translator,
+                    containerColor = nestedReplyPillBg,
+                    textColor = nestedReplyPillText,
+                    summaryColor = colors.summary,
+                )
+                Spacer(Modifier.weight(1f))
+                if (canDelete) {
+                    DeleteTextAction(onDelete)
+                }
             }
         }
     }
@@ -425,6 +523,28 @@ private fun AuthorBadge() {
             kind = CouiTextKind.GroupFooter,
             color = scheme.accent,
             maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun CommentTranslationActionOrNote(
+    controller: InlineTranslationController,
+    containerColor: Color,
+    textColor: Color,
+    summaryColor: Color,
+) {
+    if (!controller.available) return
+    if (controller.showingTranslated && !controller.translatedText.isNullOrBlank()) {
+        TranslatedStatusNote(
+            controller = controller,
+            summaryColor = summaryColor,
+        )
+    } else {
+        TranslationPillButton(
+            controller = controller,
+            containerColor = containerColor,
+            textColor = textColor,
         )
     }
 }

@@ -105,6 +105,7 @@ import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.repo.EngagementEvent
 import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
@@ -157,6 +158,7 @@ fun AuthorScreen(
     onOpenImagePreview: (String, String) -> Unit = { _, _ -> },
     settings: SettingsStore,
     onLogin: () -> Unit = {},
+    translation: TranslationService? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val dark = CouiTheme.isDark
@@ -424,6 +426,8 @@ fun AuthorScreen(
                                 linkDialogVisible = true
                             },
                             onOpenImagePreview = onOpenImagePreview,
+                            translation = translation,
+                            translationConfig = settingsState.translationConfig,
                         )
                     }
                     HorizontalPager(
@@ -536,6 +540,8 @@ fun AuthorScreen(
                                             linkDialogVisible = true
                                         },
                                         onOpenImagePreview = onOpenImagePreview,
+                                        translation = translation,
+                                        translationConfig = settingsState.translationConfig,
                                     )
                                 }
                                 Text(

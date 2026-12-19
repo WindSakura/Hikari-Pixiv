@@ -22,9 +22,12 @@ internal class PendingCover<T : Any> {
     fun take(route: Route, now: Long): T? {
         val entry = pending ?: return null
         pending = null
-        if (route !is Route.Detail || route.id != entry.id || now - entry.time !in 0L..3000L) return null
-        // Illustrations and manga share an ID namespace. Novel IDs are independent.
-        if ((route.kind == "novel") != entry.novel) return null
+        val matches = when (route) {
+            is Route.Detail -> route.id == entry.id && (route.kind == "novel") == entry.novel
+            is Route.Viewer -> !entry.novel && route.illustId == entry.id && route.page == 0
+            else -> false
+        }
+        if (!matches || now - entry.time !in 0L..3000L) return null
         return entry.key
     }
 

@@ -127,6 +127,7 @@ import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.repo.EngagementEvent
 import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
@@ -146,7 +147,6 @@ import moe.huiguang.pixiv.design.components.DetailContentMaxWidth
 import moe.huiguang.pixiv.design.components.DetailSkeleton
 import moe.huiguang.pixiv.design.components.detailCoverHeight
 import moe.huiguang.pixiv.design.components.FollowChip
-import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.artworkSource
@@ -699,6 +699,7 @@ fun ArtworkDetailScaffold(
         stringResource(R.string.detail_action_view_image)
     },
     afterMetadataContent: (@Composable (IllustDetail, List<IllustPage>, Int) -> Unit)? = null,
+    translation: TranslationService? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val context = LocalContext.current
@@ -1039,6 +1040,8 @@ fun ArtworkDetailScaffold(
                                                         controller.pendingExternalUrl = url
                                                         controller.externalLinkDialogVisible = true
                                                     },
+                                                    translation = translation,
+                                                    translationConfig = settingsState.translationConfig,
                                                 )
                                             }
                                         }
@@ -1150,6 +1153,8 @@ fun ArtworkDetailScaffold(
                                         onOpenComments = { id, focus -> onOpenComments(id, focus, workDetail.userId) },
                                         modifier = Modifier.padding(top = 6.dp),
                                         workId = workDetail.id,
+                                        translation = translation,
+                                        translationConfig = settingsState.translationConfig,
                                     )
                                 }
                             }

@@ -474,8 +474,11 @@ class SearchResultsViewModelTest {
             )
             vm.ensureTabLoaded(0)
             val stream = vm.uiState.value.streams.getValue(SearchStreamSlot.ILLUST)
-            assertEquals(listOf(1, 2, 3), ds.streamCalls.map { it.second })
+            // Page 1 runs first, then pages 2..4 run in a bounded parallel window; page 4 is not consumed once 12 items arrive.
+            assertEquals(listOf(1, 2, 3, 4), ds.streamCalls.map { it.second }.sorted())
             assertEquals(12, stream.items.size)
+            assertEquals((0..11).map { "item-$it" }, stream.items.map { it.id })
+            assertEquals(4, stream.nextPage)
             assertFalse(stream.endReached)
         } finally {
             scope.cancel()
@@ -669,6 +672,41 @@ class SearchResultsViewModelTest {
             assertEquals(SearchStreamSlot.MANGA, ds.streamCalls.first().first)
             vm.switchQuery("海 ~#空", SearchMode.EXACT, 2)
             assertEquals(SearchStreamSlot.NOVEL, ds.streamCalls.last().first)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `parallel bookmark window preserves ascending page order and stops cleanly on hasMore false`() = runBlocking {
+        val ds = FakeSearchDataSource().apply {
+            streamHandler = { _, _, _, page, _, _, _, _, _ ->
+                when (page) {
+                    1 -> SearchStreamPage(listOf(sampleWork("p1", SearchCategory.ILLUST)), hasMore = true, nextPage = 2, rawCount = 30)
+                    2 -> SearchStreamPage(listOf(sampleWork("p2", SearchCategory.ILLUST)), hasMore = false, nextPage = 3, rawCount = 30)
+                    else -> SearchStreamPage(listOf(sampleWork("p$page", SearchCategory.ILLUST)), hasMore = true, nextPage = page + 1, rawCount = 30)
+                }
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val vm = SearchResultsViewModel(
+                initialQuery = "sky",
+                initialMode = SearchMode.TAG,
+                dataSource = ds,
+                cache = SearchResultsCache(),
+                initialSortOrder = SearchSortOrder.NEWEST,
+                initialRatingFilter = SearchRatingFilter.ALL,
+                initialDateRange = SearchDateRange.ALL,
+                initialWorkFilter = ContentFilter(),
+                initialMinBookmarks = 1000,
+                coroutineScopeOverride = scope,
+            )
+            vm.ensureTabLoaded(0)
+            val stream = vm.uiState.value.streams.getValue(SearchStreamSlot.ILLUST)
+            assertEquals(listOf("p1", "p2"), stream.items.map { it.id })
+            assertTrue(stream.endReached)
+            assertEquals(3, stream.nextPage)
         } finally {
             scope.cancel()
         }

@@ -179,7 +179,6 @@ import moe.huiguang.pixiv.design.components.rememberCardPressIndication
 import moe.huiguang.pixiv.design.components.resolveListThumbUrl
 import moe.huiguang.pixiv.design.components.resolveWaterfallThumbUrl
 import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
-import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.nav.Route
 import moe.huiguang.pixiv.nav.toRoute
@@ -187,7 +186,8 @@ import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
 import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
 import moe.huiguang.pixiv.ui.common.toggleBlockedTagWithToast
 
-private const val MAX_AUTO_LOAD_EMPTY_WAVES = 3
+private const val MAX_AUTO_LOAD_EMPTY_WAVES = 2
+private const val MAX_IDLE_AUTO_FILL_WAVES = 1
 private val TagCardOuterRadius = 28.dp
 private val TagCardPadding = 12.dp
 private val TagCoverInnerRadius = 16.dp // Concentric with outer card AND 32dp pill button (28 - 12 == 16)
@@ -1518,6 +1518,7 @@ private fun SearchWorkGridPage(
                 val latestOnLoadNextPage by rememberUpdatedState(onLoadNextPage)
                 var lastObservedVisibleCount by remember(gridState, filterKey) { mutableIntStateOf(-1) }
                 var emptyAutoLoadWaves by remember(gridState, filterKey) { mutableIntStateOf(0) }
+                var idleAutoFillWaves by remember(gridState, filterKey) { mutableIntStateOf(0) }
                 var autoLoadRequested by remember(gridState, filterKey) { mutableStateOf(false) }
                 var prevLoading by remember(gridState, filterKey) { mutableStateOf(loading) }
                 if (visible.size > lastObservedVisibleCount) {
@@ -1528,6 +1529,12 @@ private fun SearchWorkGridPage(
                     autoLoadRequested = false
                 }
                 prevLoading = loading
+                LaunchedEffect(gridState, filterKey) {
+                    snapshotFlow { gridState.isScrollInProgress }
+                        .distinctUntilChanged()
+                        .filter { it }
+                        .collect { idleAutoFillWaves = 0 }
+                }
                 LaunchedEffect(autoLoadRequested, filterKey) {
                     if (autoLoadRequested && !latestLoading) {
                         delay(300L)
@@ -1578,9 +1585,13 @@ private fun SearchWorkGridPage(
                     snapshotFlow {
                         val count = latestVisible.size
                         val hasLoadedContent = count > 0 || latestAllItemsCount > 0
+                        val atTopIdle = gridState.firstVisibleItemIndex == 0 &&
+                            gridState.firstVisibleItemScrollOffset == 0 &&
+                            !gridState.isScrollInProgress
                         if (!hasLoadedContent ||
                             autoLoadRequested ||
                             emptyAutoLoadWaves >= MAX_AUTO_LOAD_EMPTY_WAVES ||
+                            (count > 0 && atTopIdle && idleAutoFillWaves >= MAX_IDLE_AUTO_FILL_WAVES) ||
                             latestEndReached ||
                             latestLoading ||
                             latestError != null
@@ -1605,6 +1616,11 @@ private fun SearchWorkGridPage(
                             } else {
                                 lastObservedVisibleCount = currentCount
                                 emptyAutoLoadWaves = 0
+                                if (gridState.firstVisibleItemIndex == 0 &&
+                                    gridState.firstVisibleItemScrollOffset == 0
+                                ) {
+                                    idleAutoFillWaves++
+                                }
                             }
                             latestOnLoadNextPage(false)
                         }
@@ -1706,6 +1722,7 @@ private fun SearchWorkGridPage(
                                         color = colors.accent,
                                         modifier = Modifier.clickable {
                                             emptyAutoLoadWaves = 0
+                                            idleAutoFillWaves = 0
                                             onLoadNextPage(false)
                                         },
                                     )

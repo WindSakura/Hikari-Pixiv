@@ -198,6 +198,9 @@ import moe.huiguang.pixiv.data.model.SeriesLink
 import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.model.resolveCaptionTarget
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.TranslationProvider
+import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.repo.EngagementEvent
 import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
@@ -223,7 +226,6 @@ import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.LabeledFloatingToolbar
 import moe.huiguang.pixiv.design.components.LabeledToolbarItem
 import moe.huiguang.pixiv.design.components.GlowSurface
-import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.RetryableImage
@@ -313,6 +315,7 @@ fun ReaderScreen(
     downloadManager: DownloadManager? = null,
     engagement: EngagementRepository? = null,
     favorites: FavoriteStore? = null,
+    translation: TranslationService? = null,
     onBack: () -> Unit,
     onOpenEpisode: (String) -> Unit = {},
     onOpenSeries: (String, String) -> Unit = { _, _ -> },
@@ -467,15 +470,46 @@ fun ReaderScreen(
     }
     val scriptMode = if (novelLanguage == NovelLanguage.CHINESE) style.scriptMode else ChineseScriptMode.ORIGINAL
     val showRuby = style.showRuby
-    val blocks = remember(resolvedBlocks, scriptMode) {
+    val scriptBlocks = remember(resolvedBlocks, scriptMode) {
         ChineseScriptConverter.convertBlocks(resolvedBlocks, scriptMode)
     }
-    val displayedTitle = remember(work.title, scriptMode) {
+    val scriptTitle = remember(work.title, scriptMode) {
         ChineseScriptConverter.convert(work.title, scriptMode)
     }
-    val displayedAuthor = remember(work.userName, scriptMode) {
+    val scriptAuthor = remember(work.userName, scriptMode) {
         ChineseScriptConverter.convert(work.userName, scriptMode)
     }
+    var translationAnchorBlock by remember(work.id) { mutableIntStateOf(0) }
+    val novelTranslator = rememberNovelTranslation(
+        novelId = work.id,
+        title = scriptTitle,
+        sourceBlocks = scriptBlocks,
+        novelLanguage = novelLanguage,
+        service = translation,
+        config = state.translationConfig,
+        anchorBlockIndex = translationAnchorBlock,
+        isPaged = style.paged,
+    )
+    val translationsSnapshot = novelTranslator.translatedBlocks.toMap()
+    val blocks = remember(scriptBlocks, novelTranslator.mode, translationsSnapshot) {
+        applyNovelTranslation(scriptBlocks, novelTranslator.mode, translationsSnapshot)
+    }
+    val displayedTitle = remember(
+        scriptTitle,
+        novelTranslator.mode,
+        novelTranslator.translatedTitle,
+        state.translationConfig.shouldTranslateNovelTitle,
+    ) {
+        val translated = novelTranslator.translatedTitle?.takeIf { it.isNotBlank() }
+        when (novelTranslator.mode) {
+            NovelTranslationMode.OFF -> {
+                if (state.translationConfig.shouldTranslateNovelTitle && translated != null) translated else scriptTitle
+            }
+            NovelTranslationMode.TRANSLATED -> translated ?: scriptTitle
+            NovelTranslationMode.BILINGUAL -> if (translated != null) "$scriptTitle\n$translated" else scriptTitle
+        }
+    }
+    val displayedAuthor = scriptAuthor
     val imageRatios = remember(work.id) { mutableStateMapOf<String, Float>() }
     val authorFormattedIndent = remember(blocks) {
         NovelBlocks.hasExplicitAuthorIndentation(blocks)
@@ -508,6 +542,11 @@ fun ReaderScreen(
     val searchHighlightColor = accent.copy(alpha = 0.28f)
 
     val listState = rememberLazyListState()
+    LaunchedEffect(listState, work.id) {
+        snapshotFlow { (listState.firstVisibleItemIndex - 1).coerceAtLeast(0) }
+            .distinctUntilChanged()
+            .collect { translationAnchorBlock = it }
+    }
     var chrome by remember { mutableStateOf(true) }
     val showStyle = rememberSaveable { mutableStateOf(false) }
     val showTocSheet = rememberSaveable { mutableStateOf(false) }
@@ -1284,45 +1323,124 @@ fun ReaderScreen(
 
                             items(blocks.size, key = { it }) { index ->
                                 CenteredReadableBox {
-                                    when (val block = blocks[index]) {
-                                        is NovelBlock.Chapter -> ChapterHeading(
-                                            title = block.title,
-                                            fontSize = style.fontSize,
-                                            fontFamily = resolvedFontFamily,
-                                            ink = palette.ink,
-                                            accent = accent,
-                                            highlightQuery = activeHighlightQuery,
-                                            highlightColor = searchHighlightColor,
+                                    val bilingualTranslation = if (novelTranslator.mode == NovelTranslationMode.BILINGUAL) {
+                                        translationsSnapshot[index]?.takeIf { it.isNotBlank() }
+                                    } else {
+                                        null
+                                    }
+                                    val scriptBlock = scriptBlocks.getOrNull(index)
+                                    if (bilingualTranslation != null && scriptBlock is NovelBlock.Chapter) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            BasicText(
+                                                text = scriptBlock.title,
+                                                style = TextStyle(
+                                                    color = palette.subtle,
+                                                    fontSize = (style.fontSize + 1).sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    fontFamily = resolvedFontFamily,
+                                                ),
+                                                modifier = Modifier.padding(top = 12.dp, start = 13.dp),
+                                            )
+                                            ChapterHeading(
+                                                title = bilingualTranslation,
+                                                fontSize = style.fontSize,
+                                                fontFamily = resolvedFontFamily,
+                                                ink = palette.ink,
+                                                accent = accent,
+                                                highlightQuery = activeHighlightQuery,
+                                                highlightColor = searchHighlightColor,
+                                            )
+                                        }
+                                    } else if (bilingualTranslation != null && scriptBlock is NovelBlock.Paragraph) {
+                                        val origStyle = remember(bodyStyle, palette.subtle, style.fontSize) {
+                                            bodyStyle.copy(
+                                                color = palette.subtle,
+                                                fontSize = (style.fontSize - 1).coerceAtLeast(11).sp,
+                                                lineHeight = ((style.fontSize - 1).coerceAtLeast(11) * style.lineSpacing).sp,
+                                            )
+                                        }
+                                        val translatedParagraph = remember(scriptBlock, bilingualTranslation) {
+                                            scriptBlock.copy(
+                                                text = bilingualTranslation,
+                                                spans = listOf(moe.huiguang.pixiv.data.model.NovelSpan.Text(bilingualTranslation)),
+                                            )
+                                        }
+                                        val indent = NovelBlocks.resolveIndentPrefix(
+                                            paragraph = scriptBlock,
+                                            indentSetting = style.indent,
+                                            hasExplicitAuthorIndent = authorFormattedIndent,
                                         )
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            ParagraphText(
+                                                paragraph = scriptBlock,
+                                                indentPrefix = indent,
+                                                fontSizeSp = (style.fontSize - 1).coerceAtLeast(11),
+                                                baseWeight = style.weight,
+                                                bodyStyle = origStyle,
+                                                accent = accent,
+                                                measurer = textMeasurer,
+                                                onJumpPage = ::jumpToPixivSectionPage,
+                                                onJumpUri = ::handleBodyUri,
+                                                showRuby = showRuby,
+                                                highlightQuery = activeHighlightQuery,
+                                                highlightColor = searchHighlightColor,
+                                            )
+                                            ParagraphText(
+                                                paragraph = translatedParagraph,
+                                                indentPrefix = indent,
+                                                fontSizeSp = style.fontSize,
+                                                baseWeight = style.weight,
+                                                bodyStyle = bodyStyle,
+                                                accent = accent,
+                                                measurer = textMeasurer,
+                                                onJumpPage = ::jumpToPixivSectionPage,
+                                                onJumpUri = ::handleBodyUri,
+                                                showRuby = false,
+                                                highlightQuery = activeHighlightQuery,
+                                                highlightColor = searchHighlightColor,
+                                            )
+                                        }
+                                    } else {
+                                        when (val block = blocks[index]) {
+                                            is NovelBlock.Chapter -> ChapterHeading(
+                                                title = block.title,
+                                                fontSize = style.fontSize,
+                                                fontFamily = resolvedFontFamily,
+                                                ink = palette.ink,
+                                                accent = accent,
+                                                highlightQuery = activeHighlightQuery,
+                                                highlightColor = searchHighlightColor,
+                                            )
 
-                                        is NovelBlock.Paragraph -> ParagraphText(
-                                            paragraph = block,
-                                            indentPrefix = NovelBlocks.resolveIndentPrefix(
+                                            is NovelBlock.Paragraph -> ParagraphText(
                                                 paragraph = block,
-                                                indentSetting = style.indent,
-                                                hasExplicitAuthorIndent = authorFormattedIndent,
-                                            ),
-                                            fontSizeSp = style.fontSize,
-                                            baseWeight = style.weight,
-                                            bodyStyle = bodyStyle,
-                                            accent = accent,
-                                            measurer = textMeasurer,
-                                            onJumpPage = ::jumpToPixivSectionPage,
-                                            onJumpUri = ::handleBodyUri,
-                                            showRuby = showRuby,
-                                            highlightQuery = activeHighlightQuery,
-                                            highlightColor = searchHighlightColor,
-                                        )
+                                                indentPrefix = NovelBlocks.resolveIndentPrefix(
+                                                    paragraph = block,
+                                                    indentSetting = style.indent,
+                                                    hasExplicitAuthorIndent = authorFormattedIndent,
+                                                ),
+                                                fontSizeSp = style.fontSize,
+                                                baseWeight = style.weight,
+                                                bodyStyle = bodyStyle,
+                                                accent = accent,
+                                                measurer = textMeasurer,
+                                                onJumpPage = ::jumpToPixivSectionPage,
+                                                onJumpUri = ::handleBodyUri,
+                                                showRuby = showRuby && novelTranslator.mode == NovelTranslationMode.OFF,
+                                                highlightQuery = activeHighlightQuery,
+                                                highlightColor = searchHighlightColor,
+                                            )
 
-                                        is NovelBlock.Image -> EmbeddedImage(
-                                            image = block.image,
-                                            active = index == highlightedBlock,
-                                            accent = accent,
-                                            subtle = palette.subtle,
-                                            onClick = { openImagePreview(index) },
-                                        )
+                                            is NovelBlock.Image -> EmbeddedImage(
+                                                image = block.image,
+                                                active = index == highlightedBlock,
+                                                accent = accent,
+                                                subtle = palette.subtle,
+                                                onClick = { openImagePreview(index) },
+                                            )
 
-                                        is NovelBlock.PageBreak -> PageBreakLine(palette.subtle)
+                                            is NovelBlock.PageBreak -> PageBreakLine(palette.subtle)
+                                        }
                                     }
                                 }
                             }
@@ -1365,6 +1483,9 @@ fun ReaderScreen(
                 novelLanguage = novelLanguage,
                 scriptMode = scriptMode,
                 showRuby = showRuby,
+                showTranslateMenu = novelTranslator.available ||
+                    state.translationConfig.resolveProvider(TranslationScope.NOVEL_BODY) != TranslationProvider.OFF,
+                translationMode = novelTranslator.mode,
                 searchActive = searchActive,
                 searchQuery = searchQuery,
                 searchHitIndex = searchHitIndex,
@@ -1394,6 +1515,14 @@ fun ReaderScreen(
                     }
                 },
                 onSelectScriptMode = { mode -> settings.setReaderScriptMode(mode) },
+                onSelectTranslationMode = { mode ->
+                    val anchor = if (paged) {
+                        readerPages.getOrNull(pagerState.currentPage)?.firstBlockIndex ?: 0
+                    } else {
+                        translationAnchorBlock
+                    }
+                    novelTranslator.setMode(mode, anchor)
+                },
                 onToggleRuby = { settings.setReaderShowRuby(!showRuby) },
                 onViewWorkDetail = { onOpenWork("novel", work.id) },
                 onExport = {
@@ -1464,6 +1593,38 @@ fun ReaderScreen(
                 },
                 onOpenBrowser = {
                     openExternalUrl(context, PixivApi.NOVEL_PAGE_URL + work.id)
+                },
+            )
+        }
+
+        val showTranslationBanner =
+            novelTranslator.mode != NovelTranslationMode.OFF &&
+                (novelTranslator.translating || novelTranslator.errorMessage != null)
+        AnimatedVisibility(
+            visible = showTranslationBanner && !searchActive,
+            enter = slideInVertically(tween(200)) { -it - chromeSlideExtraPx },
+            exit = slideOutVertically(tween(200)) { -it - chromeSlideExtraPx },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = statusTop + if (chrome) 58.dp else 10.dp),
+        ) {
+            ReaderTranslationBanner(
+                backdrop = contentBackdrop,
+                dark = palette.dark,
+                ink = palette.ink,
+                accent = accent,
+                translating = novelTranslator.translating,
+                completedCount = novelTranslator.completedCount,
+                totalCount = novelTranslator.totalCount,
+                errorMessage = novelTranslator.errorMessage,
+                onStop = { novelTranslator.cancel() },
+                onRetry = {
+                    val anchor = if (paged) {
+                        readerPages.getOrNull(pagerState.currentPage)?.firstBlockIndex ?: 0
+                    } else {
+                        translationAnchorBlock
+                    }
+                    novelTranslator.retry(anchor)
                 },
             )
         }
@@ -1950,6 +2111,8 @@ private fun ReaderTopBar(
     novelLanguage: NovelLanguage,
     scriptMode: ChineseScriptMode,
     showRuby: Boolean,
+    showTranslateMenu: Boolean,
+    translationMode: NovelTranslationMode,
     searchActive: Boolean,
     searchQuery: String,
     searchHitIndex: Int,
@@ -1961,6 +2124,7 @@ private fun ReaderTopBar(
     onPrevSearchHit: () -> Unit,
     onNextSearchHit: () -> Unit,
     onSelectScriptMode: (ChineseScriptMode) -> Unit,
+    onSelectTranslationMode: (NovelTranslationMode) -> Unit,
     onToggleRuby: () -> Unit,
     onViewWorkDetail: () -> Unit,
     onExport: () -> Unit,
@@ -1974,6 +2138,10 @@ private fun ReaderTopBar(
     val simplifiedLabel = stringResource(R.string.reader_script_simplified)
     val traditionalLabel = stringResource(R.string.reader_script_traditional)
     val showRubyLabel = stringResource(R.string.reader_show_ruby)
+    val translateLabel = stringResource(R.string.reader_translate)
+    val translateOffLabel = stringResource(R.string.reader_translate_off)
+    val translateOnlyLabel = stringResource(R.string.reader_translate_only)
+    val translateBilingualLabel = stringResource(R.string.reader_translate_bilingual)
     val workDetailLabel = stringResource(R.string.reader_view_work_detail)
     val exportLabel = if (exporting) "…" else stringResource(R.string.reader_export)
     val shareLabel = stringResource(R.string.detail_action_share)
@@ -1989,6 +2157,12 @@ private fun ReaderTopBar(
         scriptMode,
         showRubyLabel,
         showRuby,
+        showTranslateMenu,
+        translationMode,
+        translateLabel,
+        translateOffLabel,
+        translateOnlyLabel,
+        translateBilingualLabel,
         workDetailLabel,
         exportLabel,
         shareLabel,
@@ -1996,6 +2170,31 @@ private fun ReaderTopBar(
     ) {
         buildList {
             add(CouiMenuItem(value = 0, text = searchLabel))
+            if (showTranslateMenu) {
+                add(
+                    CouiMenuItem(
+                        value = 14,
+                        text = translateLabel,
+                        children = listOf(
+                            CouiMenuItem(
+                                value = 20,
+                                text = translateOffLabel,
+                                selected = translationMode == NovelTranslationMode.OFF,
+                            ),
+                            CouiMenuItem(
+                                value = 21,
+                                text = translateOnlyLabel,
+                                selected = translationMode == NovelTranslationMode.TRANSLATED,
+                            ),
+                            CouiMenuItem(
+                                value = 22,
+                                text = translateBilingualLabel,
+                                selected = translationMode == NovelTranslationMode.BILINGUAL,
+                            ),
+                        ),
+                    ),
+                )
+            }
             when (novelLanguage) {
                 NovelLanguage.CHINESE -> add(
                     CouiMenuItem(
@@ -2221,6 +2420,9 @@ private fun ReaderTopBar(
                                 11 -> onSelectScriptMode(ChineseScriptMode.SIMPLIFIED)
                                 12 -> onSelectScriptMode(ChineseScriptMode.TRADITIONAL)
                                 13 -> onToggleRuby()
+                                20 -> onSelectTranslationMode(NovelTranslationMode.OFF)
+                                21 -> onSelectTranslationMode(NovelTranslationMode.TRANSLATED)
+                                22 -> onSelectTranslationMode(NovelTranslationMode.BILINGUAL)
                                 2 -> onViewWorkDetail()
                                 3 -> onExport()
                                 4 -> onShare()
@@ -2229,6 +2431,72 @@ private fun ReaderTopBar(
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderTranslationBanner(
+    backdrop: CouiBackdrop,
+    dark: Boolean,
+    ink: Color,
+    accent: Color,
+    translating: Boolean,
+    completedCount: Int,
+    totalCount: Int,
+    errorMessage: String?,
+    onStop: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    GlowSurface(
+        backdrop = backdrop,
+        dark = dark,
+        modifier = Modifier.height(34.dp),
+        shape = CouiCapsuleShape,
+        blurRadius = 20f,
+        whiteMaterial = !dark,
+        toolbarMaterial = dark,
+        interactive = false,
+        foregroundComposition = true,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (translating) {
+                BasicText(
+                    text = stringResource(R.string.reader_translating_progress, completedCount, totalCount),
+                    style = TextStyle(color = if (dark) Color.White else ink, fontSize = 12.sp),
+                    maxLines = 1,
+                )
+                BasicText(
+                    text = stringResource(R.string.reader_translate_stop),
+                    style = TextStyle(
+                        color = accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onStop),
+                )
+            } else if (errorMessage != null) {
+                BasicText(
+                    text = stringResource(R.string.reader_translate_failed, errorMessage),
+                    style = TextStyle(color = if (dark) Color.White else ink, fontSize = 12.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 220.dp),
+                )
+                BasicText(
+                    text = stringResource(R.string.translation_retry),
+                    style = TextStyle(
+                        color = accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onRetry),
+                )
             }
         }
     }

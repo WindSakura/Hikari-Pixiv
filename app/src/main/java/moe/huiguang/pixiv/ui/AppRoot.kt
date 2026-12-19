@@ -324,7 +324,9 @@ fun AppRoot(container: AppContainer) {
                         refreshBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[0],
                         onScrollToTopFinished = { homeAutoScrollingToTop = false },
-                        onOpenWork = { item -> open(Route.Detail(kindOf(item), item.id)) },
+                        onOpenWork = { item ->
+                            open(workOpenRoute(item, container.settings.current.immersiveViewing))
+                        },
                         onOpenPixivision = { articleId -> open(Route.Pixivision(articleId)) },
                         onLogin = { open(Route.Login) },
                     )
@@ -338,7 +340,9 @@ fun AppRoot(container: AppContainer) {
                         scrollToTopTick = scrollToTopTicks[1],
                         onScrollToTopFinished = { searchAutoScrollingToTop = false },
                         onSubmitSearch = ::submitSearch,
-                        onOpenWork = { kind, id -> open(Route.Detail(kind, id)) },
+                        onOpenWork = { kind, id ->
+                            open(workOpenRoute(kind, id, container.settings.current.immersiveViewing))
+                        },
                         onOpenAuthor = { uid -> open(Route.Author(uid)) },
                         onLogin = { open(Route.Login) },
                     )

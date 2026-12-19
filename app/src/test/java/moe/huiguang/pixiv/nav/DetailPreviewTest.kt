@@ -38,13 +38,20 @@ class DetailPreviewTest {
 
     @Test
     fun `an unrelated launch or expired handoff never reappears on a later detail`() {
-        for (other in listOf(Route.Detail("illust", "7"), Route.Viewer("42", 0))) {
+        for (other in listOf(Route.Detail("illust", "7"), Route.Viewer("42", 2))) {
             preview.offer("42", false, "art", masked = false, now = 100)
             assertNull(preview.take(other, 110))
             assertNull(preview.take(artwork, 120))
         }
         preview.offer("42", false, "art", masked = false, now = 200)
         assertNull(preview.take(artwork, 5000))
+    }
+
+    @Test
+    fun `matching page-zero viewer consumes artwork preview once`() {
+        preview.offer("42", false, "art", masked = false, now = 100)
+        assertEquals("art", preview.take(Route.Viewer("42", 0, immersive = true), 150))
+        assertNull(preview.take(artwork, 180))
     }
 
     @Test

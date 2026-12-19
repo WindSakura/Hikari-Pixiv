@@ -50,6 +50,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -103,12 +104,19 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import com.itos.coui.backdrop.CouiBackdrop
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.CouiDialogActionStyle
+import com.itos.coui.dialog.CouiDialogDefaults
+import com.itos.coui.dialog.CouiDialogPlacement
+import com.itos.coui.dialog.Dialog
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
+import com.itos.coui.menu.rememberCouiWindowBackdrop
+import com.itos.coui.picker.CalendarPicker
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.shape.CouiCapsuleShape
@@ -117,6 +125,9 @@ import com.itos.coui.text.Text
 import com.itos.coui.text.rememberCouiTextStyle
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBarSurface
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.PixivisionSummary
 import moe.huiguang.pixiv.data.model.SearchCategory
@@ -128,8 +139,10 @@ import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
+import moe.huiguang.pixiv.design.WindowWidthTier
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
+import moe.huiguang.pixiv.design.rememberWindowWidthTier
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.ArtworkCardOuterShape
 import moe.huiguang.pixiv.design.components.BarRole
@@ -164,6 +177,19 @@ internal const val DEFAULT_HOME_WORK_FILTER = HOME_FILTER_ILLUST or HOME_FILTER_
 
 private const val BOOKMARK_MENU_PUBLIC = -1
 private const val BOOKMARK_MENU_PRIVATE = -2
+private const val RANKING_MENU_PICK_DATE = 100
+private const val RANKING_MENU_RESET_DATE = 101
+
+private val MIN_RANKING_DATE: LocalDate = LocalDate.of(2007, 9, 13)
+private val TOKYO_ZONE: ZoneId = ZoneId.of("Asia/Tokyo")
+
+internal fun latestRankingDateJst(nowMillis: Long = System.currentTimeMillis()): LocalDate =
+    Instant.ofEpochMilli(nowMillis).atZone(TOKYO_ZONE).toLocalDate().minusDays(1)
+
+internal fun clampRankingDate(raw: String?, maxDate: LocalDate = latestRankingDateJst()): LocalDate {
+    val parsed = raw?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    return (parsed ?: maxDate).coerceIn(MIN_RANKING_DATE, maxDate)
+}
 
 @Stable
 class HomeTabState internal constructor(
@@ -171,6 +197,8 @@ class HomeTabState internal constructor(
     private val sectionState: MutableIntState,
     private val recommendedFilterState: MutableIntState,
     private val rankingTabState: MutableIntState,
+    private val rankingDateState: MutableState<String?>,
+    private val rankingDatePickerVisibleState: MutableState<Boolean>,
     private val followingFilterState: MutableIntState,
     private val bookmarksFilterState: MutableIntState,
     private val bookmarkPrivateState: MutableState<Boolean>,
@@ -184,6 +212,12 @@ class HomeTabState internal constructor(
     var rankingTab: Int
         get() = rankingTabState.intValue
         set(value) { rankingTabState.intValue = value }
+    var rankingDate: String?
+        get() = rankingDateState.value
+        set(value) { rankingDateState.value = value?.takeIf { it.isNotBlank() } }
+    var rankingDatePickerVisible: Boolean
+        get() = rankingDatePickerVisibleState.value
+        set(value) { rankingDatePickerVisibleState.value = value }
     var followingFilter: Int
         get() = followingFilterState.intValue
         set(value) { followingFilterState.intValue = value }
@@ -206,6 +240,12 @@ fun rememberHomeTabState(settings: SettingsStore? = null): HomeTabState {
     val rankingTabState = rememberSaveable {
         mutableIntStateOf(initial?.homeRankingTab ?: 0)
     }
+    val rankingDateState = rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    val rankingDatePickerVisibleState = remember {
+        mutableStateOf(false)
+    }
     val followingFilterState = rememberSaveable {
         mutableIntStateOf(initial?.homeFollowingFilter ?: DEFAULT_HOME_WORK_FILTER)
     }
@@ -221,6 +261,8 @@ fun rememberHomeTabState(settings: SettingsStore? = null): HomeTabState {
             sectionState = sectionState,
             recommendedFilterState = recommendedFilterState,
             rankingTabState = rankingTabState,
+            rankingDateState = rankingDateState,
+            rankingDatePickerVisibleState = rankingDatePickerVisibleState,
             followingFilterState = followingFilterState,
             bookmarksFilterState = bookmarksFilterState,
             bookmarkPrivateState = bookmarkPrivateState,
@@ -239,25 +281,58 @@ fun HomeTopBar(
 ) {
     val section = tabState.section.coerceIn(0, HOME_SECTION_COUNT - 1)
     val rankingTab = tabState.rankingTab
+    val rankingDate = tabState.rankingDate
     val recommendedFilter = tabState.recommendedFilter
     val followingFilter = tabState.followingFilter
     val bookmarksFilter = tabState.bookmarksFilter
     val bookmarkPrivate = tabState.bookmarkPrivate
     val activeGrid = tabState.gridStates[section]
+    val dark = CouiTheme.isDark
+    val scope = rememberCoroutineScope()
+    val windowBackdrop = rememberCouiWindowBackdrop()
+    val isLargeScreen = rememberWindowWidthTier() != WindowWidthTier.Compact
+    val maxRankingDate = remember { latestRankingDateJst() }
+    var draftEpochDay by rememberSaveable { mutableLongStateOf(maxRankingDate.toEpochDay()) }
+    var draftModeIndex by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(tabState.rankingDatePickerVisible) {
+        if (tabState.rankingDatePickerVisible) {
+            draftEpochDay = clampRankingDate(tabState.rankingDate, maxRankingDate).toEpochDay()
+            draftModeIndex = if (tabState.rankingTab == 2) 1 else 0
+        }
+    }
     val collapsed by remember(activeGrid) {
         derivedStateOf {
             activeGrid.firstVisibleItemIndex > 0 || activeGrid.firstVisibleItemScrollOffset > 24
         }
     }
     val categoryItems = when (section) {
-        HOME_SECTION_RANKING -> listOf(
-            CouiMenuItem(0, stringResource(R.string.ranking_daily), selected = rankingTab == 0),
-            CouiMenuItem(1, stringResource(R.string.ranking_weekly), selected = rankingTab == 1),
-            CouiMenuItem(2, stringResource(R.string.ranking_monthly), selected = rankingTab == 2),
-            CouiMenuItem(3, stringResource(R.string.ranking_rookie), selected = rankingTab == 3),
-            CouiMenuItem(4, stringResource(R.string.filter_illust), selected = rankingTab == 4, dividerBefore = true),
-            CouiMenuItem(5, stringResource(R.string.filter_manga), selected = rankingTab == 5),
-        )
+        HOME_SECTION_RANKING -> buildList {
+            add(CouiMenuItem(0, stringResource(R.string.ranking_daily), selected = rankingTab == 0))
+            add(CouiMenuItem(1, stringResource(R.string.ranking_weekly), selected = rankingTab == 1))
+            add(CouiMenuItem(2, stringResource(R.string.ranking_monthly), selected = rankingTab == 2))
+            add(CouiMenuItem(3, stringResource(R.string.ranking_rookie), selected = rankingTab == 3))
+            add(CouiMenuItem(4, stringResource(R.string.filter_illust), selected = rankingTab == 4, dividerBefore = true))
+            add(CouiMenuItem(5, stringResource(R.string.filter_manga), selected = rankingTab == 5))
+            add(
+                CouiMenuItem(
+                    value = RANKING_MENU_PICK_DATE,
+                    text = if (rankingDate != null) {
+                        stringResource(R.string.ranking_pick_date_active, rankingDate)
+                    } else {
+                        stringResource(R.string.ranking_pick_date)
+                    },
+                    dividerBefore = true,
+                ),
+            )
+            if (rankingDate != null) {
+                add(
+                    CouiMenuItem(
+                        value = RANKING_MENU_RESET_DATE,
+                        text = stringResource(R.string.ranking_reset_latest),
+                    ),
+                )
+            }
+        }
 
         HOME_SECTION_BOOKMARKS -> {
             val activeWorkFilter = bookmarksFilter
@@ -330,9 +405,20 @@ fun HomeTopBar(
         },
         onCategorySelected = { selectedKey ->
             when (section) {
-                HOME_SECTION_RANKING -> {
-                    tabState.rankingTab = selectedKey
-                    settings?.setHomeRankingTab(selectedKey)
+                HOME_SECTION_RANKING -> when (selectedKey) {
+                    RANKING_MENU_PICK_DATE -> {
+                        draftEpochDay = clampRankingDate(tabState.rankingDate, maxRankingDate).toEpochDay()
+                        draftModeIndex = if (tabState.rankingTab == 2) 1 else 0
+                        tabState.rankingDatePickerVisible = true
+                    }
+                    RANKING_MENU_RESET_DATE -> {
+                        tabState.rankingDate = null
+                        scope.launch { tabState.gridStates[HOME_SECTION_RANKING].scrollToItem(0) }
+                    }
+                    else -> {
+                        tabState.rankingTab = selectedKey
+                        settings?.setHomeRankingTab(selectedKey)
+                    }
                 }
                 HOME_SECTION_DYNAMICS -> {
                     val next = tabState.followingFilter xor selectedKey
@@ -370,6 +456,56 @@ fun HomeTopBar(
         backdrop = backdrop,
         leftHanded = leftHanded,
     )
+    val dialogMaterial = if (CouiDialogDefaults.isMaterialSupported() && windowBackdrop != null) {
+        CouiDialogDefaults.material(dark)
+    } else {
+        null
+    }
+    val modeLabels = listOf(
+        stringResource(R.string.ranking_mode_daily_short),
+        stringResource(R.string.ranking_mode_monthly_short),
+    )
+    Dialog(
+        visible = tabState.rankingDatePickerVisible,
+        onDismissRequest = { tabState.rankingDatePickerVisible = false },
+        title = stringResource(R.string.ranking_date_dialog_title),
+        placement = if (isLargeScreen) CouiDialogPlacement.Center else CouiDialogPlacement.Bottom,
+        confirmAction = CouiDialogAction(
+            text = stringResource(R.string.action_confirm),
+            onClick = {
+                val chosenDate = LocalDate.ofEpochDay(draftEpochDay).coerceIn(MIN_RANKING_DATE, maxRankingDate)
+                val targetTab = if (draftModeIndex == 1) 2 else 0
+                tabState.rankingDate = chosenDate.toString()
+                tabState.rankingTab = targetTab
+                settings?.setHomeRankingTab(targetTab)
+                tabState.rankingDatePickerVisible = false
+                scope.launch { tabState.gridStates[HOME_SECTION_RANKING].scrollToItem(0) }
+            },
+            style = CouiDialogActionStyle.Primary,
+        ),
+        dismissAction = CouiDialogAction(
+            text = stringResource(R.string.action_cancel),
+            onClick = { tabState.rankingDatePickerVisible = false },
+        ),
+        material = dialogMaterial,
+        backdrop = windowBackdrop,
+    ) {
+        SegmentedControl(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            labels = modeLabels,
+            selectedIndex = draftModeIndex.coerceIn(0, 1),
+            onSelected = { draftModeIndex = it },
+        )
+        CalendarPicker(
+            value = LocalDate.ofEpochDay(draftEpochDay).coerceIn(MIN_RANKING_DATE, maxRankingDate),
+            onValueChange = { draftEpochDay = it.coerceIn(MIN_RANKING_DATE, maxRankingDate).toEpochDay() },
+            dark = dark,
+            minDate = MIN_RANKING_DATE,
+            maxDate = maxRankingDate,
+        )
+    }
 }
 
 /**
@@ -410,6 +546,10 @@ fun HomeScreen(
     val state by vm.state.collectAsState()
     val rankingBuckets by vm.rankingBuckets.collectAsState()
     val rankingErrors by vm.rankingErrors.collectAsState()
+    val rankingLoadingMore by vm.rankingLoadingMore.collectAsState()
+    val rankingLoadMoreErrors by vm.rankingLoadMoreErrors.collectAsState()
+    val rankingLoadMoreErrorMessages by vm.rankingLoadMoreErrorMessages.collectAsState()
+    val rankingEndReached by vm.rankingEndReached.collectAsState()
     val bookmarkBuckets by vm.bookmarkBuckets.collectAsState()
     val bookmarkErrors by vm.bookmarkErrors.collectAsState()
     val loadingMore by vm.loadingMore.collectAsState()
@@ -441,6 +581,8 @@ fun HomeScreen(
     val section = tabState.section.coerceIn(0, HOME_SECTION_COUNT - 1)
     val recommendedFilter = tabState.recommendedFilter
     val rankingTab = tabState.rankingTab
+    val rankingDate = tabState.rankingDate
+    val activeRankingKey = remember(rankingTab, rankingDate) { RankingBucketKey(rankingTab, rankingDate) }
     val followingFilter = tabState.followingFilter
     val bookmarksFilter = tabState.bookmarksFilter
     val bookmarkPrivate = tabState.bookmarkPrivate
@@ -476,12 +618,12 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(section, rankingTab, bookmarkPrivate, state, sessionId, refreshing) {
+    LaunchedEffect(section, rankingTab, rankingDate, bookmarkPrivate, state, sessionId, refreshing) {
         if (section == HOME_SECTION_RECOMMEND && state is HomeUiState.Content) {
             vm.ensurePixivisionLoaded()
         } else if (section == HOME_SECTION_RANKING && state is HomeUiState.Content) {
-            if (rankingTab != 0) {
-                vm.ensureRankingTab(rankingTab)
+            if (rankingTab != 0 || rankingDate != null) {
+                vm.ensureRankingTab(rankingTab, rankingDate)
             }
         } else if (section == HOME_SECTION_DYNAMICS && sessionId != null && state is HomeUiState.Content && !refreshing) {
             settings.markForegroundFollowFeedActive()
@@ -543,6 +685,8 @@ fun HomeScreen(
     val currentSessionId by rememberUpdatedState(sessionId)
     val currentSection by rememberUpdatedState(section)
     val currentBookmarkPrivate by rememberUpdatedState(bookmarkPrivate)
+    val currentRankingTab by rememberUpdatedState(rankingTab)
+    val currentRankingDate by rememberUpdatedState(rankingDate)
 
     LaunchedEffect(section) {
         isPulling = false
@@ -579,7 +723,13 @@ fun HomeScreen(
 
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (rawPullPx >= triggerPullPx && !currentRefreshing) {
-                    vm.refresh(currentSessionId, currentSection, currentBookmarkPrivate)
+                    vm.refresh(
+                        sessionId = currentSessionId,
+                        activeSection = currentSection,
+                        bookmarkPrivate = currentBookmarkPrivate,
+                        rankingTab = currentRankingTab,
+                        rankingDate = currentRankingDate,
+                    )
                 }
                 isPulling = false
                 rawPullPx = 0f
@@ -679,7 +829,9 @@ fun HomeScreen(
                             bookmarkPrivate,
                             bmFeed,
                             current.feed,
-                            rankingBuckets[rankingTab],
+                            rankingTab,
+                            rankingDate,
+                            rankingBuckets[activeRankingKey],
                             recommendedHeadCutoff,
                             followingHeadCutoff,
                             recommendedBatches,
@@ -691,7 +843,11 @@ fun HomeScreen(
                                 emptyList()
                             } else {
                                 val raw = when (selected) {
-                                    HOME_SECTION_RANKING -> if (rankingTab == 0) current.feed.ranking else rankingBuckets[rankingTab].orEmpty()
+                                    HOME_SECTION_RANKING -> if (rankingTab == 0 && rankingDate == null) {
+                                        current.feed.ranking
+                                    } else {
+                                        rankingBuckets[activeRankingKey].orEmpty()
+                                    }
                                     HOME_SECTION_DYNAMICS -> filterHomeWorkStream(
                                         artworks = current.feed.following,
                                         novels = current.feed.novelFollowing,
@@ -721,9 +877,21 @@ fun HomeScreen(
                             }
                         }
                         val bucket = selected to activeCategory
-                        val isLoadingMore = bucket in loadingMore
-                        val hasLoadError = bucket in loadMoreErrors
-                        val isEnd = bucket in endReached
+                        val isLoadingMore = if (selected == HOME_SECTION_RANKING) {
+                            activeRankingKey in rankingLoadingMore
+                        } else {
+                            bucket in loadingMore
+                        }
+                        val hasLoadError = if (selected == HOME_SECTION_RANKING) {
+                            activeRankingKey in rankingLoadMoreErrors
+                        } else {
+                            bucket in loadMoreErrors
+                        }
+                        val isEnd = if (selected == HOME_SECTION_RANKING) {
+                            activeRankingKey in rankingEndReached
+                        } else {
+                            bucket in endReached
+                        }
                         val gridState = gridStates[selected]
                         val pageOverscroll = rememberCouiOverscrollEffect()
                         val appContext = LocalContext.current
@@ -770,7 +938,7 @@ fun HomeScreen(
                                 }
                         }
 
-                        LaunchedEffect(gridState, selected, activeCategory, isLoadingMore, isEnd, hasLoadError, needsLogin) {
+                        LaunchedEffect(gridState, selected, activeCategory, rankingDate, isLoadingMore, isEnd, hasLoadError, needsLogin) {
                             if (needsLogin || isEnd || isLoadingMore || hasLoadError) return@LaunchedEffect
                             snapshotFlow {
                                 val info = gridState.layoutInfo
@@ -781,7 +949,11 @@ fun HomeScreen(
                                 .distinctUntilChanged()
                                 .filter { it }
                                 .collect {
-                                    vm.loadMore(selected, activeCategory)
+                                    if (selected == HOME_SECTION_RANKING) {
+                                        vm.loadMoreRanking(rankingTab, rankingDate)
+                                    } else {
+                                        vm.loadMore(selected, activeCategory)
+                                    }
                                 }
                         }
 
@@ -853,6 +1025,50 @@ fun HomeScreen(
                                 }
                             }
 
+                            if (selected == HOME_SECTION_RANKING && rankingDate != null) {
+                                item(span = StaggeredGridItemSpan.FullLine, key = "ranking-date-banner-$rankingTab-$rankingDate") {
+                                    val modeLabel = stringResource(
+                                        when (rankingTab) {
+                                            1 -> R.string.ranking_weekly
+                                            2 -> R.string.ranking_monthly
+                                            3 -> R.string.ranking_rookie
+                                            4 -> R.string.filter_illust
+                                            5 -> R.string.filter_manga
+                                            else -> R.string.ranking_daily
+                                        },
+                                    )
+                                    CenteredReadableBox {
+                                        Group {
+                                            Item(
+                                                onClick = { tabState.rankingDatePickerVisible = true },
+                                                trailing = {
+                                                    Text(
+                                                        text = stringResource(R.string.ranking_reset_latest_short),
+                                                        kind = CouiTextKind.ItemValue,
+                                                        color = colors.accent,
+                                                        modifier = Modifier
+                                                            .clip(CouiCapsuleShape)
+                                                            .clickable {
+                                                                tabState.rankingDate = null
+                                                                scope.launch {
+                                                                    gridStates[HOME_SECTION_RANKING].scrollToItem(0)
+                                                                }
+                                                            }
+                                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    )
+                                                },
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.ranking_date_banner, rankingDate, modeLabel),
+                                                    kind = CouiTextKind.ItemSummary,
+                                                    color = colors.title,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             if (needsLogin) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "needs-login-$selected") {
                                     LoginRequiredPrompt(
@@ -869,7 +1085,7 @@ fun HomeScreen(
                                 }
                             } else if (visible.isEmpty() && !isLoadingMore) {
                                 val tabError = when {
-                                    selected == HOME_SECTION_RANKING && rankingTab != 0 -> rankingErrors[rankingTab]
+                                    selected == HOME_SECTION_RANKING && (rankingTab != 0 || rankingDate != null) -> rankingErrors[activeRankingKey]
                                     selected == HOME_SECTION_BOOKMARKS -> bookmarkErrors[bookmarkPrivate]
                                     else -> null
                                 }
@@ -881,7 +1097,7 @@ fun HomeScreen(
                                                 if (selected == HOME_SECTION_BOOKMARKS) {
                                                     vm.ensureBookmarksTab(bookmarkPrivate, sessionId, forceRetry = true)
                                                 } else {
-                                                    vm.ensureRankingTab(rankingTab, forceRetry = true)
+                                                    vm.ensureRankingTab(rankingTab, rankingDate, forceRetry = true)
                                                 }
                                             },
                                             backdrop = refreshBackdrop,
@@ -902,6 +1118,8 @@ fun HomeScreen(
                                                             R.string.bookmarks_private_empty
                                                         selected == HOME_SECTION_BOOKMARKS ->
                                                             R.string.bookmarks_cloud_empty
+                                                        selected == HOME_SECTION_RANKING && rankingDate != null ->
+                                                            R.string.ranking_date_empty
                                                         else -> R.string.home_section_empty
                                                     },
                                                 ),
@@ -955,9 +1173,17 @@ fun HomeScreen(
                             item(span = StaggeredGridItemSpan.FullLine, key = "footer-$selected-$activeCategory") {
                                 if (hasLoadError) {
                                     RetryErrorState(
-                                        error = loadMoreErrorMessages[selected to activeCategory],
+                                        error = if (selected == HOME_SECTION_RANKING) {
+                                            rankingLoadMoreErrorMessages[activeRankingKey]
+                                        } else {
+                                            loadMoreErrorMessages[selected to activeCategory]
+                                        },
                                         onRetry = {
-                                            vm.loadMore(selected, activeCategory, retryFromError = true)
+                                            if (selected == HOME_SECTION_RANKING) {
+                                                vm.loadMoreRanking(rankingTab, rankingDate, retryFromError = true)
+                                            } else {
+                                                vm.loadMore(selected, activeCategory, retryFromError = true)
+                                            }
                                         },
                                         backdrop = staticBackdrop,
                                         fillScreen = false,

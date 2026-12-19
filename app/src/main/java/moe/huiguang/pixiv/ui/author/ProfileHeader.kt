@@ -68,6 +68,9 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.UserProfile
+import moe.huiguang.pixiv.data.net.TranslationConfig
+import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.design.components.FollowChip
 import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.StatCapsule
@@ -78,7 +81,10 @@ import moe.huiguang.pixiv.design.components.artworkSource
 import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
 import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.StatValue
+import moe.huiguang.pixiv.ui.common.TranslatedStatusNote
+import moe.huiguang.pixiv.ui.common.TranslationGlowChip
 import moe.huiguang.pixiv.ui.common.copyPlainText
+import moe.huiguang.pixiv.ui.common.rememberInlineTranslation
 import moe.huiguang.pixiv.ui.common.rememberTextHasOverflow
 
 private val AuthorCoverShape = RoundedCornerShape(20.dp)
@@ -109,6 +115,8 @@ internal fun ProfileHeader(
     onNameRowPositioned: (Float) -> Unit,
     onRequestExternalLink: (AuthorLink) -> Unit,
     onOpenImagePreview: (imageUrl: String, tag: String) -> Unit = { _, _ -> },
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val context = LocalContext.current
@@ -339,6 +347,8 @@ internal fun ProfileHeader(
                 backdrop = backdrop,
                 dark = dark,
                 onLinkClick = onRequestExternalLink,
+                translation = translation,
+                translationConfig = translationConfig,
             )
         }
         if (profile != null && profileLinks.isNotEmpty()) {
@@ -444,16 +454,33 @@ private fun AuthorBioCard(
     backdrop: CouiBackdrop,
     dark: Boolean,
     onLinkClick: (AuthorLink) -> Unit,
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     var expanded by remember(comment) { mutableStateOf(false) }
+    val translator = rememberInlineTranslation(
+        sourceText = comment,
+        service = translation,
+        config = translationConfig,
+        translationScope = TranslationScope.CAPTION,
+    )
+    val displayText = if (translator.showingTranslated && !translator.translatedText.isNullOrBlank()) {
+        translator.translatedText.orEmpty()
+    } else {
+        comment
+    }
 
-    val annotatedComment = remember(comment, inlineLinks, colors.accent) {
-        buildLinkedBioAnnotatedString(
-            text = comment,
-            inlineLinks = inlineLinks,
-            linkColor = colors.accent,
-            onLinkClick = onLinkClick,
-        )
+    val annotatedComment = remember(displayText, comment, inlineLinks, translator.showingTranslated, colors.accent) {
+        if (translator.showingTranslated) {
+            androidx.compose.ui.text.AnnotatedString(displayText)
+        } else {
+            buildLinkedBioAnnotatedString(
+                text = comment,
+                inlineLinks = inlineLinks,
+                linkColor = colors.accent,
+                onLinkClick = onLinkClick,
+            )
+        }
     }
     val bioTextStyle = remember(colors.title) {
         TextStyle(
@@ -494,22 +521,73 @@ private fun AuthorBioCard(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (canExpand) {
+            translator.errorMessage?.let { err ->
+                Spacer(Modifier.height(6.dp))
+                BasicText(
+                    text = stringResource(R.string.translation_inline_error, err),
+                    style = TextStyle(
+                        color = colors.summary,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                    ),
+                )
+            }
+            if (canExpand || translator.available) {
                 Spacer(Modifier.height(10.dp))
+                val showAutoTranslatedNote =
+                    translator.available &&
+                        translator.isAutoTranslate &&
+                        translator.showingTranslated &&
+                        !translator.translatedText.isNullOrBlank()
+                val showAutoTranslatingNote =
+                    translator.available && translator.isAutoTranslate && translator.loading
+                val showTranslateButton =
+                    translator.available && !showAutoTranslatedNote && !showAutoTranslatingNote
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 2.dp),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(
+                        if (showAutoTranslatedNote || showAutoTranslatingNote) 12.dp else 8.dp,
+                        Alignment.End,
+                    ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GlowChip(
-                        text = stringResource(if (expanded) R.string.detail_collapse else R.string.detail_expand),
-                        selected = true,
-                        onClick = { expanded = !expanded },
-                        backdrop = backdrop,
-                        dark = dark,
-                    )
+                    if (showAutoTranslatedNote) {
+                        TranslatedStatusNote(
+                            controller = translator,
+                            summaryColor = colors.summary,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    } else if (showAutoTranslatingNote) {
+                        Text(
+                            text = stringResource(R.string.translation_loading),
+                            kind = CouiTextKind.GroupFooter,
+                            color = colors.summary,
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                    } else if (showTranslateButton) {
+                        TranslationGlowChip(
+                            controller = translator,
+                            backdrop = backdrop,
+                            dark = dark,
+                        )
+                    }
+                    if (canExpand) {
+                        GlowChip(
+                            text = stringResource(if (expanded) R.string.detail_collapse else R.string.detail_expand),
+                            selected = true,
+                            onClick = { expanded = !expanded },
+                            backdrop = backdrop,
+                            dark = dark,
+                        )
+                    }
                 }
             }
         }

@@ -21,6 +21,7 @@ sealed interface Route {
     data object Settings : Route
     data object AppearanceSettings : Route
     data object LanguageSettings : Route
+    data object TranslationSettings : Route
     data object AutomationSettings : Route
     data object ContentFilter : Route
     data object QualitySettings : Route
@@ -53,7 +54,12 @@ sealed interface Route {
     data class Author(val id: String) : Route
     data class Series(val kind: String, val seriesId: String, val startId: String) : Route
     data class Reader(val novelId: String) : Route
-    data class Viewer(val illustId: String, val page: Int) : Route
+    data class Viewer(
+        val illustId: String,
+        val page: Int,
+        val immersive: Boolean = false,
+        val kind: String = "illust",
+    ) : Route
     data class MediaPreview(val imageUrl: String, val tag: String) : Route
     data class Pixivision(val id: String) : Route
     data class ProfileList(val uid: String, val kind: String) : Route
@@ -86,6 +92,7 @@ object RouteCodec {
         Route.Settings -> "settings"
         Route.AppearanceSettings -> "appearancesettings"
         Route.LanguageSettings -> "languagesettings"
+        Route.TranslationSettings -> "translationsettings"
         Route.AutomationSettings -> "automationsettings"
         Route.ContentFilter -> "contentfilter"
         Route.QualitySettings -> "qualitysettings"
@@ -113,7 +120,12 @@ object RouteCodec {
         is Route.Series ->
             "series|${encodeComponent(route.kind)}|${encodeComponent(route.seriesId)}|${encodeComponent(route.startId)}"
         is Route.Reader -> "reader|${encodeComponent(route.novelId)}"
-        is Route.Viewer -> "viewer|${encodeComponent(route.illustId)}|${route.page}"
+        is Route.Viewer -> if (route.immersive) {
+            val safeKind = if (route.kind == "manga") "manga" else "illust"
+            "viewer|${encodeComponent(route.illustId)}|${route.page}|immersive|$safeKind"
+        } else {
+            "viewer|${encodeComponent(route.illustId)}|${route.page}"
+        }
         is Route.MediaPreview -> "mediapreview|${encodeComponent(route.imageUrl)}|${encodeComponent(route.tag)}"
         is Route.Pixivision -> "pixivision|${encodeComponent(route.id)}"
         is Route.ProfileList -> "profilelist|${encodeComponent(route.uid)}|${encodeComponent(route.kind)}"
@@ -132,6 +144,7 @@ object RouteCodec {
             "settings" -> Route.Settings
             "appearancesettings" -> Route.AppearanceSettings
             "languagesettings" -> Route.LanguageSettings
+            "translationsettings" -> Route.TranslationSettings
             "automationsettings" -> Route.AutomationSettings
             "contentfilter" -> Route.ContentFilter
             "qualitysettings" -> Route.QualitySettings
@@ -209,12 +222,29 @@ object RouteCodec {
             } else {
                 null
             }
-            "viewer" -> if (parts.size == 3) {
-                val id = decodeComponent(parts[1])
-                val page = parts[2].toIntOrNull()?.takeIf { it >= 0 }
-                if (isNumericId(id) && page != null) Route.Viewer(id, page) else null
-            } else {
-                null
+            "viewer" -> when (parts.size) {
+                3 -> {
+                    val id = decodeComponent(parts[1])
+                    val page = parts[2].toIntOrNull()?.takeIf { it >= 0 }
+                    if (isNumericId(id) && page != null) Route.Viewer(id, page) else null
+                }
+                5 -> {
+                    val id = decodeComponent(parts[1])
+                    val page = parts[2].toIntOrNull()?.takeIf { it >= 0 }
+                    val marker = parts[3]
+                    val kind = decodeComponent(parts[4])
+                    if (
+                        isNumericId(id) &&
+                        page != null &&
+                        marker == "immersive" &&
+                        (kind == "illust" || kind == "manga")
+                    ) {
+                        Route.Viewer(id, page, immersive = true, kind = kind)
+                    } else {
+                        null
+                    }
+                }
+                else -> null
             }
             "mediapreview" -> if (parts.size == 3) {
                 val url = decodeComponent(parts[1])

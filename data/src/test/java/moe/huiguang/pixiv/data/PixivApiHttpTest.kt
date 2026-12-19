@@ -271,6 +271,45 @@ class PixivApiHttpTest {
         val rankingQuery = lastQuery["/ranking.php"].orEmpty()
         assertTrue(rankingQuery.contains("mode=weekly"))
         assertTrue(rankingQuery.contains("content=manga"))
+
+        // Historical ranking date formatting: Web uses yyyyMMdd, App API uses yyyy-MM-dd.
+        api().rankingPage(mode = RankingMode.DAILY, date = "2026-12-01")
+        assertTrue(lastQuery["/ranking.php"].orEmpty().contains("date=20261201"))
+        api().rankingPage(mode = RankingMode.MONTHLY, date = "2026-12-01")
+        val monthlyQuery = lastQuery["/ranking.php"].orEmpty()
+        assertTrue(monthlyQuery.contains("mode=monthly"))
+        assertTrue(monthlyQuery.contains("date=20261201"))
+
+        val capturedAppQueries = mutableListOf<String>()
+        val appServer = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/illust/ranking") { ex ->
+                capturedAppQueries += ex.requestURI.rawQuery.orEmpty()
+                val body = """{"illusts":[]}""".toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val url = "http://127.0.0.1:${appServer.address.port}"
+            val appApi = PixivApi(
+                baseUrl = url,
+                appApiBaseUrl = url,
+                oauthTokenProvider = { "oauth-token" },
+                oauthRefreshTokenProvider = { "refresh-token" },
+                oauthExpiresAtProvider = { Long.MAX_VALUE },
+                oauthUserIdProvider = { "1001" },
+            )
+            appApi.homeSectionMore(section = 1, category = 0, page = 1, rankingDate = "2026-12-01")
+            appApi.homeSectionMore(section = 1, category = 2, page = 1, rankingDate = "2026-11-30")
+            assertTrue(capturedAppQueries[0].contains("mode=day"))
+            assertTrue(capturedAppQueries[0].contains("date=2026-12-01"))
+            assertTrue(capturedAppQueries[1].contains("mode=month"))
+            assertTrue(capturedAppQueries[1].contains("date=2026-11-30"))
+        } finally {
+            appServer.stop(0)
+        }
     }
 
     @Test

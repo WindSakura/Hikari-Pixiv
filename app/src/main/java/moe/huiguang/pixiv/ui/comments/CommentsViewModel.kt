@@ -25,6 +25,8 @@ import moe.huiguang.pixiv.data.model.CommentWriteResult
 import moe.huiguang.pixiv.data.model.PixivComment
 import moe.huiguang.pixiv.data.net.PixivException
 import moe.huiguang.pixiv.data.net.isTimeoutThrowable
+import java.time.Instant
+import java.time.OffsetDateTime
 
 internal data class CommentList(
     val items: List<PixivComment> = emptyList(),
@@ -359,7 +361,14 @@ internal class CommentsViewModel(
             notice = CommentNotice(R.string.comments_sent),
         )
         state.value = if (comment == null) updated else updated.withList(
-            thread, updated.list(thread).copy(items = listOf(comment) + list.items.filterNot { it.id == comment.id }),
+            thread,
+            updated.list(thread).copy(
+                items = if (thread == null) {
+                    listOf(comment) + list.items.filterNot { it.id == comment.id }
+                } else {
+                    sortRepliesChronologically(list.items.filterNot { it.id == comment.id } + comment)
+                },
+            ),
         )
         if (comment == null || (thread != null && thread !in current.replies) || (list.items.isEmpty() && list.total == null)) {
             load(thread, reset = true, confirmed = comment)
@@ -406,7 +415,8 @@ internal class CommentsViewModel(
                 if (!isActive) return@launch
                 // The first GET after a successful mutation can still be one revision behind.
                 val prefix = if (reset) listOfNotNull(confirmed) else list.items
-                val items = (prefix + page.comments).filterNot { it.id == removedId }.distinctBy { it.id }
+                val merged = (prefix + page.comments).filterNot { it.id == removedId }.distinctBy { it.id }
+                val items = if (parent == null) merged else sortRepliesChronologically(merged)
                 val result = CommentList(
                     items = items,
                     next = page.nextCursor?.takeUnless { it == cursor },
@@ -447,3 +457,18 @@ internal class CommentsViewModel(
         }
     }
 }
+
+private fun parseCommentTimestamp(raw: String): Long? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    return runCatching { OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }.getOrNull()
+        ?: runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull()
+}
+
+internal fun sortRepliesChronologically(items: List<PixivComment>): List<PixivComment> =
+    items.sortedWith(
+        compareBy<PixivComment>(
+            { parseCommentTimestamp(it.date) ?: Long.MAX_VALUE },
+            { it.id.toLongOrNull() ?: Long.MAX_VALUE },
+        ),
+    )

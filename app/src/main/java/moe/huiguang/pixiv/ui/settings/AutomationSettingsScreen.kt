@@ -7,6 +7,7 @@ import androidx.compose.ui.res.stringResource
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.data.net.TranslationProvider
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.components.SwitchSettingItem
 
@@ -61,6 +62,30 @@ fun AutomationSettingsScreen(
                 summary = stringResource(R.string.settings_default_private_bookmark_summary),
                 checked = state.defaultPrivateBookmark,
                 onCheckedChange = { settings.setDefaultPrivateBookmark(it) },
+            )
+        }
+
+        Group(title = stringResource(R.string.settings_automation_translation_group)) {
+            SwitchSettingItem(
+                title = stringResource(R.string.settings_auto_translate),
+                summary = stringResource(
+                    if (state.translationProvider == TranslationProvider.OFF) {
+                        R.string.settings_auto_translate_summary_disabled
+                    } else {
+                        R.string.settings_auto_translate_summary
+                    },
+                ),
+                checked = state.autoTranslate,
+                onCheckedChange = { settings.setAutoTranslate(it) },
+            )
+        }
+
+        Group(title = stringResource(R.string.settings_automation_browsing_group)) {
+            SwitchSettingItem(
+                title = stringResource(R.string.settings_immersive_viewing),
+                summary = stringResource(R.string.settings_immersive_viewing_summary),
+                checked = state.immersiveViewing,
+                onCheckedChange = { settings.setImmersiveViewing(it) },
             )
         }
     }

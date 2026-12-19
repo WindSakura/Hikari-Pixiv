@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,12 +39,15 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.SeriesLink
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.TranslationService
+import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.SecondaryButton
 import moe.huiguang.pixiv.design.components.WorkRow
 import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
+import moe.huiguang.pixiv.ui.common.rememberTranslatedNovelTitle
 import moe.huiguang.pixiv.ui.common.workMeta
 
 /**
@@ -58,6 +62,8 @@ fun SeriesScreen(
     api: PixivApi,
     onBack: () -> Unit,
     onOpen: (SeriesLink) -> Unit,
+    settings: SettingsStore? = null,
+    translation: TranslationService? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val resources = LocalResources.current
@@ -67,6 +73,7 @@ fun SeriesScreen(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val isNovel = kind == "novel"
+    val translationConfig = settings?.state?.collectAsState()?.value?.translationConfig
     var title by remember(seriesId) { mutableStateOf<String?>(null) }
     var episodes by remember(seriesId) { mutableStateOf<List<SeriesLink>>(emptyList()) }
     var loading by remember(seriesId) { mutableStateOf(true) }
@@ -228,10 +235,25 @@ fun SeriesScreen(
                     }
 
                     items(episodes, key = { it.id }) { link ->
+                        val rawItemTitle = link.title.ifBlank { link.id }
+                        val displayTitle = if (
+                            isNovel &&
+                            link.title.isNotBlank() &&
+                            translation != null &&
+                            translationConfig != null
+                        ) {
+                            rememberTranslatedNovelTitle(
+                                title = link.title,
+                                service = translation,
+                                config = translationConfig,
+                            ).ifBlank { rawItemTitle }
+                        } else {
+                            rawItemTitle
+                        }
                         CenteredReadableBox {
                             WorkRow(
                                 thumbUrl = link.thumbUrl,
-                                title = link.title.ifBlank { link.id },
+                                title = displayTitle,
                                 author = link.userName,
                                 meta = stringResource(R.string.detail_series_order, link.order) +
                                     " · " + workMeta(rowKind, link.illustType, link.id),
@@ -277,8 +299,22 @@ fun SeriesScreen(
             }
         }
 
+        val rawSeriesTitle = title?.takeIf { it.isNotBlank() }
+        val displaySeriesTitle = if (rawSeriesTitle != null) {
+            if (isNovel && translation != null && translationConfig != null) {
+                rememberTranslatedNovelTitle(
+                    title = rawSeriesTitle,
+                    service = translation,
+                    config = translationConfig,
+                ).ifBlank { rawSeriesTitle }
+            } else {
+                rawSeriesTitle
+            }
+        } else {
+            stringResource(R.string.series_title)
+        }
         SecondaryTopBar(
-            title = title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.series_title),
+            title = displaySeriesTitle,
             backdrop = backdrop,
             onBack = onBack,
         )

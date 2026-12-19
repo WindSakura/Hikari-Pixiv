@@ -99,7 +99,7 @@ class CommentWriteTest {
         vm.toggleReplies("10")
         vm.type("Hi")
         vm.submit()
-        assertEquals(listOf(reply, earlier), vm.uiState.value.list("10").items)
+        assertEquals(listOf(earlier, reply), vm.uiState.value.list("10").items)
         assertNull(vm.uiState.value.replyTo)
         assertEquals("", vm.text)
     }

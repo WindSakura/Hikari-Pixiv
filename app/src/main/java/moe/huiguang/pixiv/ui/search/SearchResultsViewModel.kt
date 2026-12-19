@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -476,20 +479,32 @@ internal class SearchResultsViewModel(
                 var filteredAny = false
                 var filteredByConditions = currentStream.filteredByConditions
 
-                while (true) {
-                    val pageResult = dataSource.fetchStreamPage(
-                        word = queryAtStart,
-                        mode = modeAtStart,
-                        slot = slot,
-                        page = pageToLoad,
-                        order = sortAtStart,
-                        rating = ratingAtStart,
-                        dateRange = dateAtStart,
-                        aiFilter = aiAtStart,
-                        minBookmarks = minBookmarksAtStart,
-                        bookmarkContinuation = continuation,
+                var firstProbeDone = false
+                fun commitProgress(endReached: Boolean, stillLoading: Boolean) {
+                    val merged = if (accumulated.isEmpty()) existing else existing + accumulated
+                    cache.putStream(
+                        keyAtStart,
+                        SearchResultsCache.StreamEntry(
+                            items = merged,
+                            nextPage = pageToLoad,
+                            bookmarkContinuation = continuation,
+                            endReached = endReached,
+                            filteredByConditions = filteredByConditions,
+                        ),
                     )
-                    if (filterGeneration != genAtStart || queryGeneration != queryGenAtStart) return@launch
+                    updateStream(slot) {
+                        it.copy(
+                            items = merged,
+                            nextPage = pageToLoad,
+                            bookmarkContinuation = continuation,
+                            endReached = endReached,
+                            loading = stillLoading,
+                            error = null,
+                            filteredByConditions = filteredByConditions,
+                        )
+                    }
+                }
+                fun consumePage(pageResult: SearchStreamPage): Boolean {
                     for (item in pageResult.items) {
                         if (known.add(item.category to item.id)) {
                             accumulated.add(item)
@@ -519,33 +534,90 @@ internal class SearchResultsViewModel(
                         existing.isEmpty() && addedVisible == 0 -> MAX_EMPTY_BOOKMARK_WAVES
                         else -> MAX_BOOKMARK_WAVES
                     }
-                    val done = sufficientBatch || !pageResult.hasMore || attempts >= limit
+                    return sufficientBatch || !pageResult.hasMore || attempts >= limit
+                }
+
+                while (true) {
+                    val useParallelWindow = minBookmarksAtStart > 0 &&
+                        continuation == null &&
+                        firstProbeDone &&
+                        attempts < maxAttempts
+                    if (useParallelWindow) {
+                        val windowSize = (maxAttempts - attempts).coerceIn(1, MAX_PARALLEL_BOOKMARK_PAGES)
+                        val startPage = pageToLoad
+                        val outcomes = coroutineScope {
+                            (0 until windowSize).map { offset ->
+                                async {
+                                    val targetPage = startPage + offset
+                                    try {
+                                        Result.success(
+                                            dataSource.fetchStreamPage(
+                                                word = queryAtStart,
+                                                mode = modeAtStart,
+                                                slot = slot,
+                                                page = targetPage,
+                                                order = sortAtStart,
+                                                rating = ratingAtStart,
+                                                dateRange = dateAtStart,
+                                                aiFilter = aiAtStart,
+                                                minBookmarks = minBookmarksAtStart,
+                                                bookmarkContinuation = null,
+                                            ),
+                                        )
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Throwable) {
+                                        Result.failure(e)
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                        if (filterGeneration != genAtStart || queryGeneration != queryGenAtStart) return@launch
+                        var windowDone = false
+                        var windowEndReached = false
+                        var stopError: Throwable? = null
+                        for (outcome in outcomes) {
+                            val pageResult = outcome.getOrElse { err ->
+                                stopError = err
+                                break
+                            }
+                            windowEndReached = !pageResult.hasMore
+                            windowDone = consumePage(pageResult)
+                            if (windowDone || continuation != null) break
+                        }
+                        if (stopError != null) {
+                            if (accumulated.isNotEmpty()) {
+                                // Preserve already-verified matches from earlier pages and stop auto-fill cleanly.
+                                commitProgress(endReached = false, stillLoading = false)
+                                break
+                            }
+                            throw stopError
+                        }
+                        commitProgress(endReached = windowEndReached, stillLoading = !windowDone)
+                        if (windowDone) break
+                        continue
+                    }
+
+                    val pageResult = dataSource.fetchStreamPage(
+                        word = queryAtStart,
+                        mode = modeAtStart,
+                        slot = slot,
+                        page = pageToLoad,
+                        order = sortAtStart,
+                        rating = ratingAtStart,
+                        dateRange = dateAtStart,
+                        aiFilter = aiAtStart,
+                        minBookmarks = minBookmarksAtStart,
+                        bookmarkContinuation = continuation,
+                    )
+                    if (filterGeneration != genAtStart || queryGeneration != queryGenAtStart) return@launch
+                    firstProbeDone = true
+                    val done = consumePage(pageResult)
                     if (!done && minBookmarksAtStart == 0) continue
 
                     // Commit each verified prefix with its cursor so a slow or failed next wave
                     // cannot hide matches or cause a retry to repeat already displayed works.
-                    val merged = if (accumulated.isEmpty()) existing else existing + accumulated
-                    cache.putStream(
-                        keyAtStart,
-                        SearchResultsCache.StreamEntry(
-                            items = merged,
-                            nextPage = pageToLoad,
-                            bookmarkContinuation = continuation,
-                            endReached = !pageResult.hasMore,
-                            filteredByConditions = filteredByConditions,
-                        ),
-                    )
-                    updateStream(slot) {
-                        it.copy(
-                            items = merged,
-                            nextPage = pageToLoad,
-                            bookmarkContinuation = continuation,
-                            endReached = !pageResult.hasMore,
-                            loading = !done,
-                            error = null,
-                            filteredByConditions = filteredByConditions,
-                        )
-                    }
+                    commitProgress(endReached = !pageResult.hasMore, stillLoading = !done)
                     if (done) break
                 }
             } catch (e: CancellationException) {
@@ -793,6 +865,7 @@ internal class SearchResultsViewModel(
         const val MAX_BOOKMARK_WAVES = 4
         const val MAX_EMPTY_BOOKMARK_WAVES = MAX_BOOKMARK_WAVES * 2
         const val MAX_NARROW_AUTO_FILL_PAGES = 10
+        const val MAX_PARALLEL_BOOKMARK_PAGES = 3
         const val INITIAL_MIN_VISIBLE_ITEMS = 12
         const val PAGINATE_MIN_VISIBLE_ITEMS = 6
     }

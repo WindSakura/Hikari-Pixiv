@@ -97,14 +97,22 @@ internal fun AppearanceSettingsScreen(
             }
         }
 
-        Group(title = stringResource(R.string.settings_visual_effects)) {
+        val sharedViewSupported = (LocalActivity.current as? HikariActivity)?.artworkMotion?.supported == true
+        Group(
+            title = stringResource(R.string.settings_visual_effects),
+            footer = if (sharedViewSupported) {
+                stringResource(R.string.settings_shared_view_experimental_footer)
+            } else {
+                null
+            },
+        ) {
             SwitchSettingItem(
                 title = stringResource(R.string.settings_contour_glow),
                 summary = stringResource(R.string.settings_contour_glow_summary),
                 checked = state.contourGlow,
                 onCheckedChange = { settings.setContourGlow(it) },
             )
-            if ((LocalActivity.current as? HikariActivity)?.artworkMotion?.supported == true) {
+            if (sharedViewSupported) {
                 Divider()
                 SwitchSettingItem(
                     title = stringResource(R.string.settings_shared_view),

@@ -6,6 +6,7 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.media.DownloadManager
 import moe.huiguang.pixiv.data.media.ImageDownloader
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.repo.EngagementRepository
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.icons.LucideThin
@@ -35,6 +36,7 @@ fun IllustDetailScreen(
     onOpenLinked: (String, String) -> Unit,
     onSearchTag: (String) -> Unit,
     onOpenAsNovel: (String) -> Unit,
+    translation: TranslationService? = null,
 ) {
     val controller = rememberArtworkDetailController(
         workId = workId,
@@ -58,6 +60,7 @@ fun IllustDetailScreen(
             onOpenLinked = onOpenLinked,
             onSearchTag = onSearchTag,
             onOpenAsNovel = onOpenAsNovel,
+            translation = translation,
         )
         return
     }
@@ -76,5 +79,6 @@ fun IllustDetailScreen(
         onOpenAsNovel = onOpenAsNovel,
         primaryViewIcon = { _, _ -> LucideThin.Maximize2 },
         primaryViewDescription = { _, _ -> stringResource(R.string.detail_action_view_image) },
+        translation = translation,
     )
 }

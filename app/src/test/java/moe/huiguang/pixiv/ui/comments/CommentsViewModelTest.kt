@@ -92,4 +92,32 @@ class CommentsViewModelTest {
         vm.retry(null)
         assertEquals("3", vm.uiState.value.main.items.single().id)
     }
+
+    @Test fun `nested replies render oldest first across pages and keep newly posted reply at bottom`() {
+        val newest = PixivComment("30", "newest", "2026-03-01T12:00:00+09:00", CommentUser("2", "A"), parentCommentId = "10")
+        val middle = PixivComment("20", "middle", "2026-03-01T11:00:00+09:00", CommentUser("2", "B"), parentCommentId = "10")
+        val oldest = PixivComment("11", "oldest", "2026-03-01T10:00:00+09:00", CommentUser("2", "C"), parentCommentId = "10")
+        val posted = PixivComment("40", "posted", "2026-03-01T13:00:00+09:00", CommentUser("1", "Me"), parentCommentId = "10")
+        val vm = CommentsViewModel(
+            accounts = accounts,
+            fetch = { cursor, parent ->
+                when {
+                    parent == null -> CommentPage(listOf(row("10")))
+                    cursor == null -> CommentPage(listOf(newest, middle), nextCursor = "r2")
+                    else -> CommentPage(listOf(oldest))
+                }
+            },
+            scopeOverride = scope,
+            post = { _, _, _, _ -> moe.huiguang.pixiv.data.model.CommentWriteResult.Success(posted) },
+        )
+        vm.toggleReplies("10")
+        assertEquals(listOf("20", "30"), vm.uiState.value.list("10").items.map { it.id })
+        vm.more("10")
+        assertEquals(listOf("11", "20", "30"), vm.uiState.value.list("10").items.map { it.id })
+
+        vm.reply(rootId = "10", id = "10")
+        vm.uiState.value.draft.edit { replace(0, length, "hi") }
+        vm.submit()
+        assertEquals(listOf("11", "20", "30", "40"), vm.uiState.value.list("10").items.map { it.id })
+    }
 }

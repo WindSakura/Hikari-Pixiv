@@ -170,9 +170,10 @@ class PixivApi(
         private const val AUTOCOMPLETE_CACHE_TTL_MS = 60_000L
         private const val TAG_COVER_CACHE_MAX = 128
         private const val TAG_COVER_CACHE_TTL_MS = 600_000L
-        private const val BOOKMARK_CHECK_BATCH = 3
-        private const val BOOKMARK_COUNT_TTL_MS = 30_000L
+        private const val BOOKMARK_CHECK_BATCH = 6
+        private const val BOOKMARK_COUNT_TTL_MS = 300_000L
         private const val RETRY_DELAY_MS = 700L
+        internal val RANKING_DATE_ISO_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
     }
 
     private val ua = UA
@@ -554,16 +555,17 @@ class PixivApi(
         page: Int,
         rankingMode: RankingMode = RankingMode.DAILY,
         paging: HomePaging? = null,
+        rankingDate: String? = null,
     ): List<SearchItem> = if (useAppApi()) {
-        appApi.homeSectionMore(section, category, page, rankingMode, paging)
+        appApi.homeSectionMore(section, category, page, rankingMode, paging, rankingDate)
     } else when (section) {
         1 -> when (category) {
-            1 -> rankingPage(page = page, category = null, mode = RankingMode.WEEKLY)
-            2 -> rankingPage(page = page, category = null, mode = RankingMode.MONTHLY)
-            3 -> rankingPage(page = page, category = null, mode = RankingMode.ROOKIE)
-            4 -> rankingPage(page = page, category = SearchCategory.ILLUST, mode = rankingMode)
-            5 -> rankingPage(page = page, category = SearchCategory.MANGA, mode = rankingMode)
-            else -> rankingPage(page = page, category = null, mode = rankingMode)
+            1 -> rankingPage(page = page, category = null, mode = RankingMode.WEEKLY, date = rankingDate)
+            2 -> rankingPage(page = page, category = null, mode = RankingMode.MONTHLY, date = rankingDate)
+            3 -> rankingPage(page = page, category = null, mode = RankingMode.ROOKIE, date = rankingDate)
+            4 -> rankingPage(page = page, category = SearchCategory.ILLUST, mode = rankingMode, date = rankingDate)
+            5 -> rankingPage(page = page, category = SearchCategory.MANGA, mode = rankingMode, date = rankingDate)
+            else -> rankingPage(page = page, category = null, mode = rankingMode, date = rankingDate)
         }
         2 -> followLatestPage(novel = category == 3, page = page)
         else -> when (category) {
@@ -685,17 +687,21 @@ class PixivApi(
         page: Int = 1,
         category: SearchCategory? = null,
         mode: RankingMode = RankingMode.DAILY,
+        date: String? = null,
     ): List<SearchItem> = withContext(Dispatchers.IO) {
-        if (useAppApi()) return@withContext appApi.rankingPage(page, category, mode)
+        val validDate = date?.trim()?.takeIf { RANKING_DATE_ISO_REGEX.matches(it) }
+        if (useAppApi()) return@withContext appApi.rankingPage(page, category, mode, validDate)
         val content = when (category) {
             SearchCategory.ILLUST -> "&content=illust"
             SearchCategory.MANGA -> "&content=manga"
             else -> ""
         }
+        val dateParam = validDate?.let { "&date=${it.replace("-", "")}" }.orEmpty()
         val (code, body) = getJson(
-            url = "$baseUrl/ranking.php?mode=${mode.apiMode}$content&p=$page&format=json",
+            url = "$baseUrl/ranking.php?mode=${mode.apiMode}$content&p=$page$dateParam&format=json",
             userAgent = DESKTOP_UA,
         )
+        if (code == 404 && validDate != null) return@withContext emptyList()
         if (code != 200) throw PixivException("HTTP $code", code)
         val trimmed = body.trimStart()
         if (!trimmed.startsWith("{")) throw PixivException("HTTP $code: ${trimmed.take(220)}")
@@ -2284,8 +2290,8 @@ class PixivApi(
 
     private val bookmarkCheckGate = Semaphore(BOOKMARK_CHECK_BATCH)
     private data class RecentCount(val count: Int, val expiresAt: Long)
-    private val bookmarkCounts = object : LinkedHashMap<String, RecentCount>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RecentCount>?) = size > 256
+    private val bookmarkCounts = object : LinkedHashMap<String, RecentCount>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RecentCount>?) = size > 512
     }
 
     /** Web artwork thumbnails often omit counts. Check a bounded prefix in source order. */
@@ -2320,11 +2326,27 @@ class PixivApi(
                 else -> missing.add(item.id)
             }
         }
-        coroutineScope {
+        val outcomes = coroutineScope {
             missing.map { id ->
-                async { id to bookmarkCheckGate.withPermit { webArtworkBookmarkCount(id) } }
+                async {
+                    id to try {
+                        Result.success(bookmarkCheckGate.withPermit { webArtworkBookmarkCount(id) })
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        if ((e as? PixivException)?.code == 429) throw e
+                        Result.failure(e)
+                    }
+                }
             }.awaitAll()
-        }.forEach { (id, count) ->
+        }
+        val firstFailure = outcomes.firstNotNullOfOrNull { it.second.exceptionOrNull() }
+        val succeededCount = outcomes.count { it.second.isSuccess }
+        if (missing.isNotEmpty() && succeededCount == 0 && firstFailure != null) {
+            throw firstFailure
+        }
+        outcomes.forEach { (id, outcome) ->
+            val count = outcome.getOrDefault(-1)
             counts[id] = count
             if (count >= 0) synchronized(bookmarkCounts) {
                 bookmarkCounts[id] = RecentCount(count, clockMillis() + BOOKMARK_COUNT_TTL_MS)

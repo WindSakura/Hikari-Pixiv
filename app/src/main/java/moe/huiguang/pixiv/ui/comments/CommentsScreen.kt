@@ -59,6 +59,8 @@ import java.text.NumberFormat
 import kotlinx.coroutines.flow.map
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.TranslationConfig
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.PrimaryButton
@@ -79,7 +81,9 @@ internal fun CommentsScreen(
     onOpenAuthor: (String) -> Unit,
     authorId: String? = null,
     sessionKey: String = "comments-$novel-$workId",
+    translation: TranslationService? = null,
 ) {
+    val settingsState by settings.state.collectAsState()
     val vm: CommentsViewModel = viewModel(key = sessionKey) {
         CommentsViewModel(
             initialReplyId = initialReplyId,
@@ -101,6 +105,8 @@ internal fun CommentsScreen(
         onLogin = onLogin,
         onOpenAuthor = onOpenAuthor,
         authorId = authorId,
+        translation = translation,
+        translationConfig = settingsState.translationConfig,
     )
 }
 
@@ -111,6 +117,8 @@ internal fun CommentsView(
     onLogin: () -> Unit,
     onOpenAuthor: (String) -> Unit,
     authorId: String? = null,
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     val state by vm.uiState.collectAsState()
     val colors = CouiPageDefaults.themeColors()
@@ -261,6 +269,8 @@ internal fun CommentsView(
                                 onExpand = { vm.toggleReplies(root.id) },
                                 onMore = { vm.more(root.id) },
                                 onRetry = { vm.retry(root.id) },
+                                translation = translation,
+                                translationConfig = translationConfig,
                                 modifier = Modifier.animateItem(),
                             )
                         }

@@ -397,6 +397,12 @@ private fun WelcomePrivacySections(
             titleColor = titleColor,
             bodyColor = bodyColor,
         )
+        WelcomePrivacySectionItem(
+            title = stringResource(R.string.welcome_privacy_sec_translation_title),
+            body = stringResource(R.string.welcome_privacy_sec_translation_body),
+            titleColor = titleColor,
+            bodyColor = bodyColor,
+        )
     }
 }
 

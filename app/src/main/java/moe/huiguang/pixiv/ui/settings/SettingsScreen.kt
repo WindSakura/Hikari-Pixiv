@@ -56,6 +56,7 @@ import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.media.DownloadManager
 import moe.huiguang.pixiv.data.media.DownloadTaskStatus
+import moe.huiguang.pixiv.data.net.TranslationProvider
 import moe.huiguang.pixiv.data.store.AppLanguage
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
@@ -82,6 +83,7 @@ fun SettingsScreen(
     onOpenDownloadSettings: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onOpenLanguageSettings: () -> Unit = {},
+    onOpenTranslationSettings: () -> Unit = {},
     onOpenAppearanceSettings: () -> Unit = {},
     onOpenAutomationSettings: () -> Unit = {},
 ) {
@@ -275,7 +277,6 @@ fun SettingsScreen(
 
                 Group(title = stringResource(R.string.settings_app_language_group)) {
                     NavigationItem(
-                        radius = 24.dp,
                         onClick = onOpenLanguageSettings,
                         trailing = { NextChevron() },
                         summary = {
@@ -288,6 +289,42 @@ fun SettingsScreen(
                     ) {
                         Text(
                             text = stringResource(R.string.settings_app_language),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
+                        )
+                    }
+                    Divider()
+                    val translationSummary = if (!state.translationConfig.isEnabled) {
+                        stringResource(R.string.translation_provider_off)
+                    } else {
+                        val activeEngines = buildSet {
+                            add(state.translationConfig.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.NOVEL_BODY))
+                            add(state.translationConfig.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.CAPTION))
+                            add(state.translationConfig.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.COMMENT))
+                            if (state.translateNovelTitle) {
+                                add(state.translationConfig.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.TITLE))
+                            }
+                        }.filter { it != TranslationProvider.OFF }
+                        when {
+                            activeEngines.isEmpty() -> stringResource(R.string.translation_provider_off)
+                            activeEngines.size > 1 -> stringResource(R.string.translation_summary_hybrid)
+                            activeEngines.first() == TranslationProvider.CUSTOM_LLM -> stringResource(R.string.translation_provider_llm)
+                            else -> stringResource(R.string.translation_provider_google)
+                        }
+                    }
+                    NavigationItem(
+                        onClick = onOpenTranslationSettings,
+                        trailing = { NextChevron() },
+                        summary = {
+                            Text(
+                                text = translationSummary,
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_translation_title),
                             kind = CouiTextKind.ItemTitle,
                             color = colors.title,
                         )
