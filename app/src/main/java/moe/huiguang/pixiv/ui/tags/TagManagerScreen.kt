@@ -25,7 +25,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,14 +47,9 @@ import com.itos.coui.scroll.rememberCouiOverscrollEffect
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
-import moe.huiguang.pixiv.data.model.SearchMode
-import moe.huiguang.pixiv.data.model.SearchRatingFilter
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.SettingsStore
@@ -125,39 +119,7 @@ fun TagManagerScreen(
         if (activeListState.isScrollInProgress) swipeController.close()
     }
 
-    val coverUrls = remember { mutableStateMapOf<String, String>() }
-    val loadedCoverTags = remember { mutableStateMapOf<String, Boolean>() }
-    val allTags = remember(state.favoriteTags, state.blockedTags) {
-        (state.favoriteTags + state.blockedTags).distinct()
-    }
-    val rating = if (state.contentFilter.allowR18Search) SearchRatingFilter.ALL else SearchRatingFilter.SAFE
-
-    LaunchedEffect(allTags, rating) {
-        val pending = allTags.filter { it !in loadedCoverTags }
-        if (pending.isEmpty()) return@LaunchedEffect
-        for (batch in pending.chunked(4)) {
-            coroutineScope {
-                batch.map { tag ->
-                    async {
-                        val cover = runCatching {
-                            api.tagMetadata(tag, rating)?.officialCoverUrl?.takeIf { it.isNotBlank() }
-                                ?: api.searchPage(
-                                    word = tag,
-                                    mode = SearchMode.TAG,
-                                    page = 1,
-                                    limit = 1,
-                                    rating = rating,
-                                ).items.firstOrNull { it.thumbUrl.isNotBlank() }?.thumbUrl
-                        }.getOrNull().orEmpty()
-                        loadedCoverTags[tag] = true
-                        if (cover.isNotEmpty()) {
-                            coverUrls[tag] = cover
-                        }
-                    }
-                }.awaitAll()
-            }
-        }
-    }
+    val covers = rememberTagCovers(api, state.contentFilter)
 
     var scrollTopActive by remember { mutableStateOf(false) }
     var autoScrollingToTop by remember { mutableStateOf(false) }
@@ -262,6 +224,7 @@ fun TagManagerScreen(
                             key = { tag -> "${if (isBlockedTab) "blk" else "fav"}-$tag" },
                             contentType = { "tagRow" },
                         ) { tag ->
+                            LaunchedEffect(covers, tag) { covers.load(tag) }
                             val rowKey = "${if (isBlockedTab) "blk" else "fav"}-$tag"
                             val actionLabel = stringResource(
                                 if (isBlockedTab) R.string.tag_manager_unblock else R.string.tag_manager_unfavorite,
@@ -306,7 +269,7 @@ fun TagManagerScreen(
                                     },
                                 ) {
                                     WorkRowBody(
-                                        thumbUrl = coverUrls[tag].orEmpty(),
+                                        thumbUrl = covers[tag].orEmpty(),
                                         title = "#$tag",
                                         author = "",
                                         meta = rowMeta,

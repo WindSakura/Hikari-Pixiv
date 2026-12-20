@@ -1,9 +1,7 @@
 package moe.huiguang.pixiv.ui.history
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,10 +9,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,11 +31,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -71,10 +71,14 @@ import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.design.icons.LucideThin
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal enum class HistoryPanel { FILTER, SEARCH }
+
+private fun Float.smoothRange(start: Float, end: Float): Float {
+    val t = ((this - start) / (end - start)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
 
 // COUI's internal accessory expansion uses a 0.55 s response and 0.35 bounce.
 // Only animate geometry here; COUI still handles the material, fusion and touch response.
@@ -83,15 +87,14 @@ internal fun rememberPanelLift(open: Boolean): State<Float> = animateFloatAsStat
     targetValue = if (open) 1f else 0f,
     animationSpec = spring(dampingRatio = 0.65f, stiffness = ((2 * PI / 0.55) * (2 * PI / 0.55)).toFloat()),
     visibilityThreshold = 0.001f,
-    label = "History panel lift",
+    label = "History filter lift",
 )
 
-/** One COUI render node lets the toolbar and the return button fuse with the same bar. */
 @Composable
 internal fun HistoryControls(
     backdrop: CouiBackdrop,
     panel: HistoryPanel?,
-    lift: State<Float>,
+    filterLift: State<Float>,
     onPanel: (HistoryPanel) -> Unit,
     mask: Int,
     onMask: (Int) -> Unit,
@@ -103,9 +106,25 @@ internal fun HistoryControls(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val renderer = remember { CouiFloatingRenderer() }
-    val nav = rememberHistoryNode(true)
-    val shortcut = rememberHistoryNode(showTop)
+    val navRenderer = remember { CouiFloatingRenderer() }
+    val searchOpen = panel == HistoryPanel.SEARCH
+    val filterOpen = panel == HistoryPanel.FILTER
+    val searchProgress by animateFloatAsState(
+        targetValue = if (searchOpen) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.95f, stiffness = 245f),
+        visibilityThreshold = 0.001f,
+        label = "History search morph",
+    )
+    val clampedSearch = searchProgress.coerceIn(0f, 1f)
+    // One interruptible handoff. The toolbar clears the text baseline before the field resolves.
+    val accessoryAlpha = 1f - clampedSearch.smoothRange(0.04f, 0.58f)
+    val actionAlpha = 1f - clampedSearch.smoothRange(0.02f, 0.36f)
+    val fieldAlpha = clampedSearch.smoothRange(0.36f, 0.76f)
+    val nav = rememberHistoryNode(!searchOpen)
+    val topMotion = rememberCouiScaleVisibility(showTop && !searchOpen)
+    val shortcut = rememberHistoryNode(topMotion.isPresent && showTop && !searchOpen)
+    val filterInteractive = filterOpen && filterLift.value >= 0.92f
+    val filterNode = rememberHistoryNode(filterInteractive)
     val toolbar = CouiFloatingToolbarDefaults.style(dark)
     val bar = CouiNavigationBarDefaults.material(dark)
     val top = CouiNavigationBarDefaults.coloredActionStyle(
@@ -113,26 +132,16 @@ internal fun HistoryControls(
     )
     val normal = if (dark) Color.White else Color.Black
     val blue = CouiTheme.colorSchemeFor(dark).accent
-    val mode = remember { Animatable(if (panel == HistoryPanel.SEARCH) 1f else 0f) }
-    LaunchedEffect(panel) {
-        if (panel == null) return@LaunchedEffect
-        val target = if (panel == HistoryPanel.SEARCH) 1f else 0f
-        // While open, morph the same capsule in place instead of closing and reopening it.
-        if (lift.value < 0.15f) mode.snapTo(target) else mode.animateTo(target, tween(260))
-    }
-    val filters by remember { derivedStateOf { mode.value < 0.5f } }
-    val present by remember(lift) { derivedStateOf { lift.value > 0f } }
-    val ready by remember(lift) {
-        derivedStateOf { lift.value >= 0.96f && abs(mode.value - 0.5f) >= 0.48f }
-    }
-    val interactive = ready && panel == (if (filters) HistoryPanel.FILTER else HistoryPanel.SEARCH)
-    val popup = rememberHistoryNode(interactive)
-    val topMotion = rememberCouiScaleVisibility(showTop)
-    val bottom = if (WindowInsets.tappableElement.getBottom(density) > 0) 16.dp else 32.dp
+
+    // The host consumes IME insets. Only the remaining system bar inset applies here.
+    val safeBars = WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
     BoxWithConstraints(
-        modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-            .padding(start = 12.dp, end = 12.dp, bottom = bottom)
-            .widthIn(max = 372.dp).fillMaxWidth().height(124.dp),
+        modifier
+            .windowInsetsPadding(safeBars.union(WindowInsets(bottom = 20.dp)))
+            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+            .widthIn(max = 372.dp)
+            .fillMaxWidth()
+            .height(124.dp),
     ) {
         val width = constraints.maxWidth.toFloat()
         val height = constraints.maxHeight.toFloat()
@@ -141,106 +150,159 @@ internal fun HistoryControls(
         val barWidth = minOf(172.dp, (maxWidth - 68.dp).coerceAtLeast(0.dp))
         val barPx = with(density) { barWidth.roundToPx().toFloat() }
         val sign = if (leftHanded) -1f else 1f
+        val filterPresent = filterLift.value > 0f
+
+        // A single capsule supplies the blur and shadow throughout. Its center follows the
+        // accessory until the field takes over, with a shallow dip as the actions retreat.
+        val reveal = clampedSearch.smoothRange(0f, 1f)
+        val dockWidth = barWidth + (maxWidth - barWidth) * reveal
+        val dockPx = with(density) { dockWidth.roundToPx().toFloat() }
+        val dip = with(density) { 7.dp.toPx() } * 4f * reveal * (1f - reveal)
         fun barBounds(): Rect {
-            val center = (width - sign * slot * topMotion.alpha.value) / 2f
-            return Rect(center - barPx / 2, height - size, center + barPx / 2, height)
+            val center = (width - sign * slot * topMotion.alpha.value * (1f - reveal)) / 2f
+            val left = (center - dockPx / 2f).roundToInt().toFloat()
+            return Rect(left, height - size + dip, left + dockPx, height + dip)
         }
-        val filterWidth = minOf(248.dp, maxWidth)
+
+        val filterWidth = minOf(296.dp, maxWidth)
         val filterHeight = CouiFloatingToolbarDefaults.height
         val filterPx = with(density) { filterWidth.roundToPx().toFloat() }
         val filterH = with(density) { filterHeight.roundToPx().toFloat() }
-        fun panelBounds(): Rect {
-            val progress = lift.value.coerceIn(0f, 1f)
-            val targetW = filterPx + (width - filterPx) * mode.value
-            val targetH = filterH + (size - filterH) * mode.value
-            // Start inside the navigation capsule. Widen only as its upper edge clears the bar.
+
+        fun filterBounds(): Rect {
+            val progress = filterLift.value.coerceIn(0f, 1f)
             val startW = barPx * 0.65f
-            val spread = ((progress - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            val spread = ((progress - 0.3f) / 0.7f).coerceIn(0f, 1f)
             val widthFraction = spread * spread * (3f - 2f * spread)
-            val w = (startW + (targetW - startW) * widthFraction).roundToInt().coerceAtLeast(1)
-            val h = (targetH * (0.5f + 0.5f * progress)).roundToInt().coerceAtLeast(1)
-            val center = barBounds().center
-            val x = center.x + (width / 2 - center.x) * progress - w / 2f
-            val y = center.y - (slot + (targetH - size) / 2) * lift.value - h / 2f
+            val w = (startW + (filterPx - startW) * widthFraction).roundToInt().coerceAtLeast(1).toFloat()
+            val h = (filterH * (0.5f + 0.5f * progress)).roundToInt().coerceAtLeast(1).toFloat()
+            val navCenter = (width - sign * slot * topMotion.alpha.value) / 2f
+            val x = (navCenter + (width / 2f - navCenter) * progress - w / 2f).roundToInt().toFloat()
+            val y = ((height - size * 0.5f) - (slot + (filterH - size) / 2f) * filterLift.value - h / 2f)
+                .roundToInt().toFloat()
             return Rect(x, y, x + w, y + h)
         }
+
         fun topBounds(): Rect {
-            val dx = (barPx - size) / 2 + slot * topMotion.alpha.value
-            val x = barBounds().center.x + sign * dx - size / 2
-            return Rect(x, height - size, x + size, height)
+            val navCenter = (width - sign * slot * topMotion.alpha.value) / 2f
+            val dx = (barPx - size) / 2f + slot * topMotion.alpha.value
+            val x = (navCenter + sign * dx - size / 2f).roundToInt().toFloat()
+            return Rect(x, (height - size).roundToInt().toFloat(), x + size, height)
         }
+
+        val retreat = Offset(0f, size * clampedSearch * 0.78f)
         fun barSurface() = nav.surface(barBounds())
-        fun panelSurface(): CouiFloatingSurface {
-            val bounds = panelBounds()
-            val exposed = ((barBounds().top - bounds.top) / bounds.height).coerceIn(0f, 1f)
-            return popup.surface(bounds, alpha = exposed * 2f, visible = present && exposed > 0f)
+        fun filterSurface(): CouiFloatingSurface {
+            val bounds = filterBounds()
+            val exposed = (((height - size) - bounds.top) / bounds.height).coerceIn(0f, 1f)
+            return filterNode.surface(
+                bounds.translate(retreat), alpha = (exposed * 2f).coerceAtMost(1f) * accessoryAlpha,
+                visible = filterPresent && exposed > 0f && accessoryAlpha > 0f,
+            )
         }
         fun topSurface() = shortcut.surface(
-            topBounds(), topMotion.scale.value, topMotion.alpha.value, topMotion.isPresent,
+            topBounds().translate(retreat), topMotion.scale.value, topMotion.alpha.value * accessoryAlpha,
+            visible = topMotion.isPresent && accessoryAlpha > 0f,
         )
+        // 3-body metaball chrome: filter toolbar + navigation bar + scroll-to-top FAB
         Box(
             Modifier.fillMaxSize().couiFloatingSurfaces(
                 backdrop = backdrop,
-                renderer = renderer,
+                renderer = navRenderer,
                 materials = listOf(toolbar.material.copy(index = 2), bar.copy(index = 1), top.material.copy(index = 2)),
                 shadows = listOf(toolbar.shadow, toolbar.shadow, top.shadow),
                 shapes = listOf(toolbar.shape, CouiCapsuleShape, CouiFabDefaults.circleShape),
-                contentLayers = listOf(popup.layer, nav.layer, shortcut.layer),
+                contentLayers = listOf(filterNode.layer, nav.layer, shortcut.layer),
                 contourGlowEnabled = toolbar.contourGlowEnabled,
             ) {
-                listOf(panelSurface(), barSurface(), topSurface())
+                listOf(filterSurface(), barSurface(), topSurface())
             },
         ) {
-            if (present) {
+            if (filterPresent) {
                 Row(
                     Modifier.layout { measurable, _ ->
-                        val bounds = panelBounds()
+                        val bounds = filterBounds()
                         val w = bounds.width.roundToInt()
                         val h = bounds.height.roundToInt()
                         val child = measurable.measure(Constraints.fixed(w, h))
                         layout(w, h) { child.place(0, 0) }
-                    }.recordSurface(popup, ::panelSurface, dark, toolbar.lightColor, toolbar.shape)
-                        // Reflow the gaps, not the glyphs, so the end icons stay inside the moving caps.
-                        .wrapContentHeight(unbounded = true)
-                        .fillMaxWidth().height(if (filters) filterHeight else 56.dp)
+                    }.recordSurface(filterNode, ::filterSurface, dark, toolbar.lightColor, toolbar.shape)
+                        .blockListHits().wrapContentHeight(unbounded = true)
+                        .fillMaxWidth().height(filterHeight)
                         .graphicsLayer {
-                            val revealed = ((lift.value - 0.78f) / 0.22f).coerceIn(0f, 1f)
-                            val content = if (filters) 1f - 2f * mode.value else 2f * mode.value - 1f
-                            alpha = revealed * content.coerceIn(0f, 1f)
+                            alpha = ((filterLift.value - 0.72f) / 0.28f).coerceIn(0f, 1f)
                         }
-                        .padding(horizontal = if (filters) 6.dp else 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(if (filters) 4.dp else 0.dp),
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (filters) HistoryFilters(mask, onMask, normal, blue, dark, interactive)
-                    else HistorySearch(search, normal, blue, interactive)
+                    HistoryFilters(mask, onMask, normal, blue, dark, filterInteractive)
                 }
             }
-            Row(
-                Modifier.size(barWidth, 56.dp)
+            Box(
+                Modifier.size(dockWidth, 56.dp)
                     .recordSurface(nav, ::barSurface, dark, bar.lightColor, CouiCapsuleShape)
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .blockListHits(),
+                contentAlignment = Alignment.Center,
             ) {
-                HistoryAction(stringResource(R.string.history_filter), CouiIcons.Outlined.SliderCustom,
-                    if (panel == HistoryPanel.FILTER || mask != 0) blue else normal, dark) { onPanel(HistoryPanel.FILTER) }
-                HistoryAction(stringResource(R.string.tab_search), CouiIcons.Outlined.Search,
-                    if (panel == HistoryPanel.SEARCH || search.text.isNotEmpty()) blue else normal, dark) { onPanel(HistoryPanel.SEARCH) }
+                Row(
+                    Modifier.size(barWidth, 56.dp)
+                        .then(if (searchOpen) Modifier.clearAndSetSemantics { } else Modifier)
+                        .graphicsLayer {
+                            alpha = actionAlpha
+                            translationY = this.size.height * 0.3f * (1f - actionAlpha)
+                        }
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HistoryAction(stringResource(R.string.history_filter), CouiIcons.Outlined.SliderCustom,
+                        if (filterOpen) blue else normal, dark, enabled = !searchOpen) { onPanel(HistoryPanel.FILTER) }
+                    HistoryAction(stringResource(R.string.tab_search), CouiIcons.Outlined.Search,
+                        normal, dark, enabled = !searchOpen) { onPanel(HistoryPanel.SEARCH) }
+                }
             }
             if (topMotion.isPresent) {
                 val source = remember { MutableInteractionSource() }
-                Box(Modifier.size(56.dp)
-                    .recordSurface(shortcut, ::topSurface, dark, Color.White, CouiFabDefaults.circleShape, fab = true)
-                    .couiFabFeedback(dark, source)
-                    .clickable(source, indication = null, enabled = showTop, role = Role.Button, onClick = onTop),
-                    contentAlignment = Alignment.Center) {
-                    Image(LucideThin.ArrowUpToLine, stringResource(R.string.action_scroll_to_top),
-                        Modifier.size(24.dp), colorFilter = ColorFilter.tint(top.contentColor))
+                Box(
+                    Modifier.size(56.dp)
+                        .recordSurface(shortcut, ::topSurface, dark, Color.White, CouiFabDefaults.circleShape, fab = true)
+                        .couiFabFeedback(dark, source)
+                        .clickable(source, indication = null, enabled = showTop && !searchOpen, role = Role.Button, onClick = onTop),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        LucideThin.ArrowUpToLine,
+                        stringResource(R.string.action_scroll_to_top),
+                        Modifier.size(24.dp),
+                        colorFilter = ColorFilter.tint(top.contentColor),
+                    )
                 }
             }
         }
+
+        // Keep the editor in the normal Compose tree, outside COUI's recorded content layer.
+        if (searchOpen || fieldAlpha > 0f) {
+            Row(
+                Modifier.size(dockWidth, 56.dp)
+                    .graphicsLayer {
+                        val bounds = barBounds()
+                        translationX = bounds.left
+                        translationY = bounds.top
+                        alpha = fieldAlpha
+                    }
+                    .clip(CouiCapsuleShape).blockListHits().padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HistorySearch(search, normal, blue, active = searchOpen && fieldAlpha > 0f)
+            }
+        }
     }
+}
+
+// Include the capsule gaps in hit testing without consuming child gestures.
+private fun Modifier.blockListHits() = pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent() }
 }
 
 private class HistoryNode(
@@ -254,7 +316,8 @@ private class HistoryNode(
             bounds.translate(Offset(motion.translationX.value, motion.translationY.value)),
             scaleX = (motion.scaleX.value + press.scale.value - 1f) * scale,
             scaleY = (motion.scaleY.value + press.scale.value - 1f) * scale,
-            alpha = alpha.coerceIn(0f, 1f), visible = visible,
+            alpha = alpha.coerceIn(0f, 1f),
+            visible = visible,
         )
 }
 
@@ -266,8 +329,12 @@ private fun rememberHistoryNode(interactive: Boolean) = HistoryNode(
 // The renderer and the hit target must use the same pivot, translation and press scale.
 @Composable
 private fun Modifier.recordSurface(
-    node: HistoryNode, surface: () -> CouiFloatingSurface, dark: Boolean,
-    lightColor: Color, shape: Shape, fab: Boolean = false,
+    node: HistoryNode,
+    surface: () -> CouiFloatingSurface,
+    dark: Boolean,
+    lightColor: Color,
+    shape: Shape,
+    fab: Boolean = false,
 ): Modifier {
     val (input, drawLight) = rememberCouiSpotlight(
         interactive = node.interactive, dark = dark, color = lightColor,
@@ -296,6 +363,7 @@ private fun RowScope.HistoryFilters(mask: Int, onMask: (Int) -> Unit, normal: Co
             HistoryCategory.MANGA -> R.string.filter_manga to CouiIcons.Outlined.Album
             HistoryCategory.NOVEL -> R.string.filter_novel to CouiIcons.Filled.BookOpen
             HistoryCategory.AUTHOR -> R.string.work_type_author to CouiIcons.Filled.UserCircle
+            HistoryCategory.TAG -> R.string.search_mode_tag to LucideThin.Hash
             HistoryCategory.FEATURE -> R.string.pixivision_title to CouiIcons.Outlined.LayoutSpliced
         }
         val checked = mask and category.bit != 0
@@ -308,40 +376,61 @@ private fun RowScope.HistoryFilters(mask: Int, onMask: (Int) -> Unit, normal: Co
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Image(icon, stringResource(label), Modifier.size(24.dp),
-                colorFilter = ColorFilter.tint(if (checked) blue else normal))
+            Image(
+                icon,
+                stringResource(label),
+                Modifier.size(24.dp),
+                colorFilter = ColorFilter.tint(if (checked) blue else normal),
+            )
         }
     }
 }
 
 @Composable
-private fun RowScope.HistoryAction(label: String, icon: ImageVector, tint: Color, dark: Boolean, onClick: () -> Unit) {
+private fun RowScope.HistoryAction(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    dark: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val source = remember { MutableInteractionSource() }
     Column(
         Modifier.weight(1f).height(48.dp).couiNavigationFeedback(dark, source)
-            .clickable(source, indication = null, role = Role.Button, onClick = onClick).padding(top = 4.dp),
+            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick).padding(top = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(icon, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(tint))
         Spacer(Modifier.height(2.dp))
-        BasicText(label, style = TextStyle(color = tint, fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium),
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BasicText(
+            label,
+            style = TextStyle(color = tint, fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 @Composable
-private fun RowScope.HistorySearch(search: TextFieldState, normal: Color, blue: Color, enabled: Boolean) {
+private fun RowScope.HistorySearch(search: TextFieldState, normal: Color, blue: Color, active: Boolean) {
     val requester = remember { FocusRequester() }
     val focus = LocalFocusManager.current
-    LaunchedEffect(enabled) {
-        if (enabled) requester.requestFocus() else focus.clearFocus()
+    LaunchedEffect(requester, active) {
+        if (!active) return@LaunchedEffect
+        withFrameNanos { }
+        requester.requestFocus()
     }
     val style = TextStyle(fontSize = 16.sp, color = normal)
-    Image(CouiIcons.Outlined.Search, null, Modifier.padding(horizontal = 10.dp).size(22.dp),
-        colorFilter = ColorFilter.tint(normal))
+    Image(
+        CouiIcons.Outlined.Search,
+        null,
+        Modifier.padding(horizontal = 10.dp).size(22.dp),
+        colorFilter = ColorFilter.tint(normal),
+    )
     BasicTextField(
         state = search,
-        enabled = enabled,
+        enabled = active,
         lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = style,
         cursorBrush = SolidColor(blue),
@@ -350,13 +439,23 @@ private fun RowScope.HistorySearch(search: TextFieldState, normal: Color, blue: 
         modifier = Modifier.weight(1f).focusRequester(requester),
         decorator = { input ->
             Box(Modifier.height(48.dp), contentAlignment = Alignment.CenterStart) {
-                if (search.text.isEmpty()) BasicText(stringResource(R.string.history_search_hint),
-                    style = style.copy(color = normal.copy(alpha = 0.52f)), maxLines = 1)
+                if (search.text.isEmpty()) {
+                    BasicText(
+                        stringResource(R.string.history_search_hint),
+                        style = style.copy(color = normal.copy(alpha = 0.52f)),
+                        maxLines = 1,
+                    )
+                }
                 input()
             }
         },
     )
-    if (search.text.isNotEmpty()) Image(CouiIcons.Filled.Close, stringResource(R.string.search_clear),
-        Modifier.size(44.dp).clickable(enabled = enabled, role = Role.Button) { search.clearText() }.padding(12.dp),
-        colorFilter = ColorFilter.tint(normal))
+    if (search.text.isNotEmpty()) {
+        Image(
+            CouiIcons.Filled.Close,
+            stringResource(R.string.search_clear),
+            Modifier.size(44.dp).clickable(enabled = active, role = Role.Button) { search.clearText() }.padding(12.dp),
+            colorFilter = ColorFilter.tint(normal),
+        )
+    }
 }

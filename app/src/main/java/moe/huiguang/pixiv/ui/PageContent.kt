@@ -430,6 +430,7 @@ fun PageContent(
             )
 
             Route.History -> HistoryScreen(
+                api = container.api,
                 settings = container.settings,
                 onBack = onBack,
                 onOpen = { entry -> onOpen(entry.toRoute(container.settings.current.immersiveViewing)) },
@@ -544,6 +545,7 @@ internal fun workOpenRoute(item: SearchItem, immersive: Boolean): Route =
 
 /** Opens a history row on the page that produced it. */
 internal fun HistoryEntry.toRoute(immersive: Boolean = false): Route = when (kind) {
+    HistoryEntry.KIND_TAG -> Route.SearchResults(title, if (exactTag) SearchMode.EXACT.key else SearchMode.TAG.key)
     HistoryEntry.KIND_AUTHOR -> Route.Author(pid)
     HistoryEntry.KIND_PIXIVISION -> Route.Pixivision(pid)
     HistoryEntry.KIND_NOVEL -> if (immersive) Route.Reader(pid) else Route.Detail("novel", pid)

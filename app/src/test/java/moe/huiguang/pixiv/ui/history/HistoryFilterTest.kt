@@ -1,6 +1,10 @@
 package moe.huiguang.pixiv.ui.history
 
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.SearchMode
+import moe.huiguang.pixiv.nav.Route
+import moe.huiguang.pixiv.ui.search.singleTagVisit
+import moe.huiguang.pixiv.ui.toRoute
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -32,5 +36,21 @@ class HistoryFilterTest {
         assertEquals(listOf(3), matching(8, "sunny"))
         assertEquals(listOf(4), matching(16, "782"))
         assertEquals(emptyList<Int>(), matching(0, "cloud summer"))
+    }
+
+    @Test
+    fun onlySinglePositiveTagPagesAreRecordedAndReopenInTheirOriginalMode() {
+        for (query in listOf("", "#", "cat dog", "cat cat", "cat -dog", "-dog", "~#cat", "cat OR dog")) {
+            assertEquals(null, singleTagVisit(query, SearchMode.TAG))
+        }
+        for (mode in listOf(SearchMode.KEYWORD, SearchMode.ALL, SearchMode.TITLE)) {
+            assertEquals(null, singleTagVisit("cat", mode))
+        }
+        for (mode in listOf(SearchMode.TAG, SearchMode.EXACT)) {
+            val entry = requireNotNull(singleTagVisit(" #Cat ", mode))
+            assertEquals(Route.SearchResults("Cat", mode.key), entry.toRoute())
+            assertEquals(true, matchesHistoryFilter(entry, 32 or 4, "#cat"))
+            assertEquals(false, matchesHistoryFilter(entry, 31, ""))
+        }
     }
 }

@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -59,7 +60,9 @@ import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.store.SettingsStore
+import moe.huiguang.pixiv.ui.tags.rememberTagCovers
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.SwipeRevealRow
@@ -67,6 +70,7 @@ import moe.huiguang.pixiv.design.components.SwipeRevealState
 import moe.huiguang.pixiv.design.components.WorkRowBody
 import moe.huiguang.pixiv.design.components.dismissSwipeOnOutsideTap
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
 import moe.huiguang.pixiv.ui.common.workMeta
@@ -94,6 +98,7 @@ private class HistorySession(private val settings: SettingsStore) : ViewModel() 
 
 @Composable
 fun HistoryScreen(
+    api: PixivApi,
     settings: SettingsStore,
     onBack: () -> Unit,
     onOpen: (HistoryEntry) -> Unit,
@@ -106,10 +111,11 @@ fun HistoryScreen(
     val scope = rememberCoroutineScope()
     val state by settings.state.collectAsState()
     val session = viewModel { HistorySession(settings) }
+    val covers = rememberTagCovers(api, state.contentFilter)
     var confirmClear by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     var panel by rememberSaveable { mutableStateOf<HistoryPanel?>(null) }
-    val panelLift = rememberPanelLift(panel != null)
+    val filterLift = rememberPanelLift(panel == HistoryPanel.FILTER)
     val search = rememberTextFieldState()
     val query = search.text.toString()
     val filter = state.historyFilter
@@ -117,6 +123,7 @@ fun HistoryScreen(
     val activeListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val density = LocalDensity.current
     val ime = rememberCouiImeInsets()
     BackHandler(enabled = panel != null && !menuExpanded && !confirmClear) { panel = null }
     fun resetScroll() {
@@ -148,7 +155,6 @@ fun HistoryScreen(
         }
     }
 
-    val density = LocalDensity.current
     fun scrollHistoryToTop() {
         autoScrollingToTop = true
         scrollTopActive = false
@@ -221,6 +227,11 @@ fun HistoryScreen(
                         key = { "${it.kind}-${it.pid}" },
                         contentType = { "historyRow" },
                     ) { entry ->
+                        if (entry.kind == HistoryEntry.KIND_TAG && entry.thumbUrl.isBlank()) {
+                            LaunchedEffect(covers, entry) {
+                                covers.load(entry.title)?.let { settings.updateTagHistoryCover(entry.pid, entry.at, it) }
+                            }
+                        }
                         val rowKey = "${entry.kind}-${entry.pid}"
                         CenteredReadableBox {
                             SwipeRevealRow(
@@ -231,10 +242,14 @@ fun HistoryScreen(
                                 onDelete = { session.remove(entry) },
                             ) {
                                 WorkRowBody(
-                                    thumbUrl = entry.thumbUrl,
+                                    thumbUrl = if (entry.kind == HistoryEntry.KIND_TAG && entry.thumbUrl.isBlank()) {
+                                        covers[entry.title].orEmpty()
+                                    } else entry.thumbUrl,
                                     title = entry.title,
                                     author = if (entry.kind == HistoryEntry.KIND_AUTHOR) "" else entry.userName,
-                                    meta = workMeta(entry.kind, entry.illustType, entry.pid),
+                                    meta = if (entry.kind == HistoryEntry.KIND_TAG) stringResource(R.string.search_mode_tag)
+                                    else workMeta(entry.kind, entry.illustType, entry.pid),
+                                    placeholderIcon = if (entry.kind == HistoryEntry.KIND_TAG) LucideThin.Hash else null,
                                     listQuality = state.listQuality,
                                     xRestrict = entry.xRestrict,
                                     aiType = entry.aiType,
@@ -247,7 +262,7 @@ fun HistoryScreen(
                         }
                     }
                     item(key = "bottom-spacer") {
-                        Spacer(Modifier.height(8.dp + 68.dp * panelLift.value.coerceIn(0f, 1f)))
+                        Spacer(Modifier.height(8.dp + 68.dp * filterLift.value.coerceIn(0f, 1f)))
                     }
                 }
             }
@@ -256,7 +271,7 @@ fun HistoryScreen(
         HistoryControls(
             backdrop = backdrop,
             panel = panel,
-            lift = panelLift,
+            filterLift = filterLift,
             onPanel = { panel = if (it == panel) null else it },
             mask = filter,
             onMask = { settings.setHistoryFilter(it); resetScroll() },
@@ -284,27 +299,81 @@ fun HistoryScreen(
                     Menu(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
+                        showSelectionCheckmark = true,
+                        headerText = stringResource(R.string.search_menu_category_header),
+                        headerTextAlign = TextAlign.Start,
                         modifier = Modifier.widthIn(min = 168.dp),
                         offset = DpOffset(0.dp, 8.dp),
                         items = listOf(
                             CouiMenuItem(
-                                value = 4,
-                                text = stringResource(R.string.history_refresh_page),
+                                value = 0,
+                                text = stringResource(R.string.filter_all),
+                                selected = filter == 0,
                             ),
                             CouiMenuItem(
-                                value = 5,
+                                value = HistoryCategory.ILLUST.bit,
+                                text = stringResource(R.string.filter_illust),
+                                selected = filter and HistoryCategory.ILLUST.bit != 0,
+                            ),
+                            CouiMenuItem(
+                                value = HistoryCategory.MANGA.bit,
+                                text = stringResource(R.string.filter_manga),
+                                selected = filter and HistoryCategory.MANGA.bit != 0,
+                            ),
+                            CouiMenuItem(
+                                value = HistoryCategory.NOVEL.bit,
+                                text = stringResource(R.string.filter_novel),
+                                selected = filter and HistoryCategory.NOVEL.bit != 0,
+                            ),
+                            CouiMenuItem(
+                                value = HistoryCategory.AUTHOR.bit,
+                                text = stringResource(R.string.work_type_author),
+                                selected = filter and HistoryCategory.AUTHOR.bit != 0,
+                            ),
+                            CouiMenuItem(
+                                value = HistoryCategory.FEATURE.bit,
+                                text = stringResource(R.string.pixivision_title),
+                                selected = filter and HistoryCategory.FEATURE.bit != 0,
+                            ),
+                            CouiMenuItem(
+                                value = HistoryCategory.TAG.bit,
+                                text = stringResource(R.string.search_mode_tag),
+                                selected = filter and HistoryCategory.TAG.bit != 0,
+                            ),
+                            CouiMenuItem(
+                                value = 100,
+                                text = stringResource(R.string.history_refresh_page),
+                                dividerBefore = true,
+                            ),
+                            CouiMenuItem(
+                                value = 101,
                                 text = stringResource(R.string.search_menu_clear_history),
                                 enabled = session.entries.isNotEmpty() || state.history.isNotEmpty(),
                             ),
                         ),
                         onItemClick = { item ->
                             menuExpanded = false
-                            if (item.value == 4) {
-                                swipeController.close()
-                                session.refresh()
-                                activeListState.requestScrollToItem(0)
-                            } else if (item.value == 5) {
-                                confirmClear = true
+                            when (item.value) {
+                                0 -> {
+                                    settings.setHistoryFilter(0)
+                                    resetScroll()
+                                }
+                                HistoryCategory.ILLUST.bit,
+                                HistoryCategory.MANGA.bit,
+                                HistoryCategory.NOVEL.bit,
+                                HistoryCategory.AUTHOR.bit,
+                                HistoryCategory.FEATURE.bit,
+                                HistoryCategory.TAG.bit,
+                                -> {
+                                    settings.setHistoryFilter(filter xor item.value)
+                                    resetScroll()
+                                }
+                                100 -> {
+                                    swipeController.close()
+                                    session.refresh()
+                                    activeListState.requestScrollToItem(0)
+                                }
+                                101 -> confirmClear = true
                             }
                         },
                     )
@@ -338,7 +407,7 @@ fun HistoryScreen(
 }
 
 internal enum class HistoryCategory(val bit: Int) {
-    ILLUST(1), MANGA(2), NOVEL(4), AUTHOR(8), FEATURE(16),
+    ILLUST(1), MANGA(2), NOVEL(4), AUTHOR(8), FEATURE(16), TAG(32),
 }
 
 internal fun matchesHistoryFilter(entry: HistoryEntry, mask: Int, query: String): Boolean {
@@ -346,6 +415,7 @@ internal fun matchesHistoryFilter(entry: HistoryEntry, mask: Int, query: String)
         HistoryEntry.KIND_ILLUST -> if (entry.illustType == 1) HistoryCategory.MANGA else HistoryCategory.ILLUST
         HistoryEntry.KIND_NOVEL -> HistoryCategory.NOVEL
         HistoryEntry.KIND_AUTHOR -> HistoryCategory.AUTHOR
+        HistoryEntry.KIND_TAG -> HistoryCategory.TAG
         HistoryEntry.KIND_PIXIVISION -> HistoryCategory.FEATURE
         else -> null
     }

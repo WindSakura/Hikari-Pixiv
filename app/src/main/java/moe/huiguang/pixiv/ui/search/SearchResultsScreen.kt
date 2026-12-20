@@ -135,6 +135,8 @@ import moe.huiguang.pixiv.data.model.SearchBookmarkPresets
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchDateRange
 import moe.huiguang.pixiv.data.model.SearchItem
+import moe.huiguang.pixiv.ui.tags.canRepresentTag
+import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.model.SearchRatingFilter
 import moe.huiguang.pixiv.data.model.SearchSortOrder
@@ -302,6 +304,24 @@ fun SearchResultsScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val isCompoundTag = activeMode != SearchMode.KEYWORD && MultiTagQuery.isCompoundTagQuery(activeQuery)
+    val visit = remember(activeQuery, activeMode) { singleTagVisit(activeQuery, activeMode) }
+    if (visit != null) {
+        var recordedAt by rememberSaveable(activeQuery, activeMode) { mutableStateOf<Long?>(null) }
+        val works = uiState.streams[SearchStreamSlot.ILLUST]?.items.orEmpty()
+        val cover = remember(tagMetadata, works, activeWorkFilter) {
+            tagMetadata?.officialCoverUrl?.takeIf { it.isNotBlank() }
+                ?: works.firstOrNull { it.canRepresentTag(activeWorkFilter) }?.thumbUrl.orEmpty()
+        }
+        LaunchedEffect(visit, cover) {
+            val at = recordedAt
+            if (at == null) {
+                settings.addHistory(visit.copy(thumbUrl = cover))
+                recordedAt = visit.at
+            } else if (cover.isNotBlank()) {
+                settings.updateTagHistoryCover(visit.pid, at, cover)
+            }
+        }
+    }
     val inlineAutocompleteMode = inlineSearchModeOverride ?: activeMode
     val committedTokens = tokenizedState.tokens
     val effectiveAutocompleteMode = if (committedTokens.isNotEmpty()) {
@@ -1971,3 +1991,14 @@ private fun AuthorResultsList(
     }
 }
 
+
+internal fun singleTagVisit(query: String, mode: SearchMode): HistoryEntry? {
+    if (!mode.tagScope || MultiTagQuery.isCompoundTagQuery(query)) return null
+    val token = MultiTagQuery.parseTokens(query).singleOrNull() ?: return null
+    if (token.excluded || token.anyOf || token.tag.isBlank()) return null
+    return HistoryEntry(
+        pid = token.tag.lowercase(), kind = HistoryEntry.KIND_TAG, title = token.tag,
+        thumbUrl = "", at = System.currentTimeMillis(), illustType = -1,
+        tags = listOf(token.tag), exactTag = mode == SearchMode.EXACT,
+    )
+}

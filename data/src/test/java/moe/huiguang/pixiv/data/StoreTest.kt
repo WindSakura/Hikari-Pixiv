@@ -41,10 +41,35 @@ class StoreTest {
         assertEquals(4, store.current.historyFilter)
         store.setHistoryFilter(1 or 2 or 8 or 16)
         assertEquals(27, SettingsStore(kv).current.historyFilter)
+        store.setHistoryFilter(32 or 1)
+        assertEquals(33, SettingsStore(kv).current.historyFilter)
+        val tag = history("cat", HistoryEntry.KIND_TAG).copy(title = "Cat", exactTag = true)
+        store.addHistory(tag.copy(exactTag = false))
+        store.addHistory(tag)
+        assertEquals(listOf(tag), SettingsStore(kv).current.history)
         store.setHistoryFilter(0)
         assertEquals(0, SettingsStore(kv).current.historyFilter)
     }
 
+
+    @Test
+    fun lateTagCoversPreserveOrderAndRespectRevisitsAndDeletion() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        val tag = history("cat", HistoryEntry.KIND_TAG, 10)
+        val work = history("cat", at = 11)
+        store.addHistory(tag)
+        store.addHistory(work)
+        store.updateTagHistoryCover(tag.pid, tag.at, "cover")
+        val covered = tag.copy(thumbUrl = "cover")
+        assertEquals(listOf(work, covered), SettingsStore(kv).current.history)
+        store.addHistory(tag.copy(at = 12))
+        store.updateTagHistoryCover(tag.pid, tag.at, "stale")
+        assertEquals(listOf(covered.copy(at = 12), work), SettingsStore(kv).current.history)
+        store.removeHistory(tag.pid, tag.kind)
+        store.updateTagHistoryCover(tag.pid, 12, "deleted")
+        assertEquals(listOf(work), SettingsStore(kv).current.history)
+    }
 
     private fun history(pid: String, kind: String = HistoryEntry.KIND_ILLUST, at: Long = 0) =
         HistoryEntry(pid = pid, kind = kind, title = "作品 $pid", thumbUrl = "", at = at)

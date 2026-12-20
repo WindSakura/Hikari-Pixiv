@@ -927,7 +927,7 @@ class SettingsStore(private val store: KeyValueStore) {
     }
 
     fun setHistoryFilter(filter: Int) {
-        val safe = filter and 31
+        val safe = filter and 63
         store.putString(KEY_HISTORY_MASK, safe.toString())
         _state.value = _state.value.copy(historyFilter = safe)
     }
@@ -1701,9 +1701,26 @@ class SettingsStore(private val store: KeyValueStore) {
     /** Newest first, de-duplicated by (pid, kind), capped at [MAX_HISTORY]. */
     fun addHistory(entry: HistoryEntry) {
         if (entry.pid.isBlank() || entry.title.isBlank()) return
-        val next = (listOf(entry) + _state.value.history.filterNot {
+        val history = _state.value.history
+        val visit = if (entry.kind == HistoryEntry.KIND_TAG && entry.thumbUrl.isBlank()) {
+            val previous = history.firstOrNull { it.kind == entry.kind && it.pid == entry.pid }
+            entry.copy(thumbUrl = previous?.thumbUrl.orEmpty())
+        } else entry
+        val next = (listOf(visit) + history.filterNot {
             it.pid == entry.pid && it.kind == entry.kind
         }).take(MAX_HISTORY)
+        store.putString(KEY_HISTORY, encodeHistory(next))
+        _state.value = _state.value.copy(history = next)
+    }
+
+    /** A late cover must not move a row, revive a deletion or update a newer visit. */
+    fun updateTagHistoryCover(pid: String, visitedAt: Long, url: String) {
+        if (url.isBlank()) return
+        val history = _state.value.history
+        val index = history.indexOfFirst { it.kind == HistoryEntry.KIND_TAG && it.pid == pid && it.at == visitedAt }
+        if (index < 0 || history[index].thumbUrl == url) return
+        val next = history.toMutableList()
+        next[index] = history[index].copy(thumbUrl = url)
         store.putString(KEY_HISTORY, encodeHistory(next))
         _state.value = _state.value.copy(history = next)
     }
@@ -1980,7 +1997,7 @@ class SettingsStore(private val store: KeyValueStore) {
                 2 -> 2
                 3 -> 4 // Legacy page 3 was novels, not illustrations + manga.
                 else -> 0
-            }) and 31,
+            }) and 63,
             downloadHistoryFilter = readInt(KEY_DOWNLOAD_HISTORY_FILTER, 0).coerceIn(0, 2),
             translationProvider = TranslationProvider.fromKey(store.getString(KEY_TRANSLATION_PROVIDER)),
             translationTargetLanguage = TranslationTargetLanguage.fromKey(store.getString(KEY_TRANSLATION_TARGET_LANG)),
@@ -2156,6 +2173,7 @@ class SettingsStore(private val store: KeyValueStore) {
                             illustType = o.optInt("type", 0),
                             xRestrict = o.optInt("xr", 0),
                             aiType = o.optInt("ai", 0),
+                            exactTag = o.optBoolean("exactTag"),
                             tags = stringListFromJson(o.optJSONArray("tags")),
                         ),
                     )
@@ -2180,6 +2198,7 @@ class SettingsStore(private val store: KeyValueStore) {
                     put("type", e.illustType)
                     if (e.xRestrict != 0) put("xr", e.xRestrict)
                     if (e.aiType != 0) put("ai", e.aiType)
+                    if (e.exactTag) put("exactTag", true)
                     if (e.tags.isNotEmpty()) put("tags", JSONArray().apply { e.tags.forEach(::put) })
                 },
             )

@@ -152,7 +152,7 @@ data class LookupCandidate(
 /** One row of the on-device lookup history. */
 data class HistoryEntry(
     val pid: String,
-    /** [KIND_ILLUST], [KIND_NOVEL], [KIND_AUTHOR], or [KIND_PIXIVISION]. */
+    /** [KIND_ILLUST], [KIND_NOVEL], [KIND_AUTHOR], [KIND_PIXIVISION], or [KIND_TAG]. */
     val kind: String,
     val title: String,
     val thumbUrl: String,
@@ -163,8 +163,10 @@ data class HistoryEntry(
     val xRestrict: Int = 0,
     val aiType: Int = 0,
     val tags: List<String> = emptyList(),
+    val exactTag: Boolean = false,
 ) {
     companion object {
+        const val KIND_TAG = "tag"
         const val KIND_ILLUST = "illust"
         const val KIND_NOVEL = "novel"
         const val KIND_AUTHOR = "author"

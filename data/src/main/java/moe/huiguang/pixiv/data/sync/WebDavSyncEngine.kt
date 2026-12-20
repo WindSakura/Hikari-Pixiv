@@ -504,6 +504,7 @@ class WebDavSyncEngine(
                     .put("type", e.illustType)
                     .put("xr", e.xRestrict)
                     .put("ai", e.aiType)
+                    .putOpt("exactTag", true.takeIf { e.exactTag })
                     .put("tags", JSONArray(e.tags)),
             )
         }
@@ -527,6 +528,7 @@ class WebDavSyncEngine(
                         illustType = o.optInt("type", 0),
                         xRestrict = o.optInt("xr", 0),
                         aiType = o.optInt("ai", 0),
+                        exactTag = o.optBoolean("exactTag"),
                         tags = stringList(o.optJSONArray("tags")),
                     ),
                 )

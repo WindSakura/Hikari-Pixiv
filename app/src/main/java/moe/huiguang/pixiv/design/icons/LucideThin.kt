@@ -37,6 +37,7 @@ import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.Download
 import com.composables.icons.lucide.ExternalLink
+import com.composables.icons.lucide.Hash
 import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.EyeOff
 import com.composables.icons.lucide.FileOutput
@@ -81,6 +82,7 @@ object LucideThin {
     val EyeOff: ImageVector = Lucide.EyeOff.withStrokeWidth(STROKE_WIDTH)
     val FileOutput: ImageVector = Lucide.FileOutput.withStrokeWidth(STROKE_WIDTH)
     val Folder: ImageVector = Lucide.Folder.withStrokeWidth(STROKE_WIDTH)
+    val Hash: ImageVector = Lucide.Hash.withStrokeWidth(STROKE_WIDTH)
     val Keyboard: ImageVector = Lucide.Keyboard.withStrokeWidth(STROKE_WIDTH)
     val Maximize2: ImageVector = Lucide.Maximize2.withStrokeWidth(STROKE_WIDTH)
     val MessageCircle: ImageVector = Lucide.MessageCircle.withStrokeWidth(STROKE_WIDTH)

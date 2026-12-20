@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -126,6 +127,7 @@ internal fun WorkRowBody(
     maskBlockedTags: Boolean = false,
     contentFilter: ContentFilter = ContentFilter(),
     artwork: RowArtworkSource? = LocalRowArtworkSource.current,
+    placeholderIcon: ImageVector? = null,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
@@ -164,6 +166,12 @@ internal fun WorkRowBody(
                         .matchParentSize()
                         .artworkSource(anchor)
                         .then(if (maskBlur) Modifier.blur(6.dp) else Modifier),
+                )
+            }
+            if (resolvedThumb.isBlank() && placeholderIcon != null) {
+                androidx.compose.foundation.Image(
+                    placeholderIcon, null, Modifier.align(Alignment.Center).size(28.dp),
+                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(colors.accent),
                 )
             }
             if (maskBlur) {
