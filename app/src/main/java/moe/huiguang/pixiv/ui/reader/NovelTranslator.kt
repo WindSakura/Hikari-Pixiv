@@ -114,7 +114,7 @@ internal class NovelTranslationController(
         }
         priorityAnchor = anchorBlockIndex.coerceAtLeast(0)
         if (!available) return
-        if (completedCount >= totalCount && totalCount > 0 && translatedTitle != null) {
+        if (completedCount >= totalCount && totalCount > 0) {
             return
         }
         if (!translating) {
@@ -189,10 +189,8 @@ internal class NovelTranslationController(
                     } else {
                         ChineseScriptMode.SIMPLIFIED
                     }
-                    val convertedTitle = if (title.isNotBlank()) {
-                        ChineseScriptConverter.convert(title, scriptMode)
-                    } else {
-                        title
+                    if (config?.shouldTranslateNovelTitle == true && title.isNotBlank()) {
+                        translatedTitle = ChineseScriptConverter.convert(title, scriptMode)
                     }
                     val convertedMap = withContext(Dispatchers.Default) {
                         val out = LinkedHashMap<Int, String>(translatableIndices.size)
@@ -204,7 +202,6 @@ internal class NovelTranslationController(
                         }
                         out
                     }
-                    translatedTitle = convertedTitle
                     translatedBlocks.putAll(convertedMap)
                     completedCount = translatableIndices.size
                     return@launch
@@ -220,22 +217,6 @@ internal class NovelTranslationController(
                 val workerCount = 3
 
                 coroutineScope {
-                    val titleCfg = titleConfig?.takeIf { it.isEnabled } ?: cfg
-                    val titleDeferred = if (translatedTitle == null && title.isNotBlank()) {
-                        async(Dispatchers.IO) {
-                            runCatching {
-                                svc.translate(
-                                    text = title,
-                                    config = titleCfg,
-                                    appLocaleTag = appLocaleTag,
-                                    useCache = true,
-                                ).translatedText
-                            }.getOrNull()
-                        }
-                    } else {
-                        null
-                    }
-
                     // Phase 1: Fast-start anchor batch (streams live in Scroll mode & freezes KV cache prefix).
                     var anchorPair: PromptAnchorPair? = null
                     if (pendingSet.isNotEmpty() && mode != NovelTranslationMode.OFF) {
@@ -279,13 +260,6 @@ internal class NovelTranslationController(
                                 }
                                 completedCount = translatableIndices.count { translatedBlocks.containsKey(it) }
                             }
-                        }
-                    }
-
-                    val titleResult = titleDeferred?.await()
-                    if (!titleResult.isNullOrBlank()) {
-                        withContext(Dispatchers.Main) {
-                            translatedTitle = titleResult
                         }
                     }
 

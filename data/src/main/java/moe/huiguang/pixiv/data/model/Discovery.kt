@@ -282,11 +282,32 @@ data class SearchStreamPage(
     val filteredByConditions: Boolean = rawCount > items.size,
 )
 
+data class AuthorWorksWindow(
+    val items: List<SearchItem> = emptyList(),
+    val hasNewer: Boolean = false,
+    val hasOlder: Boolean = false,
+    val allIds: List<String> = emptyList(),
+    val illustIds: Set<String> = emptySet(),
+    val mangaIds: Set<String> = emptySet(),
+    val startIndex: Int = 0,
+    val endIndex: Int = 0,
+    val nextOlderUrl: String? = null,
+    val nextOlderOffset: Int = 0,
+    val usesAppPaging: Boolean = false,
+)
+
 /** Autocomplete tag candidate returned by Pixiv search suggestions. */
 data class TagSuggestion(
     val tag: String,
     val translatedName: String = "",
 )
+
+/** Classification of a Pixiv tag's Pixpedia encyclopedia entry. */
+enum class TagEncyclopediaKind {
+    NORMAL,
+    REDIRECT,
+    DISAMBIGUATION,
+}
 
 /** Aggregated metadata for a tag search query, extracted alongside page 1 results. */
 data class TagMetadata(
@@ -295,6 +316,17 @@ data class TagMetadata(
     val illustTotal: Int = 0,
     val novelTotal: Int = 0,
     val officialCoverUrl: String? = null,
+    val translatedName: String? = null,
+    val romaji: String? = null,
+    val pixpediaTag: String? = null,
+    val pixpediaAbstract: String? = null,
+    val pixpediaParentTag: String? = null,
+    val pixpediaRelatedTags: List<String> = emptyList(),
+    val pixpediaDisambiguationTags: List<String> = emptyList(),
+    val pixpediaKind: TagEncyclopediaKind = TagEncyclopediaKind.NORMAL,
+    val pixpediaRedirectTarget: String? = null,
+    val pixpediaUrl: String? = null,
+    val localizedNames: Map<String, String> = emptyMap(),
 ) {
     val totalWorks: Int get() = illustTotal + novelTotal
 }

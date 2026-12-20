@@ -50,6 +50,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.ui.common.rememberEditedTagNames
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -119,6 +121,7 @@ import moe.huiguang.pixiv.data.media.DownloadPageTarget
 import moe.huiguang.pixiv.data.media.DownloadWorkRequest
 import moe.huiguang.pixiv.data.media.ImageDownloader
 import moe.huiguang.pixiv.data.media.OfflineIllustRecord
+import moe.huiguang.pixiv.data.model.AuthorWorksWindow
 import moe.huiguang.pixiv.data.model.CaptionTarget
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.IllustDetail
@@ -138,6 +141,7 @@ import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsState
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.CenteredReadableBox
+import moe.huiguang.pixiv.design.components.ArcLoadingSpinner
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.ContentBadgeRow
@@ -186,8 +190,11 @@ import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PRIVATE
 import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PUBLIC
 import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_REMOVE
 import moe.huiguang.pixiv.ui.common.SeriesSection
+import moe.huiguang.pixiv.ui.common.TagDetailBottomSheet
 import moe.huiguang.pixiv.ui.common.VisibilityChoiceDialog
 import moe.huiguang.pixiv.ui.common.WorkMetaHeader
+import moe.huiguang.pixiv.ui.common.WorkTagDisplayMode
+import moe.huiguang.pixiv.ui.common.WorkTagsHeader
 import moe.huiguang.pixiv.ui.common.buildVisibilityMenuItems
 import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
@@ -231,6 +238,24 @@ class ArtworkDetailController internal constructor(
     var avatar by mutableStateOf<String?>(null)
         internal set
     var authorWorks by mutableStateOf<List<SearchItem>>(emptyList())
+        internal set
+    var authorWorksWindow by mutableStateOf<AuthorWorksWindow?>(null)
+        internal set
+    var authorWorksHasNewer by mutableStateOf(false)
+        internal set
+    var authorWorksHasOlder by mutableStateOf(false)
+        internal set
+    var authorWorksLoadingNewer by mutableStateOf(false)
+        internal set
+    var authorWorksLoadingOlder by mutableStateOf(false)
+        internal set
+    var authorWorksNewerError by mutableStateOf(false)
+        internal set
+    var authorWorksOlderError by mutableStateOf(false)
+        internal set
+    var authorWorksPrependTick by mutableIntStateOf(0)
+        internal set
+    var lastPrependedCount by mutableIntStateOf(0)
         internal set
     var relatedWorks by mutableStateOf<List<SearchItem>>(emptyList())
         internal set
@@ -331,6 +356,8 @@ class ArtworkDetailController internal constructor(
         toggleBlockedTagWithToast(context, resources, settings, tag)
     }
 
+    fun toggleFavoriteTag(tag: String): Boolean = settings.toggleFavoriteTag(tag)
+
     fun downloadAll() {
         val work = detail ?: return
         val targets = pages.ifEmpty {
@@ -380,6 +407,47 @@ class ArtworkDetailController internal constructor(
                     resources.getString(R.string.detail_download_done, ok, targets.size),
                     Toast.LENGTH_LONG,
                 ).show()
+            }
+        }
+    }
+
+    internal fun loadMoreAuthorWorks(older: Boolean) {
+        val currentWork = detail ?: return
+        val uid = currentWork.userId
+        val win = authorWorksWindow ?: return
+        if (uid.isEmpty()) return
+        if (older) {
+            if (!win.hasOlder || authorWorksLoadingOlder) return
+            authorWorksLoadingOlder = true
+            authorWorksOlderError = false
+        } else {
+            if (!win.hasNewer || authorWorksLoadingNewer) return
+            authorWorksLoadingNewer = true
+            authorWorksNewerError = false
+        }
+        scope.launch {
+            try {
+                val updated = api.authorWorksWindowMore(uid, win, older = older, batchSize = 18)
+                val prevList = authorWorks
+                val prevFirstId = prevList.firstOrNull()?.id
+                val merged = mergeCurrentIntoNeighbors(updated.items, currentWork)
+                authorWorksWindow = updated
+                authorWorks = merged
+                authorWorksHasNewer = updated.hasNewer
+                authorWorksHasOlder = updated.hasOlder
+                if (!older && prevFirstId != null) {
+                    val prepended = merged.indexOfFirst { it.id == prevFirstId }.coerceAtLeast(0)
+                    if (prepended > 0) {
+                        lastPrependedCount = prepended
+                        authorWorksPrependTick++
+                    }
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                if (older) authorWorksOlderError = true else authorWorksNewerError = true
+            } finally {
+                if (older) authorWorksLoadingOlder = false else authorWorksLoadingNewer = false
             }
         }
     }
@@ -626,10 +694,18 @@ fun rememberArtworkDetailController(
                 controller.avatar = u.avatarUrl
             }
         }
-        if (controller.authorWorks.size < 5 && uid.isNotEmpty()) {
-            val fetched = runCatching { api.authorNeighborWorks(uid, workId, radius = 6) }.getOrNull()
-            if (!fetched.isNullOrEmpty() && fetched.size >= controller.authorWorks.size) {
-                controller.authorWorks = mergeCurrentIntoNeighbors(fetched, currentWork)
+        if (controller.authorWorksWindow == null && uid.isNotEmpty()) {
+            val window = runCatching { api.authorWorksWindowInit(uid, workId, radius = 9) }.getOrNull()
+            if (window != null && window.items.isNotEmpty()) {
+                controller.authorWorksWindow = window
+                controller.authorWorksHasNewer = window.hasNewer
+                controller.authorWorksHasOlder = window.hasOlder
+                controller.authorWorks = mergeCurrentIntoNeighbors(window.items, currentWork)
+            } else if (controller.authorWorks.size < 5) {
+                val fetched = runCatching { api.authorNeighborWorks(uid, workId, radius = 6) }.getOrNull()
+                if (!fetched.isNullOrEmpty() && fetched.size >= controller.authorWorks.size) {
+                    controller.authorWorks = mergeCurrentIntoNeighbors(fetched, currentWork)
+                }
             }
         }
     }
@@ -708,10 +784,18 @@ fun ArtworkDetailScaffold(
     val dark = CouiTheme.isDark
     val windowBackdrop = rememberCouiWindowBackdrop()
     val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null
+    val localeTag = LocalLocale.current.platformLocale.toLanguageTag()
+    val tagSheetVisible = rememberSaveable(controller.workId) { mutableStateOf(false) }
+    var tagSheetTarget by rememberSaveable(controller.workId) { mutableStateOf("") }
+    var tagDisplayMode by rememberSaveable(controller.workId) { mutableStateOf(WorkTagDisplayMode.BILINGUAL) }
     val current = controller.detail
     val preview = rememberDetailPreview()
     val pages = controller.pages
     val settingsState = controller.settingsState
+    val tagTransCfg = settingsState.translationConfig.forScope(TranslationScope.TAG)
+    var extraTagTranslations by remember(controller.workId, tagTransCfg.provider, tagTransCfg.targetLanguage, localeTag) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var translatingTags by remember(controller.workId, tagTransCfg.provider, tagTransCfg.targetLanguage, localeTag) { mutableStateOf(false) }
+    val editedNames = rememberEditedTagNames(current?.tags.orEmpty(), translation, settingsState.translationConfig)
 
     fun handleCaptionLink(target: CaptionTarget) {
         when (target) {
@@ -759,12 +843,21 @@ fun ArtworkDetailScaffold(
                     backdrop = errorBackdrop,
                     extraAction = {
                         Spacer(Modifier.height(12.dp))
-                        Box(Modifier.clickable { onOpenAsNovel(controller.workId) }) {
-                            Text(
-                                text = stringResource(R.string.detail_try_novel),
-                                kind = CouiTextKind.ItemSummary,
-                                color = colors.accent,
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            Box(Modifier.clickable { onOpenAsNovel(controller.workId) }) {
+                                Text(
+                                    text = stringResource(R.string.detail_try_novel),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.accent,
+                                )
+                            }
+                            Box(Modifier.clickable { onOpenAuthor(controller.workId) }) {
+                                Text(
+                                    text = stringResource(R.string.detail_try_author),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.accent,
+                                )
+                            }
                         }
                     },
                 )
@@ -1071,21 +1164,60 @@ fun ArtworkDetailScaffold(
                                             cardHorizontalPadding = 0.dp,
                                         )
 
-                                        val tagChips = remember(workDetail.xRestrict, workDetail.aiType, workDetail.tags, settingsState.blockedTags) {
+                                        val mergedTranslations = remember(workDetail.tagTranslations, extraTagTranslations, editedNames) {
+                                            extraTagTranslations + workDetail.tagTranslations + editedNames
+                                        }
+                                        val tagChips = remember(workDetail.xRestrict, workDetail.aiType, workDetail.tags, settingsState.blockedTags, mergedTranslations) {
                                             buildWorkTagChips(
                                                 xRestrict = workDetail.xRestrict,
                                                 aiType = workDetail.aiType,
                                                 tags = workDetail.tags,
                                                 blockedTags = settingsState.blockedTags,
+                                                tagTranslations = mergedTranslations,
                                             )
                                         }
                                         if (tagChips.isNotEmpty()) {
+                                            val tagTranslationEnabled = translation != null && tagTransCfg.isEnabled
+                                            val hasAnyTranslation = tagTranslationEnabled && tagChips.any { !it.translatedLabel.isNullOrBlank() }
+                                            val effectiveTagDisplayMode = if (tagTranslationEnabled) tagDisplayMode else WorkTagDisplayMode.BILINGUAL
                                             Spacer(Modifier.height(18.dp))
-                                            Text(
-                                                text = stringResource(R.string.detail_tags),
-                                                kind = CouiTextKind.GroupTitle,
-                                                color = colors.summary,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            WorkTagsHeader(
+                                                displayMode = effectiveTagDisplayMode,
+                                                onDisplayModeChange = { tagDisplayMode = it },
+                                                hasAnyTranslation = hasAnyTranslation,
+                                                showTranslateButton = tagTranslationEnabled,
+                                                translateLabel = stringResource(
+                                                    when {
+                                                        translatingTags -> R.string.tag_translating
+                                                        extraTagTranslations.isNotEmpty() -> R.string.tag_translate_done
+                                                        else -> R.string.tag_translate_all
+                                                    },
+                                                ),
+                                                translating = translatingTags,
+                                                onTranslateTags = {
+                                                    if (!tagTransCfg.isEnabled) return@WorkTagsHeader
+                                                    val missing = workDetail.tags.filter { it !in mergedTranslations }
+                                                    if (missing.isNotEmpty()) {
+                                                        translatingTags = true
+                                                        scope.launch {
+                                                            val res = runCatching {
+                                                                translation?.translateBatch(missing, tagTransCfg, localeTag)
+                                                            }.getOrNull()
+                                                            if (res != null) {
+                                                                val updated = HashMap<String, String>(extraTagTranslations)
+                                                                missing.forEachIndexed { idx, rawTag ->
+                                                                    val t = res.getOrNull(idx)?.trim().orEmpty()
+                                                                    if (t.isNotEmpty() && !t.equals(rawTag, ignoreCase = true)) {
+                                                                        updated[rawTag] = t
+                                                                    }
+                                                                }
+                                                                extraTagTranslations = updated
+                                                            }
+                                                            translatingTags = false
+                                                        }
+                                                    }
+                                                },
+                                                horizontalPadding = 8.dp,
                                             )
                                             FlowRow(
                                                 modifier = Modifier
@@ -1098,13 +1230,25 @@ fun ArtworkDetailScaffold(
                                                     androidx.compose.runtime.key(chip.label, chip.searchTag) {
                                                         val tintPair = chip.badgeKind?.let { contentTagColors(it, dark) }
                                                         val chipAnchor = rememberControlAnchor(chip.label to chip.searchTag, 20.dp)
+                                                        val primaryLabel = when (effectiveTagDisplayMode) {
+                                                            WorkTagDisplayMode.TRANSLATED -> chip.translatedLabel ?: chip.label
+                                                            else -> chip.label
+                                                        }
+                                                        val secondaryLabel = when (effectiveTagDisplayMode) {
+                                                            WorkTagDisplayMode.BILINGUAL -> chip.translatedLabel
+                                                            else -> null
+                                                        }
                                                         TagButton(
                                                             modifier = Modifier
                                                                 .artworkSource(chipAnchor)
                                                                 .captureBeforePress(chipAnchor),
-                                                            text = chip.label,
+                                                            text = primaryLabel,
+                                                            secondaryText = secondaryLabel,
                                                             onClick = { chipAnchor.withMotion { onSearchTag(chip.searchTag) } },
-                                                            onLongClick = { controller.toggleBlockedTag(chip.searchTag) },
+                                                            onLongClick = {
+                                                                tagSheetTarget = chip.searchTag
+                                                                tagSheetVisible.value = true
+                                                            },
                                                             backdrop = staticBackdrop,
                                                             colored = tintPair?.first,
                                                             textColor = tintPair?.second,
@@ -1134,6 +1278,16 @@ fun ArtworkDetailScaffold(
                                                 imageQuality = settingsState.waterfallQuality,
                                                 dark = dark,
                                                 colors = colors,
+                                                hasNewer = controller.authorWorksHasNewer,
+                                                hasOlder = controller.authorWorksHasOlder,
+                                                loadingNewer = controller.authorWorksLoadingNewer,
+                                                loadingOlder = controller.authorWorksLoadingOlder,
+                                                newerError = controller.authorWorksNewerError,
+                                                olderError = controller.authorWorksOlderError,
+                                                prependTick = controller.authorWorksPrependTick,
+                                                lastPrependedCount = controller.lastPrependedCount,
+                                                onLoadNewer = { controller.loadMoreAuthorWorks(older = false) },
+                                                onLoadOlder = { controller.loadMoreAuthorWorks(older = true) },
                                                 onOpenWork = { item ->
                                                     if (item.id != workDetail.id) {
                                                         onOpenLinked(detailKindFor(item.category), item.id)
@@ -1454,25 +1608,24 @@ fun ArtworkDetailScaffold(
         }
     }
 
-    controller.pendingExternalUrl?.let { url ->
-        ExternalLinkConfirmDialog(
-            visible = controller.externalLinkDialogVisible,
-            url = url,
-            dark = dark,
-            colors = colors,
-            material = dialogMaterial,
-            backdrop = windowBackdrop,
-            onDismiss = { controller.externalLinkDialogVisible = false },
-            onCopyUrl = {
-                copyPlainText(context, "caption_link", url, resources.getString(R.string.detail_link_copied))
-                controller.externalLinkDialogVisible = false
-            },
-            onOpenUrl = {
-                controller.externalLinkDialogVisible = false
-                openExternalUrl(context, url)
-            },
-        )
-    }
+    val activeExternalUrl = controller.pendingExternalUrl.orEmpty()
+    ExternalLinkConfirmDialog(
+        visible = controller.externalLinkDialogVisible && activeExternalUrl.isNotBlank(),
+        url = activeExternalUrl,
+        dark = dark,
+        colors = colors,
+        material = dialogMaterial,
+        backdrop = windowBackdrop,
+        onDismiss = { controller.externalLinkDialogVisible = false },
+        onCopyUrl = {
+            copyPlainText(context, "caption_link", activeExternalUrl, resources.getString(R.string.detail_link_copied))
+            controller.externalLinkDialogVisible = false
+        },
+        onOpenUrl = {
+            controller.externalLinkDialogVisible = false
+            openExternalUrl(context, activeExternalUrl)
+        },
+    )
 
     VisibilityChoiceDialog(
         visible = controller.bookmarkVisibilityDialogVisible,
@@ -1529,6 +1682,36 @@ fun ArtworkDetailScaffold(
             if (current?.userId?.let { controller.followedAuthors[it] == true } == true) {
                 controller.toggleFollow()
             }
+        },
+    )
+
+    val sheetTag = tagSheetTarget.ifBlank { current?.tags?.firstOrNull().orEmpty() }
+    val sheetTranslations = remember(current?.tagTranslations, extraTagTranslations) {
+        current?.tagTranslations.orEmpty() + extraTagTranslations
+    }
+    TagDetailBottomSheet(
+        visible = tagSheetVisible,
+        tag = sheetTag,
+        initialTranslation = sheetTranslations[sheetTag],
+        api = api,
+        translation = translation,
+        translationConfig = settingsState.translationConfig,
+        favorited = settingsState.favoriteTags.any { it.trim().equals(sheetTag.trim(), ignoreCase = true) },
+        blocked = settingsState.blockedTags.any { it.trim().equals(sheetTag.trim(), ignoreCase = true) },
+        windowBackdrop = windowBackdrop,
+        onSearchTag = onSearchTag,
+        onToggleFavorite = { target ->
+            val nowFav = controller.toggleFavoriteTag(target)
+            Toast.makeText(
+                context,
+                resources.getString(if (nowFav) R.string.tag_favorite_added else R.string.tag_favorite_add),
+                Toast.LENGTH_SHORT,
+            ).show()
+        },
+        onToggleBlock = { target -> controller.toggleBlockedTag(target) },
+        onOpenExternalUrl = { url ->
+            controller.pendingExternalUrl = url
+            controller.externalLinkDialogVisible = true
         },
     )
 }
@@ -1976,6 +2159,16 @@ private fun AuthorOtherWorksRow(
     imageQuality: ImageQuality,
     dark: Boolean,
     colors: CouiPageColors,
+    hasNewer: Boolean = false,
+    hasOlder: Boolean = false,
+    loadingNewer: Boolean = false,
+    loadingOlder: Boolean = false,
+    newerError: Boolean = false,
+    olderError: Boolean = false,
+    prependTick: Int = 0,
+    lastPrependedCount: Int = 0,
+    onLoadNewer: () -> Unit = {},
+    onLoadOlder: () -> Unit = {},
     onOpenWork: (SearchItem) -> Unit,
 ) {
     val currentIndex = remember(items, currentId) { items.indexOfFirst { it.id == currentId } }
@@ -1983,13 +2176,46 @@ private fun AuthorOtherWorksRow(
         if (currentIndex < 0) 0 else (currentIndex - 1).coerceIn(0, (items.size - 3).coerceAtLeast(0))
     }
     val rowState = rememberLazyListState(initialFirstVisibleItemIndex = targetInitialIndex)
-    var centeredKey by remember(currentId) { mutableStateOf("") }
-    LaunchedEffect(currentId, items.size, targetInitialIndex) {
-        val keyStr = "$currentId:${items.size}:$targetInitialIndex"
-        if (items.isNotEmpty() && centeredKey != keyStr && !rowState.isScrollInProgress) {
-            centeredKey = keyStr
+    var hasAnchoredCurrent by remember(currentId) { mutableStateOf(false) }
+    LaunchedEffect(currentId, currentIndex, targetInitialIndex) {
+        if (!hasAnchoredCurrent && items.isNotEmpty() && currentIndex >= 0) {
+            hasAnchoredCurrent = true
             rowState.scrollToItem(targetInitialIndex)
         }
+    }
+    LaunchedEffect(prependTick) {
+        if (prependTick > 0 && lastPrependedCount > 0) {
+            val nextIdx = (rowState.firstVisibleItemIndex + lastPrependedCount)
+                .coerceIn(0, (items.size - 1).coerceAtLeast(0))
+            rowState.scrollToItem(nextIdx, rowState.firstVisibleItemScrollOffset)
+        }
+    }
+    val latestHasNewer by rememberUpdatedState(hasNewer)
+    val latestHasOlder by rememberUpdatedState(hasOlder)
+    val latestLoadingNewer by rememberUpdatedState(loadingNewer)
+    val latestLoadingOlder by rememberUpdatedState(loadingOlder)
+    val latestNewerError by rememberUpdatedState(newerError)
+    val latestOlderError by rememberUpdatedState(olderError)
+    val latestOnLoadNewer by rememberUpdatedState(onLoadNewer)
+    val latestOnLoadOlder by rememberUpdatedState(onLoadOlder)
+    LaunchedEffect(rowState, currentId) {
+        snapshotFlow {
+            val info = rowState.layoutInfo
+            val total = info.totalItemsCount
+            val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            Triple(first, last, total)
+        }
+            .distinctUntilChanged()
+            .collect { (first, last, total) ->
+                if (total <= 0) return@collect
+                if (latestHasOlder && !latestLoadingOlder && !latestOlderError && last >= total - 4) {
+                    latestOnLoadOlder()
+                }
+                if (hasAnchoredCurrent && latestHasNewer && !latestLoadingNewer && !latestNewerError && first <= 3) {
+                    latestOnLoadNewer()
+                }
+            }
     }
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -2000,6 +2226,17 @@ private fun AuthorOtherWorksRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(spacing),
         ) {
+            if (loadingNewer || newerError) {
+                item(key = "author-works-newer-edge") {
+                    AuthorWorkEdgeCard(
+                        width = cardWidth,
+                        colors = colors,
+                        loading = loadingNewer,
+                        error = newerError,
+                        onRetry = onLoadNewer,
+                    )
+                }
+            }
             items(items, key = { it.id }) { item ->
                 val isCurrent = item.id == currentId
                 val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType)
@@ -2112,6 +2349,50 @@ private fun AuthorOtherWorksRow(
                     )
                 }
             }
+            if (loadingOlder || olderError) {
+                item(key = "author-works-older-edge") {
+                    AuthorWorkEdgeCard(
+                        width = cardWidth,
+                        colors = colors,
+                        loading = loadingOlder,
+                        error = olderError,
+                        onRetry = onLoadOlder,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthorWorkEdgeCard(
+    width: Dp,
+    colors: CouiPageColors,
+    loading: Boolean,
+    error: Boolean,
+    onRetry: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .width(width)
+            .aspectRatio(1f)
+            .clip(OtherWorkCardShape)
+            .background(colors.card)
+            .then(if (error && !loading) Modifier.clickable(onClick = onRetry) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (loading) {
+            ArcLoadingSpinner(
+                color = colors.accent.copy(alpha = 0.85f),
+                size = 24.dp,
+                strokeWidth = 2.2.dp,
+            )
+        } else if (error) {
+            Text(
+                text = stringResource(R.string.action_retry),
+                kind = CouiTextKind.ItemSummary,
+                color = colors.accent,
+            )
         }
     }
 }

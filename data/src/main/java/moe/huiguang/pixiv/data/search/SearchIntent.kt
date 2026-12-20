@@ -49,12 +49,20 @@ object SearchIntentParser {
             lower.contains("illusts/") ||
             lower.contains("illust_id=") ||
             lower.startsWith("pid") ||
+            lower.startsWith("uid") ||
+            lower.startsWith("userid") ||
+            lower.startsWith("user id") ||
+            lower.startsWith("user_id") ||
             lower.startsWith("pixiv id") ||
             lower.startsWith("pixivid") ||
             lower.startsWith("novel/") ||
             lower.startsWith("users/") ||
             lower.startsWith("user/") ||
-            lower.startsWith("u/")
+            lower.startsWith("author/") ||
+            lower.contains("member.php") ||
+            lower.startsWith("u/") ||
+            text.startsWith("画师") ||
+            text.startsWith("作者")
 
         if (hasDirectHint) {
             val target = ExternalPixivLinkParser.parseUrl(text)

@@ -61,6 +61,7 @@ import com.itos.coui.button.Button as CouiButton
 import com.itos.coui.button.CouiButtonDefaults
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.effect.SpotlightPreset
 import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icon.Icon as CouiIcon
@@ -173,6 +174,26 @@ internal fun buildLocalSuggestions(
     if (committedTokens.isEmpty()) {
         val parsed = SearchIntentParser.parse(trimmed)
         if (parsed != null && parsed !is SearchIntent.Text) {
+            val isBareDigits = trimmed.all { it in '0'..'9' } && trimmed.length in 1..12
+            if (isBareDigits && parsed is SearchIntent.Direct && parsed.kind == SearchIntent.Kind.AUTO) {
+                return listOf(
+                    SearchSuggestion(
+                        text = trimmed,
+                        kind = SearchSuggestionKind.DIRECT,
+                        directIntent = SearchIntent.Direct(SearchIntent.Kind.ILLUST, parsed.id),
+                    ),
+                    SearchSuggestion(
+                        text = trimmed,
+                        kind = SearchSuggestionKind.DIRECT,
+                        directIntent = SearchIntent.Direct(SearchIntent.Kind.AUTHOR, parsed.id),
+                    ),
+                    SearchSuggestion(
+                        text = trimmed,
+                        kind = SearchSuggestionKind.DIRECT,
+                        directIntent = SearchIntent.Direct(SearchIntent.Kind.NOVEL, parsed.id),
+                    ),
+                )
+            }
             return listOf(
                 SearchSuggestion(
                     text = trimmed,
@@ -460,6 +481,7 @@ internal fun rememberSearchAutocompleteController(
     var remoteLoading by remember { mutableStateOf(false) }
 
     var authorState by remember { mutableStateOf<Pair<String, Pair<List<UserSearchItem>, Boolean>>>("" to (emptyList<UserSearchItem>() to false)) }
+    var directAuthorState by remember { mutableStateOf<Pair<String, UserSearchItem?>>("" to null) }
     var workState by remember { mutableStateOf<Pair<String, List<SearchItem>>>("" to emptyList()) }
     var keywordEntityLoading by remember { mutableStateOf(false) }
 
@@ -468,12 +490,41 @@ internal fun rememberSearchAutocompleteController(
     val resolvingCoverState = remember { mutableStateMapOf<String, Boolean>() }
 
     val tokenKey = if (enabled && includeTagSuggestions) target?.token.orEmpty() else ""
+    val directAuthorProbeId = if (enabled && committedTokens.isEmpty()) {
+        val parsed = SearchIntentParser.parse(draftInput.trim())
+        if (parsed is SearchIntent.Direct &&
+            (parsed.kind == SearchIntent.Kind.AUTO || parsed.kind == SearchIntent.Kind.AUTHOR)
+        ) {
+            parsed.id
+        } else {
+            ""
+        }
+    } else {
+        ""
+    }
     val keywordEntityKey = if (enabled && mode == SearchMode.KEYWORD && committedTokens.isEmpty()) {
         val trimmed = draftInput.trim()
         val parsed = SearchIntentParser.parse(trimmed)
         if (trimmed.isNotEmpty() && parsed is SearchIntent.Text) trimmed else ""
     } else {
         ""
+    }
+
+    // Live author probe when user types a numeric ID or explicit UID shorthand.
+    LaunchedEffect(directAuthorProbeId, settingsState.session?.userId) {
+        if (directAuthorProbeId.isEmpty()) return@LaunchedEffect
+        delay(250L)
+        val probed = runCatching { api.user(directAuthorProbeId) }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrNull()
+        directAuthorState = directAuthorProbeId to probed?.let { u ->
+            UserSearchItem(
+                userId = u.id,
+                userName = u.name,
+                avatarUrl = u.avatarUrl,
+                comment = u.comment,
+            )
+        }
     }
 
     // Remote tag autocomplete (and cover enrichment for top candidates).
@@ -651,12 +702,26 @@ internal fun rememberSearchAutocompleteController(
         )
     }
 
-    val (activeAuthors, activeAuthorsRequireLogin) = if (
+    val probedDirectAuthor = if (
+        directAuthorProbeId.isNotEmpty() && directAuthorState.first == directAuthorProbeId
+    ) {
+        directAuthorState.second
+    } else {
+        null
+    }
+    val (baseAuthors, activeAuthorsRequireLogin) = if (
         keywordEntityKey.isNotEmpty() && authorState.first == keywordEntityKey.lowercase()
     ) {
         authorState.second
     } else {
         emptyList<UserSearchItem>() to false
+    }
+    val activeAuthors = remember(probedDirectAuthor, baseAuthors) {
+        if (probedDirectAuthor != null) {
+            listOf(probedDirectAuthor) + baseAuthors.filterNot { it.userId == probedDirectAuthor.userId }
+        } else {
+            baseAuthors
+        }
     }
     val activeWorks = if (
         keywordEntityKey.isNotEmpty() && workState.first == keywordEntityKey.lowercase()
@@ -1115,7 +1180,6 @@ private fun MultiTagTokenStrip(
                     modifier = if (shareTags) Modifier.tagMotion(token.tag, editor = false) else Modifier,
                     backdrop = backdrop,
                     dark = dark,
-                    colors = colors,
                     onToggleExclude = { onToggleExclude(token.tag) },
                     onRemove = { onRemoveToken(token.tag) },
                 )
@@ -1193,13 +1257,14 @@ internal fun SearchPanelButton(
 }
 
 @Composable
-private fun EditableTagTokenChip(
+internal fun EditableTagTokenChip(
     token: SearchTagToken,
     tagScope: Boolean,
     modifier: Modifier,
     backdrop: CouiBackdrop,
     dark: Boolean,
-    colors: CouiPageColors,
+    armed: Boolean = false,
+    enabled: Boolean = true,
     onToggleExclude: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -1208,6 +1273,7 @@ private fun EditableTagTokenChip(
     val excludedTint = if (dark) Color(0xFFE67E22) else Color(0xFFD96B1B)
     val fill by animateColorAsState(
         targetValue = when {
+            armed -> CouiDialogDefaults.colors(dark).destructive
             token.anyOf -> AnyTagColor
             token.excluded -> excludedTint
             else -> accentColor
@@ -1226,7 +1292,9 @@ private fun EditableTagTokenChip(
         colored = fill,
         chipTabShadow = false,
         cancelSpotlightOnScroll = true,
+        interactive = enabled,
         onClick = {
+            if (!enabled) return@GlowSurface
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onToggleExclude()
         },
@@ -1248,6 +1316,7 @@ private fun EditableTagTokenChip(
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
             val removeSource = remember { MutableInteractionSource() }
             Box(
@@ -1257,6 +1326,7 @@ private fun EditableTagTokenChip(
                     .clickable(
                         interactionSource = removeSource,
                         indication = null,
+                        enabled = enabled,
                         role = Role.Button,
                     ) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

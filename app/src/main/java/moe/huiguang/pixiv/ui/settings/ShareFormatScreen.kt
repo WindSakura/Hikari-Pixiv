@@ -32,10 +32,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -105,7 +105,14 @@ private val AUTHOR_VARIABLES = listOf(
     ShareVariableOption(R.string.share_var_author_url, "{url}"),
 )
 
-/** Secondary settings page for customizing work & author share/copy text formats. */
+private val TAG_VARIABLES = listOf(
+    ShareVariableOption(R.string.share_var_tag, "{tag}"),
+    ShareVariableOption(R.string.share_var_translation, "{translation}"),
+    ShareVariableOption(R.string.share_var_count, "{count}"),
+    ShareVariableOption(R.string.share_var_tag_url, "{url}"),
+    ShareVariableOption(R.string.share_var_pixpedia_url, "{pixpedia_url}"),
+)
+
 @Composable
 fun ShareFormatScreen(
     settings: SettingsStore,
@@ -129,20 +136,10 @@ fun ShareFormatScreen(
     val defaultWork = stringResource(R.string.share_format_default_work)
     val defaultAuthor = stringResource(R.string.share_format_default_author)
 
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    val pagerState = rememberPagerState(initialPage = tab, pageCount = { 2 })
+    val pagerState = rememberPagerState(pageCount = { 3 })
+    val scope = rememberCoroutineScope()
+    val tab = pagerState.targetPage
     var confirmReset by remember { mutableStateOf(false) }
-
-    LaunchedEffect(tab) {
-        if (pagerState.currentPage != tab && pagerState.targetPage != tab) {
-            pagerState.animateScrollToPage(tab)
-        }
-    }
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .distinctUntilChanged()
-            .collect { page -> if (tab != page) tab = page }
-    }
 
     val initialWork = remember { state.workShareFormat.ifBlank { defaultWork } }
     val initialAuthor = remember { state.authorShareFormat.ifBlank { defaultAuthor } }
@@ -182,7 +179,13 @@ fun ShareFormatScreen(
                 }
             }
     }
-    val focusRequesters = remember { List(2) { FocusRequester() } }
+    val tagState = rememberTextFieldState(initialText = state.tagShareFormat.ifBlank { ShareFormatter.DEFAULT_TAG_TEMPLATE })
+    LaunchedEffect(tagState) {
+        snapshotFlow { tagState.text.toString() }.drop(1).collect { text ->
+            settings.setTagShareFormat(if (text == ShareFormatter.DEFAULT_TAG_TEMPLATE) "" else text)
+        }
+    }
+    val focusRequesters = remember { List(3) { FocusRequester() } }
     val imeInsets = rememberCouiImeInsets()
 
     Box(
@@ -207,12 +210,11 @@ fun ShareFormatScreen(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
             ) { pageIndex ->
-                val isWork = pageIndex == 0
                 val pageScroll = rememberScrollState()
                 val pageOverscroll = rememberCouiOverscrollEffect()
-                val pageState = if (isWork) workState else authorState
-                val variables = if (isWork) WORK_VARIABLES else AUTHOR_VARIABLES
-                val previewText = if (isWork) {
+                val pageState = listOf(workState, authorState, tagState)[pageIndex]
+                val variables = listOf(WORK_VARIABLES, AUTHOR_VARIABLES, TAG_VARIABLES)[pageIndex]
+                val previewText = if (pageIndex == 0) {
                     ShareFormatter.formatWork(
                         template = workState.text.toString(),
                         title = ShareFormatter.SAMPLE_TITLE,
@@ -223,7 +225,7 @@ fun ShareFormatScreen(
                         tags = ShareFormatter.SAMPLE_TAGS,
                         fallbackTemplate = "",
                     )
-                } else {
+                } else if (pageIndex == 1) {
                     ShareFormatter.formatAuthor(
                         template = authorState.text.toString(),
                         userName = ShareFormatter.SAMPLE_USER_NAME,
@@ -231,6 +233,8 @@ fun ShareFormatScreen(
                         url = ShareFormatter.SAMPLE_AUTHOR_URL,
                         fallbackTemplate = "",
                     )
+                } else {
+                    ShareFormatter.formatTag(tagState.text.toString(), "夕焼け", stringResource(R.string.share_tag_sample), 1234)
                 }
 
                 fun insertPageVariable(token: String) {
@@ -344,7 +348,11 @@ fun ShareFormatScreen(
             dark = effectDark,
             backgroundColor = colors.background,
             selectedTab = tab,
-            onSelectTab = { tab = it },
+            onSelectTab = { target ->
+                // A drag can interrupt the previous animation after currentPage has rounded
+                // to the new target. Always finish the remaining fractional offset.
+                scope.launch { pagerState.animateScrollToPage(target) }
+            },
             onBack = onBack,
             onRequestReset = { confirmReset = true },
         )
@@ -357,7 +365,11 @@ fun ShareFormatScreen(
         onDismissRequest = { confirmReset = false },
         title = stringResource(R.string.share_format_reset_title),
         message = stringResource(
-            if (tab == 0) R.string.share_format_reset_work_message else R.string.share_format_reset_author_message,
+            when (tab) {
+                0 -> R.string.share_format_reset_work_message
+                1 -> R.string.share_format_reset_author_message
+                else -> R.string.share_format_reset_tag_message
+            },
         ),
         material = dialogMaterial,
         backdrop = windowBackdrop,
@@ -370,12 +382,15 @@ fun ShareFormatScreen(
                     }
                     settings.resetWorkShareFormat()
                     workState.setTextAndPlaceCursorAtEnd(defaultWork)
-                } else {
+                } else if (tab == 1) {
                     if (authorState.text.toString() != defaultAuthor) {
                         ignoreAuthorSyncText = defaultAuthor
                     }
                     settings.resetAuthorShareFormat()
                     authorState.setTextAndPlaceCursorAtEnd(defaultAuthor)
+                } else {
+                    settings.setTagShareFormat("")
+                    tagState.setTextAndPlaceCursorAtEnd(ShareFormatter.DEFAULT_TAG_TEMPLATE)
                 }
                 confirmReset = false
                 Toast.makeText(context, resources.getString(R.string.share_format_reset_done), Toast.LENGTH_SHORT).show()
@@ -449,6 +464,7 @@ private fun ShareFormatTopBar(
                     labels = listOf(
                         stringResource(R.string.share_format_tab_work),
                         stringResource(R.string.share_format_tab_author),
+                    stringResource(R.string.share_format_tab_tag),
                     ),
                     selectedIndex = selectedTab,
                     onSelected = onSelectTab,

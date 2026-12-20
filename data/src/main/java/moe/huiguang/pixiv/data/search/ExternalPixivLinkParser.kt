@@ -53,6 +53,8 @@ object ExternalPixivLinkParser {
     private val NUMERIC_ID_REGEX = Regex("^\\d{1,12}$")
     private val PID_EXPLICIT_REGEX =
         Regex("^(?:pid|pixiv\\s*id)\\s*[:：#]?\\s*(\\d{1,12})$", RegexOption.IGNORE_CASE)
+    private val UID_EXPLICIT_REGEX =
+        Regex("^(?:uid|user\\s*id|user_id|userid|画师|作者)\\s*[:：=#]?\\s*(\\d{1,12})$", RegexOption.IGNORE_CASE)
 
     private val URL_CANDIDATE_REGEX = Regex(
         """(?:https?://[^\s<>"'\]\[){}\u3000-\u303F\uFF01-\uFF60\uFFE0-\uFFEF]+|(?<![\w./@])(?:www\.|touch\.)?(?:pixiv\.net|pixiv\.me|pixivision\.net)/[^\s<>"'\]\[){}\u3000-\u303F\uFF01-\uFF60\uFFE0-\uFFEF]+)""",
@@ -60,7 +62,7 @@ object ExternalPixivLinkParser {
     )
 
     private val SHORTHAND_REGEX = Regex(
-        """(?:^|[\s:：(（「【\[、])(?:(?:www\.)?pixiv\.)?(artworks|illusts|i|novel/series|novel|users|u)/(\d{1,12})(?=$|[\s.,;:!?)）」】\]/#?。，；：！？、』》])""",
+        """(?:^|[\s:：(（「【\[、])(?:(?:www\.)?pixiv\.)?(artworks|illusts|i|novel/series|novel|users|user|u|author)/(\d{1,12})(?=$|[\s.,;:!?)）」】\]/#?。，；：！？、』》])""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -169,7 +171,7 @@ object ExternalPixivLinkParser {
                 "artworks", "illusts", "i" -> return ExternalPixivTarget.Work("illust", id)
                 "novel" -> return ExternalPixivTarget.Work("novel", id)
                 "novel/series" -> return ExternalPixivTarget.NovelSeries(id)
-                "users", "u" -> return ExternalPixivTarget.User(id)
+                "users", "user", "u", "author" -> return ExternalPixivTarget.User(id)
             }
         }
 
@@ -184,6 +186,9 @@ object ExternalPixivLinkParser {
         }
         PID_EXPLICIT_REGEX.matchEntire(text)?.let { match ->
             return ExternalPixivTarget.Work("illust", match.groupValues[1])
+        }
+        UID_EXPLICIT_REGEX.matchEntire(text)?.let { match ->
+            return ExternalPixivTarget.User(match.groupValues[1])
         }
 
         return null

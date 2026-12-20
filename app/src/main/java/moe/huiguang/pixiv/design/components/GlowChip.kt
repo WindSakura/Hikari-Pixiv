@@ -13,6 +13,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +55,7 @@ fun GlowChip(
     staticSurface: Boolean = true,
     colored: Color? = null,
     textColor: Color? = null,
+    supportingText: String? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
@@ -87,7 +91,15 @@ fun GlowChip(
         staticSurface = staticSurface,
     ) {
         BasicText(
-            text = text,
+            text = buildAnnotatedString {
+                append(text)
+                if (!supportingText.isNullOrBlank()) {
+                    withStyle(SpanStyle(color = colors.summary, fontSize = 12.sp, fontWeight = FontWeight.Normal)) {
+                        append(" · ")
+                        append(supportingText)
+                    }
+                }
+            },
             style = TextStyle(
                 color = animatedTextColor,
                 fontSize = 14.sp,

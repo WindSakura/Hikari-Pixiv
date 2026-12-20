@@ -2,9 +2,7 @@
 
 package moe.huiguang.pixiv.ui.search
 
-import moe.huiguang.pixiv.design.components.placeChrome
-import moe.huiguang.pixiv.design.components.motionBar
-import moe.huiguang.pixiv.design.components.BarRole
+import android.content.Intent
 import moe.huiguang.pixiv.design.components.movingHeader
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -13,13 +11,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
@@ -65,6 +59,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
@@ -80,11 +75,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -143,11 +138,16 @@ import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.model.SearchRatingFilter
 import moe.huiguang.pixiv.data.model.SearchSortOrder
+import moe.huiguang.pixiv.data.model.TagEncyclopediaKind
 import moe.huiguang.pixiv.data.model.TagMetadata
 import moe.huiguang.pixiv.data.model.UserSearchItem
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.TranslationConfig
+import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.repo.EngagementRepository
 import moe.huiguang.pixiv.data.search.MultiTagQuery
+import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.search.SearchIntent
 import moe.huiguang.pixiv.data.search.SearchIntentParser
 import moe.huiguang.pixiv.data.store.ContentFilter
@@ -172,6 +172,7 @@ import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.TabActionBar
 import moe.huiguang.pixiv.design.components.UserCard
+import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.design.components.WaterfallSkeleton
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.design.components.listMaxDecodeSizePx
@@ -182,9 +183,15 @@ import moe.huiguang.pixiv.design.components.waterfallMaxDecodeSizePx
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.nav.Route
 import moe.huiguang.pixiv.nav.toRoute
+import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
+import moe.huiguang.pixiv.ui.common.TranslationPillButton
+import moe.huiguang.pixiv.ui.common.openExternalUrl
+import moe.huiguang.pixiv.ui.common.rememberInlineTranslation
 import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
 import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
 import moe.huiguang.pixiv.ui.common.toggleBlockedTagWithToast
+import com.itos.coui.menu.rememberCouiWindowBackdrop
+import com.itos.coui.dialog.CouiDialogDefaults
 
 private const val MAX_AUTO_LOAD_EMPTY_WAVES = 2
 private const val MAX_IDLE_AUTO_FILL_WAVES = 1
@@ -208,6 +215,7 @@ fun SearchResultsScreen(
     cache: SearchResultsCache,
     settings: SettingsStore,
     engagement: EngagementRepository? = null,
+    translation: TranslationService? = null,
     onBack: () -> Unit,
     onOpenWork: (SearchItem) -> Unit,
     onOpenAuthor: (String) -> Unit,
@@ -310,17 +318,11 @@ fun SearchResultsScreen(
         settingsState = settingsState,
         relatedWorks = uiState.streams[vm.slotForTab(activeFilter) ?: SearchStreamSlot.ILLUST]?.items.orEmpty(),
     )
-    val hasAutocompleteContent = autocomplete.suggestions.isNotEmpty() ||
-        autocomplete.remoteLoading ||
-        autocomplete.keywordEntityLoading ||
-        autocomplete.authorSuggestions.isNotEmpty() ||
-        autocomplete.authorsRequireLogin ||
-        autocomplete.workSuggestions.isNotEmpty()
     val closeInlineSearch = {
         searchExpanded = false
         searchFocusPending = false
         inlineSearchModeOverride = null
-        tokenizedState.initFromExisting(activeQuery, activeMode)
+        // Keep the outgoing selection intact. editQuery restores the saved query on re-entry.
         keyboard?.hide()
         focusManager.clearFocus(force = true)
         Unit
@@ -661,23 +663,14 @@ fun SearchResultsScreen(
 
     val backdrop = rememberCouiBackdrop()
     val surfaceBackdrop = rememberCouiBackdrop()
+    val windowBackdrop = rememberCouiWindowBackdrop()
     val effectDark = isDarkBackdrop(colors.background)
+    var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
+    var externalLinkDialogVisible by remember { mutableStateOf(false) }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listTopPadding = statusTop + 64.dp + 4.dp
     val listBottomPadding = navBottom + if (!isLandscapeSplit) 96.dp else 24.dp
-    val showFloatingTray = searchExpanded && committedTokens.isNotEmpty()
-    var floatingTrayHeightPx by remember { mutableIntStateOf(0) }
-    val targetTrayExtraDp = if (showFloatingTray && floatingTrayHeightPx > 0) {
-        with(density) { floatingTrayHeightPx.toDp() } + 8.dp
-    } else {
-        0.dp
-    }
-    val trayExtraDp by animateDpAsState(
-        targetValue = targetTrayExtraDp,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
-        label = "resultsFloatingTagTrayPadding",
-    )
     val hasActiveNarrowFilters = sortOrder != SearchSortOrder.NEWEST ||
         ratingFilter != SearchRatingFilter.ALL ||
         dateRange != SearchDateRange.ALL ||
@@ -878,9 +871,41 @@ fun SearchResultsScreen(
                                         blocked = isTagBlocked,
                                         backdrop = surfaceBackdrop,
                                         dark = dark,
+                                        style = settingsState.tagHeaderStyle,
                                         listQuality = settingsState.listQuality,
+                                        translation = translation,
+                                        translationConfig = settingsState.translationConfig,
                                         onToggleFavorite = { handleTagPreferenceMenuAction(30) },
                                         onUnblock = { handleTagPreferenceMenuAction(31) },
+                                        onSelectTag = { nextTag -> updateTags(nextTag, SearchMode.TAG) },
+                                        onAddRelatedTag = { related ->
+                                            val combined = MultiTagQuery.appendTag(activeQuery, related)
+                                            if (!combined.equals(activeQuery, ignoreCase = true)) updateTags(combined)
+                                        },
+                                        onShareTag = { translation ->
+                                            val meta = tagMetadata?.takeIf { it.tag.equals(activeQuery, ignoreCase = true) }
+                                            val text = ShareFormatter.formatTag(
+                                                settingsState.tagShareFormat, activeQuery, translation,
+                                                meta?.totalWorks, meta?.pixpediaUrl,
+                                            )
+                                            val send = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, text)
+                                            }
+                                            context.startActivity(Intent.createChooser(send, resources.getString(R.string.tag_share)))
+                                        },
+                                        onOpenDetails = { target ->
+                                            pendingExternalUrl = tagMetadata
+                                                ?.takeIf { it.tag.equals(target, ignoreCase = true) }
+                                                ?.pixpediaUrl?.takeIf { it.isNotBlank() }
+                                                ?: "https://dic.pixiv.net/a/${android.net.Uri.encode(target)}"
+                                            externalLinkDialogVisible = true
+                                        },
+                                        onPreviewCover = { url ->
+                                            if (url.isNotBlank()) {
+                                                onOpenRoute(Route.MediaPreview(url, "tag_cover"))
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -892,14 +917,27 @@ fun SearchResultsScreen(
 
             AnimatedVisibility(
                 visible = searchExpanded,
-                enter = fadeIn(tween(200)),
-                exit = fadeOut(tween(150)),
+                enter = fadeIn(tween(240)),
+                exit = fadeOut(tween(260)),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                // Autocomplete clears on close. Preserve the last layout until the return flight
+                // finishes so a shorter column cannot clamp the scroll offset mid-transition.
+                var lastSuggestions by remember { mutableStateOf(autocomplete) }
+                if (searchExpanded) SideEffect { lastSuggestions = autocomplete }
+                val suggestions = if (searchExpanded) autocomplete else lastSuggestions
+                val exiting = if (searchExpanded) Modifier else Modifier
+                    .clearAndSetSemantics {}
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                        }
+                    }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(colors.background)
+                        .then(exiting)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -909,79 +947,103 @@ fun SearchResultsScreen(
                         },
                 ) {
                     Column(
-                        Modifier.fillMaxSize().animateEnterExit(
-                            enter = slideInVertically(tween(220)) { with(density) { 12.dp.roundToPx() } },
-                            exit = slideOutVertically(tween(150)) { with(density) { 8.dp.roundToPx() } },
-                        ),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(rememberCouiImeInsets())
+                            .couiVerticalScroll(rememberScrollState(), enabled = searchExpanded)
+                            .padding(
+                                top = listTopPadding + 4.dp,
+                                bottom = navBottom + 24.dp,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Spacer(Modifier.height(listTopPadding + trayExtraDp))
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .clipToBounds(),
+                        if (committedTokens.isNotEmpty()) {
+                            // Match the card's outer gutter and width so each chip stays on its row.
+                            SelectedTagSection(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                maxWidth = AdaptiveTokens.TagHeaderMaxWidth,
+                                state = tokenizedState,
+                                active = searchExpanded,
+                                backdrop = surfaceBackdrop,
+                                dark = effectDark,
+                            )
+                        }
+                        if (suggestions.suggestions.isNotEmpty() || suggestions.remoteLoading ||
+                            suggestions.keywordEntityLoading || suggestions.authorSuggestions.isNotEmpty() ||
+                            suggestions.authorsRequireLogin || suggestions.workSuggestions.isNotEmpty()
                         ) {
-                            Column(
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .couiVerticalScroll(rememberScrollState())
-                                    .windowInsetsPadding(rememberCouiImeInsets())
-                                    .padding(
-                                        top = 6.dp,
-                                        bottom = navBottom + 24.dp,
+                                    .fillMaxWidth()
+                                    .animateEnterExit(
+                                        enter = slideInVertically(tween(220)) { with(density) { 12.dp.roundToPx() } } + fadeIn(tween(180)),
+                                        exit = slideOutVertically(tween(180)) { with(density) { 8.dp.roundToPx() } } + fadeOut(tween(150)),
                                     ),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                if (hasAutocompleteContent) {
-                                    SearchAutocompleteColumnContent(
-                                        state = autocomplete,
-                                        backdrop = surfaceBackdrop,
-                                        contentFilter = contentFilter,
-                                        listQuality = settingsState.listQuality,
-                                        dark = dark,
-                                        colors = colors,
-                                        onSelectSuggestion = { suggestion ->
-                                            when {
-                                                suggestion.kind == SearchSuggestionKind.DIRECT -> {
-                                                    submitInlineSearch(suggestion.text)
-                                                }
-                                                committedTokens.isNotEmpty() -> {
-                                                    val combined = MultiTagQuery.combineQuery(committedTokens, suggestion.text)
-                                                    if (combined.isNotEmpty()) {
-                                                        submitInlineSearch(combined, SearchMode.TAG)
+                                SearchAutocompleteColumnContent(
+                                    state = suggestions,
+                                    backdrop = surfaceBackdrop,
+                                    contentFilter = contentFilter,
+                                    listQuality = settingsState.listQuality,
+                                    dark = dark,
+                                    colors = colors,
+                                    onSelectSuggestion = { suggestion ->
+                                        when {
+                                            suggestion.kind == SearchSuggestionKind.DIRECT -> {
+                                                when (val direct = suggestion.directIntent) {
+                                                    is SearchIntent.Direct -> when (direct.kind) {
+                                                        SearchIntent.Kind.AUTHOR -> {
+                                                            closeInlineSearch()
+                                                            onOpenAuthor(direct.id)
+                                                        }
+                                                        SearchIntent.Kind.NOVEL -> {
+                                                            closeInlineSearch()
+                                                            onOpenRoute(Route.Detail("novel", direct.id))
+                                                        }
+                                                        else -> {
+                                                            closeInlineSearch()
+                                                            onOpenRoute(Route.Detail("illust", direct.id))
+                                                        }
                                                     }
-                                                }
-                                                else -> {
-                                                    val targetMode = when (suggestion.kind) {
-                                                        SearchSuggestionKind.HISTORY -> suggestion.historyMode ?: activeMode
-                                                        SearchSuggestionKind.FAVORITE,
-                                                        SearchSuggestionKind.TRENDING,
-                                                        SearchSuggestionKind.REMOTE -> SearchMode.TAG
-                                                        SearchSuggestionKind.DIRECT -> activeMode
-                                                    }
-                                                    submitInlineSearch(suggestion.text, targetMode)
+                                                    else -> submitInlineSearch(suggestion.text)
                                                 }
                                             }
-                                        },
-                                        onAppendSuggestion = { suggestion ->
-                                            inlineSearchModeOverride = SearchMode.TAG
-                                            tokenizedState.appendBubble(suggestion.text)
-                                            searchFocusPending = true
-                                        },
-                                        onOpenAuthor = { uid ->
-                                            closeInlineSearch()
-                                            onOpenAuthor(uid)
-                                        },
-                                        onOpenWork = { item ->
-                                            closeInlineSearch()
-                                            onOpenWork(item)
-                                        },
-                                        onLogin = {
-                                            closeInlineSearch()
-                                            onLogin()
-                                        },
-                                    )
-                                }
+                                            committedTokens.isNotEmpty() -> {
+                                                val combined = MultiTagQuery.combineQuery(committedTokens, suggestion.text)
+                                                if (combined.isNotEmpty()) {
+                                                    submitInlineSearch(combined, SearchMode.TAG)
+                                                }
+                                            }
+                                            else -> {
+                                                val targetMode = when (suggestion.kind) {
+                                                    SearchSuggestionKind.HISTORY -> suggestion.historyMode ?: activeMode
+                                                    SearchSuggestionKind.FAVORITE,
+                                                    SearchSuggestionKind.TRENDING,
+                                                    SearchSuggestionKind.REMOTE -> SearchMode.TAG
+                                                    SearchSuggestionKind.DIRECT -> activeMode
+                                                }
+                                                submitInlineSearch(suggestion.text, targetMode)
+                                            }
+                                        }
+                                    },
+                                    onAppendSuggestion = { suggestion ->
+                                        inlineSearchModeOverride = SearchMode.TAG
+                                        tokenizedState.appendBubble(suggestion.text)
+                                        searchFocusPending = true
+                                    },
+                                    onOpenAuthor = { uid ->
+                                        closeInlineSearch()
+                                        onOpenAuthor(uid)
+                                    },
+                                    onOpenWork = { item ->
+                                        closeInlineSearch()
+                                        onOpenWork(item)
+                                    },
+                                    onLogin = {
+                                        closeInlineSearch()
+                                        onLogin()
+                                    },
+                                )
                             }
                         }
                     }
@@ -1197,33 +1259,6 @@ fun SearchResultsScreen(
             }
         }
 
-        AnimatedVisibility(
-            visible = showFloatingTray,
-            enter = expandVertically(
-                expandFrom = Alignment.Top,
-                clip = false,
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
-            ) + fadeIn(tween(180)),
-            exit = shrinkVertically(
-                shrinkTowards = Alignment.Top,
-                clip = false,
-                animationSpec = spring(dampingRatio = 0.9f, stiffness = 500f),
-            ) + fadeOut(tween(140)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .placeChrome(top = true)
-                .padding(top = listTopPadding),
-        ) {
-            FloatingMultiTagBubbleBar(
-                state = tokenizedState,
-                active = showFloatingTray,
-                backdrop = backdrop,
-                dark = effectDark,
-                modifier = Modifier.motionBar(top = true, role = BarRole.Surface)
-                    .onSizeChanged { floatingTrayHeightPx = it.height },
-            )
-        }
-
         TopAppBarSurface(
             modifier = Modifier.movingHeader()
                 .align(Alignment.TopCenter)
@@ -1346,6 +1381,30 @@ fun SearchResultsScreen(
             }
         }
     }
+
+    val activeExternalUrl = pendingExternalUrl.orEmpty()
+    ExternalLinkConfirmDialog(
+        visible = externalLinkDialogVisible && activeExternalUrl.isNotBlank(),
+        url = activeExternalUrl,
+        dark = dark,
+        colors = colors,
+        material = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null,
+        backdrop = windowBackdrop,
+        onDismiss = { externalLinkDialogVisible = false },
+        onCopyUrl = {
+            moe.huiguang.pixiv.ui.common.copyPlainText(
+                context,
+                "pixpedia_link",
+                activeExternalUrl,
+                resources.getString(R.string.detail_link_copied),
+            )
+            externalLinkDialogVisible = false
+        },
+        onOpenUrl = {
+            externalLinkDialogVisible = false
+            openExternalUrl(context, activeExternalUrl)
+        },
+    )
 }
 
 private data class TagMotion(val scope: SharedTransitionScope, val expanded: Boolean)
@@ -1375,6 +1434,7 @@ internal fun Modifier.tagMotion(tag: String, editor: Boolean, active: Boolean = 
             sharedContentState = rememberSharedContentState(tag.lowercase()),
             visible = active && editor == motion.expanded,
             boundsTransform = { _, _ -> tween(240) },
+            renderInOverlayDuringTransition = true,
         ).skipToLookaheadSize()
     }
 }
@@ -1911,127 +1971,3 @@ private fun AuthorResultsList(
     }
 }
 
-@Composable
-private fun TagHeaderCard(
-    tag: String,
-    coverUrl: String,
-    metadata: TagMetadata?,
-    metadataLoading: Boolean,
-    favorited: Boolean,
-    blocked: Boolean,
-    backdrop: CouiBackdrop,
-    dark: Boolean,
-    listQuality: ImageQuality = ImageQuality.MEDIUM,
-    onToggleFavorite: () -> Unit,
-    onUnblock: () -> Unit,
-) {
-    val colors = CouiPageDefaults.themeColors()
-    val englishName = metadata?.englishName?.trim()?.takeIf { it.isNotEmpty() }
-    val countText = when {
-        metadata != null -> stringResource(
-            R.string.tag_header_works_count,
-            NumberFormat.getIntegerInstance().format(metadata.totalWorks),
-        )
-        metadataLoading -> stringResource(R.string.tag_header_works_loading)
-        else -> stringResource(R.string.tag_header_works_unavailable)
-    }
-
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            modifier = Modifier
-                .widthIn(max = AdaptiveTokens.TagHeaderMaxWidth)
-                .fillMaxWidth()
-                .clip(TagCardShape)
-                .background(colors.card)
-                .padding(TagCardPadding),
-            verticalAlignment = Alignment.Top,
-        ) {
-            if (coverUrl.isBlank()) {
-                Box(
-                    Modifier
-                        .size(108.dp)
-                        .clip(TagCoverShape)
-                        .background(colors.background),
-                )
-            } else {
-                val resolvedCoverUrl = remember(coverUrl, listQuality) {
-                    resolveListThumbUrl(coverUrl, listQuality)
-                }
-                RetryableImage(
-                    url = resolvedCoverUrl,
-                    contentDescription = tag,
-                    contentScale = ContentScale.Crop,
-                    allowRgb565 = listQuality != ImageQuality.ORIGINAL,
-                    maxDecodeSizePx = listMaxDecodeSizePx(listQuality),
-                    showLoadingSpinner = true,
-                    spinnerColor = colors.accent.copy(alpha = 0.85f),
-                    spinnerSize = 24.dp,
-                    modifier = Modifier
-                        .size(108.dp)
-                        .clip(TagCoverShape)
-                        .background(colors.background),
-                )
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 108.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(Modifier.fillMaxWidth()) {
-                    Text(
-                        text = tag,
-                        kind = CouiTextKind.ItemTitle,
-                        color = colors.title,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (englishName != null) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = englishName,
-                            kind = CouiTextKind.ItemSummary,
-                            color = colors.summary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = countText,
-                        kind = CouiTextKind.ItemSummary,
-                        color = colors.summary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                val blockedActionColor = if (blocked) {
-                    if (dark) Color(0xFFE67E22) else Color(0xFFD96B1B)
-                } else {
-                    null
-                }
-                GlowChip(
-                    text = stringResource(
-                        when {
-                            blocked -> R.string.content_badge_blocked
-                            favorited -> R.string.tag_favorite_added
-                            else -> R.string.tag_favorite_add
-                        },
-                    ),
-                    selected = !blocked && favorited,
-                    whiteMaterial = !blocked && !favorited,
-                    colored = blockedActionColor,
-                    onClick = if (blocked) onUnblock else onToggleFavorite,
-                    backdrop = backdrop,
-                    dark = dark,
-                    modifier = Modifier.align(Alignment.End),
-                )
-            }
-        }
-    }
-}

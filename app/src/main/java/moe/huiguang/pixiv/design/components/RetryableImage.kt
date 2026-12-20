@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
@@ -65,6 +66,7 @@ fun RetryableImage(
     onReadyChanged: ((Boolean) -> Unit)? = null,
     onIntrinsicAspectRatio: ((Float) -> Unit)? = null,
     loadingPreview: Painter? = null,
+    filterQuality: FilterQuality = FilterQuality.Low,
     onCacheKey: ((MemoryCache.Key?) -> Unit)? = null,
 ) {
     if (url == LOCAL_APP_ICON_URI) {
@@ -121,6 +123,7 @@ fun RetryableImage(
         model = request,
         placeholder = loadingPreview ?: placeholderPainter,
         contentScale = contentScale,
+        filterQuality = filterQuality,
         onLoading = {
             onCacheKey?.invoke(null)
             onReadyChanged?.invoke(false)

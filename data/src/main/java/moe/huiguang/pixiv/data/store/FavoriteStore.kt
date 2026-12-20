@@ -52,6 +52,18 @@ class FavoriteStore(private val store: KeyValueStore) {
         _followedSeries.value = next
     }
 
+    fun replaceFollowedSeries(ids: Set<String>) {
+        val cleaned = ids.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        saveStringSet(KEY_FOLLOWED_SERIES, cleaned)
+        _followedSeries.value = cleaned
+    }
+
+    fun mergeFollowedSeries(ids: Set<String>) {
+        val cleaned = ids.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (cleaned.isEmpty()) return
+        replaceFollowedSeries(_followedSeries.value + cleaned)
+    }
+
     /** @return `true` when the author ended up followed. */
     fun toggleFollow(authorId: String): Boolean {
         if (authorId.isEmpty()) return false

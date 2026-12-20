@@ -31,10 +31,16 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.CouiDialogPlacement
+import com.itos.coui.dialog.CouiSingleChoiceItem
+import com.itos.coui.dialog.SingleChoiceDialog
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import kotlinx.coroutines.delay
@@ -46,7 +52,10 @@ import moe.huiguang.pixiv.data.media.DownloadTaskStatus
 import moe.huiguang.pixiv.data.media.DownloadWorkRequest
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.store.SettingsStore
+import moe.huiguang.pixiv.data.store.TagHeaderStyle
+import moe.huiguang.pixiv.design.WindowWidthTier
 import moe.huiguang.pixiv.design.components.NextChevron
+import moe.huiguang.pixiv.design.rememberWindowWidthTier
 import moe.huiguang.pixiv.nav.Route
 import moe.huiguang.pixiv.notifications.GroupedWorkSummaryItem
 import moe.huiguang.pixiv.notifications.HikariNotificationManager
@@ -96,6 +105,9 @@ fun DeveloperOptionsScreen(
 
     var notifGranted by remember { mutableStateOf(notifications.canPostNotifications()) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var tagHeaderDialogVisible by rememberSaveable { mutableStateOf(false) }
+    val windowBackdrop = rememberCouiWindowBackdrop()
+    val isLargeScreen = rememberWindowWidthTier() != WindowWidthTier.Compact
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -417,6 +429,33 @@ fun DeveloperOptionsScreen(
             }
         }
 
+        Group(title = stringResource(R.string.dev_group_ui_styles)) {
+            val currentStyleLabel = stringResource(
+                when (state.tagHeaderStyle) {
+                    TagHeaderStyle.MAGAZINE_HERO -> R.string.dev_tag_header_style_magazine
+                    TagHeaderStyle.COMPACT_PIXPEDIA -> R.string.dev_tag_header_style_compact
+                    TagHeaderStyle.CLASSIC_NO_PIXPEDIA -> R.string.dev_tag_header_style_classic
+                },
+            )
+            Item(
+                onClick = { tagHeaderDialogVisible = true },
+                trailing = { NextChevron() },
+                summary = {
+                    Text(
+                        text = currentStyleLabel,
+                        kind = CouiTextKind.ItemSummary,
+                        color = colors.summary,
+                    )
+                },
+            ) {
+                Text(
+                    text = stringResource(R.string.dev_tag_header_style_title),
+                    kind = CouiTextKind.ItemTitle,
+                    color = colors.title,
+                )
+            }
+        }
+
         Group(title = stringResource(R.string.dev_group_simulation)) {
             DEV_MOCK_PAGES.forEachIndexed { index, spec ->
                 if (index > 0) Divider()
@@ -458,4 +497,40 @@ fun DeveloperOptionsScreen(
             }
         }
     }
+
+    val styleChoices = listOf(
+        CouiSingleChoiceItem(
+            value = TagHeaderStyle.MAGAZINE_HERO,
+            text = stringResource(R.string.dev_tag_header_style_magazine),
+        ),
+        CouiSingleChoiceItem(
+            value = TagHeaderStyle.COMPACT_PIXPEDIA,
+            text = stringResource(R.string.dev_tag_header_style_compact),
+        ),
+        CouiSingleChoiceItem(
+            value = TagHeaderStyle.CLASSIC_NO_PIXPEDIA,
+            text = stringResource(R.string.dev_tag_header_style_classic),
+        ),
+    )
+    SingleChoiceDialog(
+        visible = tagHeaderDialogVisible,
+        title = stringResource(R.string.dev_tag_header_style_title),
+        items = styleChoices,
+        selectedValue = state.tagHeaderStyle,
+        placement = if (isLargeScreen) CouiDialogPlacement.Center else CouiDialogPlacement.Bottom,
+        onItemSelected = { chosen ->
+            settings.setTagHeaderStyle(chosen)
+            tagHeaderDialogVisible = false
+        },
+        onDismissRequest = { tagHeaderDialogVisible = false },
+        actionRows = listOf(
+            listOf(
+                CouiDialogAction(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = { tagHeaderDialogVisible = false },
+                ),
+            ),
+        ),
+        backdrop = windowBackdrop,
+    )
 }

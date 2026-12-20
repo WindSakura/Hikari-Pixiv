@@ -24,7 +24,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.itos.coui.dialog.CouiDialogDefaults
+import com.itos.coui.theme.CouiTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -49,6 +55,20 @@ import moe.huiguang.pixiv.design.components.SwitchSettingItem
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 
+// The page owns its ViewModelStore. A rotation or going into the background keeps
+// this draft alive. Finishing the page (including system back) commits it once.
+internal class PendingUnblocks(private val commit: (Set<String>) -> Unit) : ViewModel() {
+    val tags = mutableStateListOf<String>()
+
+    fun toggle(tag: String) {
+        if (!tags.remove(tag)) tags.add(tag)
+    }
+
+    override fun onCleared() {
+        if (tags.isNotEmpty()) commit(tags.toSet())
+    }
+}
+
 /** Secondary settings page for per-category R-18, R-18G, AI, and recommendation filtering. */
 @Composable
 fun ContentFilterScreen(
@@ -56,6 +76,7 @@ fun ContentFilterScreen(
     onBack: () -> Unit,
 ) {
     val state by settings.state.collectAsState()
+    val pending = viewModel { PendingUnblocks(settings::removeBlockedTags) }
     val policyOptions = listOf(
         ContentFilterPolicy.FILTER to stringResource(R.string.content_filter_mode_filter),
         ContentFilterPolicy.SHOW to stringResource(R.string.content_filter_mode_show),
@@ -117,9 +138,13 @@ fun ContentFilterScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     state.blockedTags.forEach { tag ->
+                        val marked = tag in pending.tags
                         TagButton(
                             text = tag,
-                            onClick = { settings.toggleBlockedTag(tag) },
+                            onClick = { pending.toggle(tag) },
+                            colored = if (marked) CouiDialogDefaults.colors(CouiTheme.isDark).destructive else null,
+                            textColor = if (marked) Color.White else null,
+                            selected = marked,
                             backdrop = tagBackdrop,
                         )
                     }

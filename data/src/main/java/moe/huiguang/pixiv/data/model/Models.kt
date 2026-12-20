@@ -41,6 +41,8 @@ data class IllustDetail(
     val language: String = "",
     /** Non-null when Pixiv explicitly reports public (`false`) or private (`true`) bookmark visibility. */
     val isBookmarkPrivate: Boolean? = null,
+    /** Native Pixiv tag translations keyed by raw tag name. */
+    val tagTranslations: Map<String, String> = emptyMap(),
 ) {
     val isAdult: Boolean get() = xRestrict > 0
     val isAi: Boolean get() = aiType == 2
@@ -125,6 +127,8 @@ data class NovelDetail(
     val language: String = "",
     /** Non-null when Pixiv explicitly reports public (`false`) or private (`true`) bookmark visibility. */
     val isBookmarkPrivate: Boolean? = null,
+    /** Native Pixiv tag translations keyed by raw tag name. */
+    val tagTranslations: Map<String, String> = emptyMap(),
 ) {
     val isAdult: Boolean get() = xRestrict > 0
     val isAi: Boolean get() = aiType == 2

@@ -1,5 +1,8 @@
 package moe.huiguang.pixiv.data
 
+import moe.huiguang.pixiv.data.net.TranslationProvider
+import moe.huiguang.pixiv.data.net.TranslationScope
+
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.ReaderBookmark
 import moe.huiguang.pixiv.data.model.ReadingMark
@@ -31,6 +34,17 @@ import org.junit.Test
 import java.util.Locale
 
 class StoreTest {
+    @Test
+    fun historyMaskMigratesNovelPageAndPersistsIndependentSelections() {
+        val kv = InMemoryKeyValueStore(mapOf("history_filter" to "3"))
+        val store = SettingsStore(kv)
+        assertEquals(4, store.current.historyFilter)
+        store.setHistoryFilter(1 or 2 or 8 or 16)
+        assertEquals(27, SettingsStore(kv).current.historyFilter)
+        store.setHistoryFilter(0)
+        assertEquals(0, SettingsStore(kv).current.historyFilter)
+    }
+
 
     private fun history(pid: String, kind: String = HistoryEntry.KIND_ILLUST, at: Long = 0) =
         HistoryEntry(pid = pid, kind = kind, title = "作品 $pid", thumbUrl = "", at = at)
@@ -834,6 +848,29 @@ class StoreTest {
 
         reloaded.removeBookmark("42", "bm-1")
         assertEquals(1, ReadingStore(kv).bookmarksFor("42").size)
+    }
+
+    @Test
+    fun `split translation engines preserve legacy choices then persist and sync independently`() {
+        val kv = InMemoryKeyValueStore()
+        kv.putString("translation_title_engine", "off")
+        kv.putString("translation_caption_engine", "custom_llm")
+        val settings = SettingsStore(kv)
+        assertEquals(TranslationProvider.OFF, settings.current.translationTagEngine)
+        assertEquals(TranslationProvider.CUSTOM_LLM, settings.current.translationPixpediaEngine)
+        settings.setTranslationEngine(TranslationScope.TITLE, TranslationProvider.GOOGLE)
+        settings.setTranslationEngine(TranslationScope.CAPTION, TranslationProvider.GOOGLE)
+        settings.setTranslationEngine(TranslationScope.AUTHOR, TranslationProvider.OFF)
+        val reloaded = SettingsStore(kv)
+        val restored = SettingsStore(InMemoryKeyValueStore())
+        restored.applySyncSettingsJson(reloaded.exportSyncSettingsJson())
+        val config = restored.current.translationConfig.copy(provider = TranslationProvider.GOOGLE)
+        assertEquals(TranslationProvider.OFF, config.resolveProvider(TranslationScope.TAG))
+        assertEquals(TranslationProvider.OFF, config.resolveProvider(TranslationScope.AUTHOR))
+        assertEquals(TranslationProvider.GOOGLE, config.resolveProvider(TranslationScope.CAPTION))
+        assertEquals(TranslationProvider.CUSTOM_LLM, config.pixpediaEngine)
+        assertEquals(TranslationProvider.GOOGLE, config.resolveProvider(TranslationScope.PIXPEDIA))
+        assertTrue(TranslationScope.entries.all { !config.copy(provider = TranslationProvider.OFF).forScope(it).isEnabled })
     }
 
     @Test

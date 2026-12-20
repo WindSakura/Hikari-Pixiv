@@ -14,6 +14,7 @@ import coil3.request.crossfade
 import coil3.size.Precision
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +31,8 @@ import moe.huiguang.pixiv.data.model.NovelBlocks
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.net.PixivOAuthClient
 import moe.huiguang.pixiv.data.net.TranslationService
+import moe.huiguang.pixiv.data.net.WebDavClient
+import moe.huiguang.pixiv.data.sync.WebDavSyncEngine
 import moe.huiguang.pixiv.data.repo.EngagementEvent
 import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
@@ -40,11 +43,13 @@ import moe.huiguang.pixiv.data.store.HomeFeedCache
 import moe.huiguang.pixiv.data.store.ReadingStore
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.data.store.SharedPreferencesStore
+import moe.huiguang.pixiv.data.store.TagNameEdits
 import java.util.concurrent.ConcurrentHashMap
 import moe.huiguang.pixiv.nav.PendingCover
 import moe.huiguang.pixiv.notifications.DownloadForegroundWorker
 import moe.huiguang.pixiv.notifications.HikariNotificationManager
 import moe.huiguang.pixiv.notifications.PixivNotificationPollWorker
+import moe.huiguang.pixiv.storage.StorageUsageInspector
 import moe.huiguang.pixiv.ui.bookmarks.BookmarksCache
 import moe.huiguang.pixiv.ui.detail.ArtworkCache
 import moe.huiguang.pixiv.ui.novel.NovelCache
@@ -72,6 +77,7 @@ class AppContainer(context: Context) {
     val oauthClient: PixivOAuthClient = PixivOAuthClient()
     val api: PixivApi = PixivApi(debugLogging = BuildConfig.DEBUG, oauthClient = oauthClient)
     val translation: TranslationService = TranslationService(
+        tagEdits = TagNameEdits(SharedPreferencesStore(app.getSharedPreferences("tag_name_edits", Context.MODE_PRIVATE))),
         cacheFile = app.filesDir.resolve("translation_cache/entries.json"),
         legacyCacheFile = app.cacheDir.resolve("translation_cache.json"),
     )
@@ -103,6 +109,15 @@ class AppContainer(context: Context) {
 
     /** On-device favourites fallback/cache. */
     val favorites: FavoriteStore = FavoriteStore(SharedPreferencesStore(mainPrefs))
+
+    val webDavClient: WebDavClient = WebDavClient()
+    val webDavSyncEngine: WebDavSyncEngine = WebDavSyncEngine(
+        client = webDavClient,
+        settings = settings,
+        reading = reading,
+        favorites = favorites,
+        onActiveAccountChanged = { withContext(Dispatchers.Main.immediate) { onAccountSessionChanged() } },
+    )
 
     /** Single write gateway for follow/bookmark actions with optimistic UI & rollback. */
     val engagement: EngagementRepository = EngagementRepository(
@@ -145,6 +160,22 @@ class AppContainer(context: Context) {
     val notifications: HikariNotificationManager = HikariNotificationManager(
         context = app,
         imageLoader = imageLoader,
+    )
+
+    val storageInspector: StorageUsageInspector = StorageUsageInspector(
+        context = app,
+        translationEntryCountProvider = { translation.cacheStats().entryCount },
+        homeFeedCacheBytesProvider = { homeFeedCache.estimatedSizeBytes() },
+        imageMemoryBytesProvider = { imageLoader.memoryCache?.size ?: 0L },
+        clearImageCaches = {
+            imageLoader.memoryCache?.clear()
+            imageLoader.diskCache?.clear()
+        },
+        clearTranslationCache = { translation.clearCache() },
+        clearFeedAndMemoryCaches = { clearFeedAndMemoryCaches() },
+        clearUpdatePackages = {
+            runCatching { app.cacheDir.resolve("updates").deleteRecursively() }
+        },
     )
 
     init {
@@ -306,8 +337,7 @@ class AppContainer(context: Context) {
         }
     }
 
-    /** Drops in-memory/disk caches but keeps session, settings, history and favourites. */
-    fun clearCaches() {
+    private fun clearFeedAndMemoryCaches() {
         api.clearSeriesCache()
         selfProfileCache.clear()
         bookmarksCache.clear()
@@ -316,6 +346,11 @@ class AppContainer(context: Context) {
         novelCache.clear()
         searchCache.clear()
         homeFeedCache.clear()
+    }
+
+    /** Drops in-memory/disk caches but keeps session, settings, history and favourites. */
+    fun clearCaches() {
+        clearFeedAndMemoryCaches()
         imageLoader.memoryCache?.clear()
         imageLoader.diskCache?.clear()
         runCatching { app.cacheDir.resolve("updates").deleteRecursively() }

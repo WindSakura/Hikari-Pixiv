@@ -141,7 +141,9 @@ import moe.huiguang.pixiv.data.model.IllustPage
 import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.net.isTimeoutThrowable
+import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
+import moe.huiguang.pixiv.design.components.resolveDetailImageUrl
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingArcLoadingSpinner
 import moe.huiguang.pixiv.design.components.computeArcSpinnerAngles
@@ -405,11 +407,19 @@ fun ImageViewerContent(
 
     var focusedSinglePage by rememberSaveable(workId) { mutableStateOf<Int?>(null) }
     val localPageUris = offlineRecord?.localPageUris.orEmpty()
-    val effectivePages = remember(pages, localPageUris) {
-        if (localPageUris.isEmpty()) pages
-        else pages.mapIndexed { idx, p ->
+    // Keep downloads on the source pages. Display and adjacent prefetch share one quality policy.
+    val quality = settingsState?.viewerQuality ?: ImageQuality.ORIGINAL
+    val effectivePages = remember(pages, localPageUris, quality) {
+        pages.mapIndexed { idx, page ->
             val local = localPageUris[idx]
-            if (local != null) p.copy(originalUrl = local, regularUrl = local, smallUrl = local) else p
+            when {
+                local != null -> page.copy(originalUrl = local, regularUrl = local, smallUrl = local)
+                quality == ImageQuality.ORIGINAL -> page
+                else -> {
+                    val url = resolveDetailImageUrl(page.smallUrl, page.regularUrl, page.originalUrl, quality)
+                    page.copy(originalUrl = url, regularUrl = url)
+                }
+            }
         }
     }
     val activeSinglePage = focusedSinglePage?.takeIf { it in effectivePages.indices }

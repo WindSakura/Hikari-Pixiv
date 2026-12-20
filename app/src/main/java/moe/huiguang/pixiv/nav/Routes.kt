@@ -31,6 +31,8 @@ sealed interface Route {
     data object DownloadNameFormat : Route
     data object DownloadFolderRule : Route
     data object NotificationSettings : Route
+    data object StorageManagement : Route
+    data object WebDavSync : Route
     data object History : Route
     data object Bookmarks : Route
     data class TagBookmarks(val initialTab: Int = 0) : Route
@@ -102,6 +104,8 @@ object RouteCodec {
         Route.DownloadNameFormat -> "downloadnameformat"
         Route.DownloadFolderRule -> "downloadfolderrule"
         Route.NotificationSettings -> "notificationsettings"
+        Route.StorageManagement -> "storagemanagement"
+        Route.WebDavSync -> "webdavsync"
         Route.History -> "history"
         Route.Bookmarks -> "bookmarks"
         is Route.TagBookmarks -> "tagbookmarks|${route.initialTab.coerceIn(0, 1)}"
@@ -154,6 +158,8 @@ object RouteCodec {
             "downloadnameformat" -> Route.DownloadNameFormat
             "downloadfolderrule" -> Route.DownloadFolderRule
             "notificationsettings" -> Route.NotificationSettings
+            "storagemanagement" -> Route.StorageManagement
+            "webdavsync" -> Route.WebDavSync
             "history" -> Route.History
             "bookmarks" -> Route.Bookmarks
             "tagbookmarks" -> when (parts.size) {

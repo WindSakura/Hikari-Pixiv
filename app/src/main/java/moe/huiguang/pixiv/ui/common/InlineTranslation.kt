@@ -3,7 +3,10 @@ package moe.huiguang.pixiv.ui.common
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,9 +25,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.effect.couiButtonFeedback
+import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -50,6 +55,7 @@ internal class InlineTranslationController(
     private val scope: CoroutineScope,
     ignoredTokens: Set<String> = emptySet(),
     translationScope: TranslationScope = TranslationScope.CAPTION,
+    private val isTagName: Boolean = false,
 ) {
     private val effectiveConfig: TranslationConfig? = config?.forScope(translationScope)
 
@@ -112,6 +118,7 @@ internal class InlineTranslationController(
                     text = sourceText,
                     config = cfg,
                     appLocaleTag = appLocaleTag,
+                    isTagName = isTagName,
                 )
                 translatedText = result.translatedText
                 showingTranslated = true
@@ -133,10 +140,11 @@ internal fun rememberInlineTranslation(
     config: TranslationConfig?,
     ignoredTokens: Set<String> = emptySet(),
     translationScope: TranslationScope = TranslationScope.CAPTION,
+    isTagName: Boolean = false,
 ): InlineTranslationController {
     val scope = rememberCoroutineScope()
     val localeTag = LocalLocale.current.platformLocale.toLanguageTag()
-    val controller = remember(sourceText, service, config, localeTag, ignoredTokens, translationScope) {
+    val controller = remember(sourceText, service, config, localeTag, ignoredTokens, translationScope, isTagName) {
         InlineTranslationController(
             sourceText = sourceText,
             service = service,
@@ -145,6 +153,7 @@ internal fun rememberInlineTranslation(
             scope = scope,
             ignoredTokens = ignoredTokens,
             translationScope = translationScope,
+            isTagName = isTagName,
         )
     }
     LaunchedEffect(controller, config?.isAutoTranslateReady) {
@@ -212,27 +221,27 @@ internal fun resolvedTranslationTargetLabel(targetCode: String): String = when (
 }
 
 @Composable
-internal fun TranslationPillButton(
-    controller: InlineTranslationController,
+internal fun TranslationActionPill(
+    label: String,
     containerColor: Color,
     textColor: Color,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
-    if (!controller.available) return
     val dark = CouiTheme.isDark
     val interaction = remember { MutableInteractionSource() }
-    val label = translationActionLabel(controller)
     Box(
         modifier = modifier
             .clip(CouiCapsuleShape)
             .background(containerColor)
-            .couiButtonFeedback(dark, interaction, enabled = !controller.loading)
+            .couiButtonFeedback(dark, interaction, enabled = enabled)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-                enabled = !controller.loading,
+                enabled = enabled,
                 role = Role.Button,
-                onClick = controller::toggle,
+                onClick = onClick,
             )
             .padding(horizontal = 12.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center,
@@ -247,15 +256,37 @@ internal fun TranslationPillButton(
 }
 
 @Composable
+internal fun TranslationPillButton(
+    controller: InlineTranslationController,
+    containerColor: Color,
+    textColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    if (!controller.available) return
+    TranslationActionPill(
+        label = translationActionLabel(controller),
+        containerColor = containerColor,
+        textColor = textColor,
+        enabled = !controller.loading,
+        onClick = controller::toggle,
+        modifier = modifier,
+    )
+}
+
+@Composable
 internal fun TranslatedStatusNote(
     controller: InlineTranslationController,
     summaryColor: Color,
     modifier: Modifier = Modifier,
     textAlign: TextAlign = TextAlign.Start,
+    automatic: Boolean = false,
 ) {
     val targetLabel = resolvedTranslationTargetLabel(controller.resolvedTargetCode)
     Text(
-        text = stringResource(R.string.translation_translated_to, targetLabel),
+        text = stringResource(
+            if (automatic) R.string.translation_auto_translated_to else R.string.translation_translated_to,
+            targetLabel,
+        ),
         kind = CouiTextKind.GroupFooter,
         color = summaryColor,
         textAlign = textAlign,
@@ -264,7 +295,7 @@ internal fun TranslatedStatusNote(
         modifier = modifier
             .clip(CouiCapsuleShape)
             .clickable(role = Role.Button, onClick = controller::toggle)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(horizontal = if (automatic) 0.dp else 4.dp, vertical = 4.dp),
     )
 }
 
@@ -287,4 +318,113 @@ internal fun TranslationGlowChip(
         dark = dark,
         modifier = modifier,
     )
+}
+
+@Composable
+internal fun TagTranslationAction(
+    controller: InlineTranslationController,
+    backdrop: CouiBackdrop? = null,
+) {
+    if (!controller.available) return
+    val colors = CouiPageDefaults.themeColors()
+    val dark = CouiTheme.isDark
+    when {
+        controller.isAutoTranslate && controller.showingTranslated && !controller.translatedText.isNullOrBlank() ->
+            TranslatedStatusNote(controller, colors.summary, automatic = true)
+        controller.isAutoTranslate && controller.loading -> Text(
+            text = translationActionLabel(controller),
+            kind = CouiTextKind.GroupFooter,
+            color = colors.summary,
+        )
+        backdrop != null -> TranslationGlowChip(controller, backdrop, dark)
+        else -> TranslationPillButton(
+            controller = controller,
+            containerColor = colors.accent.copy(alpha = if (dark) 0.22f else 0.12f),
+            textColor = colors.accent,
+        )
+    }
+}
+
+/** Display mode for work detail tag chips. */
+internal enum class WorkTagDisplayMode {
+    ORIGINAL,
+    TRANSLATED,
+    BILINGUAL,
+    ;
+
+    fun next(): WorkTagDisplayMode = when (this) {
+        BILINGUAL -> TRANSLATED
+        TRANSLATED -> ORIGINAL
+        ORIGINAL -> BILINGUAL
+    }
+}
+
+@Composable
+internal fun WorkTagsHeader(
+    displayMode: WorkTagDisplayMode,
+    onDisplayModeChange: (WorkTagDisplayMode) -> Unit,
+    hasAnyTranslation: Boolean,
+    showTranslateButton: Boolean,
+    translateLabel: String,
+    translating: Boolean,
+    onTranslateTags: () -> Unit,
+    horizontalPadding: Dp,
+) {
+    val colors = CouiPageDefaults.themeColors()
+    val dark = CouiTheme.isDark
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = stringResource(R.string.detail_tags),
+            kind = CouiTextKind.GroupTitle,
+            color = colors.summary,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (hasAnyTranslation) {
+                val modeLabelRes = when (displayMode) {
+                    WorkTagDisplayMode.ORIGINAL -> R.string.tag_view_original
+                    WorkTagDisplayMode.TRANSLATED -> R.string.tag_view_translated
+                    WorkTagDisplayMode.BILINGUAL -> R.string.tag_view_bilingual
+                }
+                val modeInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .clip(CouiCapsuleShape)
+                        .couiButtonFeedback(dark, modeInteraction)
+                        .clickable(
+                            interactionSource = modeInteraction,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = { onDisplayModeChange(displayMode.next()) },
+                        )
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(modeLabelRes),
+                        kind = CouiTextKind.GroupFooter,
+                        color = colors.accent,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (showTranslateButton) {
+                TranslationActionPill(
+                    label = translateLabel,
+                    containerColor = colors.accent.copy(alpha = if (dark) 0.22f else 0.12f),
+                    textColor = colors.accent,
+                    enabled = !translating,
+                    onClick = onTranslateTags,
+                )
+            }
+        }
+    }
 }

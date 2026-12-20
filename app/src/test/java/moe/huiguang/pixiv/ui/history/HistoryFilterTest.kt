@@ -1,0 +1,36 @@
+package moe.huiguang.pixiv.ui.history
+
+import moe.huiguang.pixiv.data.model.HistoryEntry
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class HistoryFilterTest {
+    private val sample = HistoryEntry("782", HistoryEntry.KIND_ILLUST, "Blue sky", "", 1,
+        userName = "Sunny", tags = listOf("Cloud", "summer"))
+    private val entries = listOf(
+        sample.copy(illustType = 2),
+        sample.copy(illustType = 1),
+        sample.copy(kind = HistoryEntry.KIND_NOVEL, tags = emptyList()),
+        sample.copy(kind = HistoryEntry.KIND_AUTHOR),
+        sample.copy(kind = HistoryEntry.KIND_PIXIVISION),
+    )
+    private fun matching(mask: Int, term: String = "") =
+        entries.indices.filter { matchesHistoryFilter(entries[it], mask, term) }
+
+    @Test
+    fun categoriesFormAUnionWithAnimationIncludedInIllustrations() {
+        assertEquals(entries.indices.toList(), matching(0))
+        assertEquals(listOf(0, 1), matching(1 or 2))
+        assertEquals(listOf(2, 3, 4), matching(4 or 8 or 16))
+    }
+
+    @Test
+    fun aSingleTermMatchesMetadataOrOneTagWithinTheSelectedCategories() {
+        assertEquals(listOf(0), matching(1 or 4, " #cloud "))
+        assertEquals(listOf(1), matching(2, "CLOUD"))
+        assertEquals(listOf(2, 3), matching(4 or 8, "blue sky"))
+        assertEquals(listOf(3), matching(8, "sunny"))
+        assertEquals(listOf(4), matching(16, "782"))
+        assertEquals(emptyList<Int>(), matching(0, "cloud summer"))
+    }
+}

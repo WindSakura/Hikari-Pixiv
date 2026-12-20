@@ -49,7 +49,9 @@ import moe.huiguang.pixiv.ui.settings.NotificationSettingsScreen
 import moe.huiguang.pixiv.ui.settings.QualitySettingsScreen
 import moe.huiguang.pixiv.ui.settings.SettingsScreen
 import moe.huiguang.pixiv.ui.settings.ShareFormatScreen
+import moe.huiguang.pixiv.ui.settings.StorageManagementScreen
 import moe.huiguang.pixiv.ui.settings.TranslationSettingsScreen
+import moe.huiguang.pixiv.ui.settings.WebDavSyncScreen
 import moe.huiguang.pixiv.ui.tags.TagManagerScreen
 import moe.huiguang.pixiv.ui.viewer.ImageViewerContent
 import moe.huiguang.pixiv.ui.viewer.ViewerScreen
@@ -76,6 +78,7 @@ fun PageContent(
                 cache = container.searchCache,
                 settings = container.settings,
                 engagement = container.engagement,
+                translation = container.translation,
                 onBack = onBack,
                 onOpenWork = { item ->
                     onOpen(workOpenRoute(item, container.settings.current.immersiveViewing))
@@ -325,9 +328,12 @@ fun PageContent(
             Route.Settings -> SettingsScreen(
                 settings = container.settings,
                 downloadManager = container.downloadManager,
+                storageInspector = container.storageInspector,
                 onBack = onBack,
                 onOpenAbout = { onOpen(Route.About) },
                 onClearCaches = { container.clearCaches() },
+                onOpenStorageManagement = { onOpen(Route.StorageManagement) },
+                onOpenWebDavSync = { onOpen(Route.WebDavSync) },
                 onOpenLogin = { onOpen(Route.Login) },
                 onOpenAccountManagement = { onOpen(Route.AccountManagement) },
                 onOpenAccountInfo = { onOpen(Route.AccountInfo) },
@@ -367,6 +373,17 @@ fun PageContent(
             Route.NotificationSettings -> NotificationSettingsScreen(
                 settings = container.settings,
                 notifications = container.notifications,
+                onBack = onBack,
+            )
+
+            Route.StorageManagement -> StorageManagementScreen(
+                inspector = container.storageInspector,
+                onBack = onBack,
+            )
+
+            Route.WebDavSync -> WebDavSyncScreen(
+                settings = container.settings,
+                syncEngine = container.webDavSyncEngine,
                 onBack = onBack,
             )
 

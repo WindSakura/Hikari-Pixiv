@@ -60,7 +60,7 @@ class SearchAutocompleteTest {
     }
 
     @Test
-    fun `buildLocalSuggestions emits direct jump for numeric PID and URL`() {
+    fun `buildLocalSuggestions emits direct jump options for numeric ID and single jump for URL`() {
         val pid = buildLocalSuggestions(
             draftInput = "150930584",
             committedTokens = emptyList(),
@@ -69,9 +69,12 @@ class SearchAutocompleteTest {
             trendingTags = emptyList(),
             contentFilter = ContentFilter(),
         )
-        assertEquals(1, pid.size)
-        assertEquals(SearchSuggestionKind.DIRECT, pid[0].kind)
-        assertTrue(pid[0].directIntent is SearchIntent.Direct)
+        assertEquals(3, pid.size)
+        assertTrue(pid.all { it.kind == SearchSuggestionKind.DIRECT })
+        assertEquals(
+            listOf(SearchIntent.Kind.ILLUST, SearchIntent.Kind.AUTHOR, SearchIntent.Kind.NOVEL),
+            pid.map { (it.directIntent as SearchIntent.Direct).kind },
+        )
 
         val link = buildLocalSuggestions(
             draftInput = "https://www.pixiv.net/artworks/999",
@@ -122,8 +125,8 @@ class SearchAutocompleteTest {
             contentFilter = ContentFilter(),
             includeTagSuggestions = false,
         )
-        assertEquals(1, direct.size)
-        assertEquals(SearchSuggestionKind.DIRECT, direct[0].kind)
+        assertEquals(3, direct.size)
+        assertTrue(direct.all { it.kind == SearchSuggestionKind.DIRECT })
 
         val keywordLocal = buildLocalSuggestions(
             draftInput = "Blue",

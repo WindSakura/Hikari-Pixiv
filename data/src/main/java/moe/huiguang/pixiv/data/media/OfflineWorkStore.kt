@@ -137,6 +137,22 @@ class OfflineWorkStore(
 
     private fun sanitizeFileId(id: String): String = id.replace(Regex("[^A-Za-z0-9_-]"), "_")
 
+    private fun readStringMap(obj: JSONObject?): Map<String, String> {
+        if (obj == null) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.optString(k).trim()
+            if (k.isNotEmpty() && v.isNotEmpty()) out[k] = v
+        }
+        return out
+    }
+
+    private fun writeStringMap(map: Map<String, String>): JSONObject = JSONObject().apply {
+        map.forEach { (k, v) -> if (k.isNotEmpty() && v.isNotEmpty()) put(k, v) }
+    }
+
     private fun readIllustRaw(workId: String): OfflineIllustRecord? {
         val file = illustFile(workId)
         if (!file.exists()) return null
@@ -173,6 +189,7 @@ class OfflineWorkStore(
                 userAvatarUrl = d.optString("userAvatarUrl"),
                 smallUrl = d.optString("smallUrl"),
                 aiType = d.optInt("aiType", 0),
+                tagTranslations = readStringMap(d.optJSONObject("tagTranslations")),
             )
             val pagesArray = json.optJSONArray("pages")
             val pages = buildList {
@@ -236,6 +253,7 @@ class OfflineWorkStore(
             put("userAvatarUrl", d.userAvatarUrl)
             put("smallUrl", d.smallUrl)
             put("aiType", d.aiType)
+            if (d.tagTranslations.isNotEmpty()) put("tagTranslations", writeStringMap(d.tagTranslations))
         }
         val pagesJson = JSONArray().apply {
             record.pages.forEach { p ->
@@ -293,6 +311,7 @@ class OfflineWorkStore(
                 viewCount = d.optInt("viewCount", 0),
                 createDate = d.optString("createDate"),
                 aiType = d.optInt("aiType", 0),
+                tagTranslations = readStringMap(d.optJSONObject("tagTranslations")),
             )
             OfflineNovelRecord(
                 detail = detail,
@@ -322,6 +341,7 @@ class OfflineWorkStore(
             put("viewCount", d.viewCount)
             put("createDate", d.createDate)
             put("aiType", d.aiType)
+            if (d.tagTranslations.isNotEmpty()) put("tagTranslations", writeStringMap(d.tagTranslations))
         }
         val root = JSONObject().apply {
             put("detail", detailJson)

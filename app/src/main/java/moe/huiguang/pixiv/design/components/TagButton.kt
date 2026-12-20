@@ -11,6 +11,7 @@ internal data class WorkTagChip(
     val label: String,
     val searchTag: String,
     val badgeKind: ContentBadgeKind? = null,
+    val translatedLabel: String? = null,
 )
 
 /**
@@ -22,6 +23,7 @@ internal fun buildWorkTagChips(
     aiType: Int,
     tags: List<String>,
     blockedTags: Collection<String> = emptyList(),
+    tagTranslations: Map<String, String> = emptyMap(),
 ): List<WorkTagChip> {
     val normalizedBlocked = if (blockedTags.isEmpty()) {
         emptySet()
@@ -34,6 +36,8 @@ internal fun buildWorkTagChips(
         } else {
             defaultKind
         }
+    fun resolveTranslation(tag: String): String? =
+        tagTranslations[tag]?.trim()?.takeIf { it.isNotEmpty() && !it.equals(tag, ignoreCase = true) }
 
     val leading = mutableListOf<WorkTagChip>()
     val consumed = HashSet<String>()
@@ -73,6 +77,7 @@ internal fun buildWorkTagChips(
                 label = tag,
                 searchTag = tag,
                 badgeKind = resolveBadgeKind(tag, null),
+                translatedLabel = resolveTranslation(tag),
             )
         }
     return leading + remaining
@@ -104,10 +109,13 @@ fun TagButton(
     selected: Boolean = false,
     colored: Color? = null,
     textColor: Color? = null,
+    secondaryText: String? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
+    val translation = secondaryText?.takeIf { it.isNotBlank() && !it.equals(text, ignoreCase = true) }
     GlowChip(
-        text = text,
+        text = translation ?: text,
+        supportingText = if (translation != null) text else null,
         onClick = onClick,
         onLongClick = onLongClick,
         backdrop = backdrop,

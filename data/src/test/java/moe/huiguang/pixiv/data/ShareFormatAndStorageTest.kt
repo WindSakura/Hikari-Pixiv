@@ -12,6 +12,13 @@ import org.junit.Test
 class ShareFormatAndStorageTest {
 
     @Test
+    fun `tag shares escape path segments without rewriting tokens in names`() {
+        val result = ShareFormatter.formatTag("{tag}|{translation}|{count}|{url}|{pixpedia_url}", "A+B /#", "{tag}", 42, "https://dic.pixiv.net/a/B")
+        assertEquals("A+B /#|{tag}|42|https://www.pixiv.net/tags/A%2BB%20%2F%23/artworks|https://dic.pixiv.net/a/B", result)
+        assertEquals("https://www.pixiv.net/tags/A/artworks", ShareFormatter.formatTag("{translation}", "A", null, null))
+    }
+
+    @Test
     fun `formatWork substitutes all placeholders including tags`() {
         val result = ShareFormatter.formatWork(
             template = "标题:{title}\n画师:{user_name}({user_id})\nPID:{illust_id}\n{tags}\n{url}",

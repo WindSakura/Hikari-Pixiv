@@ -31,6 +31,10 @@ class HomeFeedCache(private val store: KeyValueStore) {
         store.remove(KEY)
     }
 
+    fun estimatedSizeBytes(): Long {
+        return store.getString(KEY)?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L
+    }
+
     private companion object {
         const val KEY = "home_feed_cache"
         const val GUEST = "guest"

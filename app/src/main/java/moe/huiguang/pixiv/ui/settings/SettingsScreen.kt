@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,12 +59,17 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.media.DownloadManager
 import moe.huiguang.pixiv.data.media.DownloadTaskStatus
 import moe.huiguang.pixiv.data.net.TranslationProvider
+import moe.huiguang.pixiv.data.net.TranslationScope
 import moe.huiguang.pixiv.data.store.AppLanguage
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.NextChevron
+import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.design.components.SwitchSettingItem
 import moe.huiguang.pixiv.nav.ExternalLinkIntegration
+import moe.huiguang.pixiv.storage.StorageUsageInspector
+import moe.huiguang.pixiv.storage.StorageUsageSnapshot
+import moe.huiguang.pixiv.storage.formatStorageBytes
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 
 /** Settings: account summary, content filter, language, appearance, visual effects, interaction, storage and about. */
@@ -70,9 +77,12 @@ import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 fun SettingsScreen(
     settings: SettingsStore,
     downloadManager: DownloadManager? = null,
+    storageInspector: StorageUsageInspector? = null,
     onBack: () -> Unit,
     onOpenAbout: () -> Unit,
     onClearCaches: () -> Unit,
+    onOpenStorageManagement: () -> Unit = {},
+    onOpenWebDavSync: () -> Unit = {},
     onOpenLogin: () -> Unit = {},
     onOpenAccountManagement: () -> Unit = {},
     onOpenAccountInfo: () -> Unit = {},
@@ -100,6 +110,13 @@ fun SettingsScreen(
     val activeDownload = downloadManager?.currentTask?.collectAsState()?.value
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val scope = rememberCoroutineScope()
+    var storageSnapshot by remember { mutableStateOf<StorageUsageSnapshot?>(null) }
+    LaunchedEffect(storageInspector) {
+        if (storageInspector != null) {
+            storageSnapshot = storageInspector.inspect()
+        }
+    }
     var awaitingOpenByDefaultReturn by remember { mutableStateOf(false) }
     var externalLinksApproved by remember(state.externalAppLinksEnabled) {
         mutableStateOf(
@@ -120,12 +137,17 @@ fun SettingsScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner, state.externalAppLinksEnabled) {
+    DisposableEffect(lifecycleOwner, state.externalAppLinksEnabled, storageInspector) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 val warn = awaitingOpenByDefaultReturn
                 awaitingOpenByDefaultReturn = false
                 refreshExternalLinksApproval(warnIfUnselected = warn)
+                if (storageInspector != null) {
+                    scope.launch {
+                        storageSnapshot = storageInspector.inspect()
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -297,14 +319,12 @@ fun SettingsScreen(
                     val translationSummary = if (!state.translationConfig.isEnabled) {
                         stringResource(R.string.translation_provider_off)
                     } else {
-                        val activeEngines = buildSet {
-                            add(state.translationConfig.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.NOVEL_BODY))
-                            add(state.translationConfig.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.CAPTION))
-                            add(state.translationConfig.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.COMMENT))
-                            if (state.translateNovelTitle) {
-                                add(state.translationConfig.resolveProvider(moe.huiguang.pixiv.data.net.TranslationScope.TITLE))
-                            }
-                        }.filter { it != TranslationProvider.OFF }
+                        val config = state.translationConfig
+                        val activeEngines = TranslationScope.entries
+                            .filter { it != TranslationScope.TITLE || state.translateNovelTitle }
+                            .map(config::resolveProvider)
+                            .filter { it != TranslationProvider.OFF }
+                            .toSet()
                         when {
                             activeEngines.isEmpty() -> stringResource(R.string.translation_provider_off)
                             activeEngines.size > 1 -> stringResource(R.string.translation_summary_hybrid)
@@ -541,21 +561,66 @@ fun SettingsScreen(
                         )
                     }
                     Divider()
-                    Item(
-                        onClick = { confirmClear = true },
+                    val storageEntrySummary = if (storageSnapshot != null) {
+                        stringResource(
+                            R.string.settings_storage_entry_summary,
+                            formatStorageBytes(storageSnapshot!!.totalBytes),
+                            formatStorageBytes(storageSnapshot!!.releasableBytes),
+                        )
+                    } else if (cleared) {
+                        stringResource(R.string.settings_clear_done)
+                    } else {
+                        stringResource(R.string.settings_clear_summary)
+                    }
+                    NavigationItem(
+                        onClick = {
+                            if (storageInspector != null) {
+                                onOpenStorageManagement()
+                            } else {
+                                confirmClear = true
+                            }
+                        },
                         trailing = { NextChevron() },
                         summary = {
                             Text(
-                                text = stringResource(
-                                    if (cleared) R.string.settings_clear_done else R.string.settings_clear_summary,
-                                ),
+                                text = storageEntrySummary,
                                 kind = CouiTextKind.ItemSummary,
                                 color = colors.summary,
                             )
                         },
                     ) {
                         Text(
-                            text = stringResource(R.string.settings_clear_cache),
+                            text = stringResource(R.string.storage_title),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
+                        )
+                    }
+                    Divider()
+                    val webdavConfigured = state.webdavServerUrl.isNotBlank() &&
+                        state.webdavUsername.isNotBlank() &&
+                        state.webdavPassword.isNotBlank()
+                    val webdavEntrySummary = when {
+                        !webdavConfigured -> stringResource(R.string.webdav_entry_unconfigured)
+                        state.webdavLastSyncAt > 0L -> remember(resources, state.webdavLastSyncSummary) {
+                            resources.webDavEntrySummary(state.webdavLastSyncSummary)
+                        }
+                        else -> stringResource(R.string.webdav_entry_configured)
+                    }
+                    NavigationItem(
+                        onClick = onOpenWebDavSync,
+                        trailing = { NextChevron() },
+                        summary = {
+                            Text(
+                                text = webdavEntrySummary,
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.webdav_title),
                             kind = CouiTextKind.ItemTitle,
                             color = colors.title,
                         )
@@ -613,4 +678,17 @@ fun SettingsScreen(
             onClick = { confirmClear = false },
         ),
     )
+}
+
+// The store also holds restore messages. Only shorten a known sync result, including older saves.
+private fun android.content.res.Resources.webDavEntrySummary(summary: String): String {
+    if (summary.isBlank()) return getString(R.string.webdav_entry_configured)
+    val count = Regex("[0-9]+").find(summary)?.value?.toIntOrNull() ?: return summary
+    return when {
+        count > 0 && summary == getString(R.string.webdav_sync_success_fmt, count, count) ->
+            getString(R.string.webdav_synced_encrypted, count)
+        summary == getString(R.string.webdav_sync_success_fmt, count, 0) ->
+            getString(R.string.webdav_synced_count, count)
+        else -> summary
+    }
 }

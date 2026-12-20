@@ -62,6 +62,29 @@ object ShareFormatter {
             .replace("{url}", url)
     }
 
+    const val DEFAULT_TAG_TEMPLATE = "#{tag}\n{url}"
+
+    fun formatTag(
+        template: String,
+        tag: String,
+        translation: String?,
+        count: Int?,
+        pixpediaUrl: String? = null,
+    ): String {
+        val path = java.net.URLEncoder.encode(tag, "UTF-8").replace("+", "%20")
+        val values = mapOf(
+            "{tag}" to tag,
+            "{translation}" to translation.orEmpty(),
+            "{count}" to count?.toString().orEmpty(),
+            "{url}" to "https://www.pixiv.net/tags/$path/artworks",
+            "{pixpedia_url}" to (pixpediaUrl?.takeIf { it.isNotBlank() } ?: "https://dic.pixiv.net/a/$path"),
+        )
+        // Do not interpret braces inside tag names or user-edited translations as more tokens.
+        return Regex("""\{[a-z_]+\}""").replace(template.ifBlank { DEFAULT_TAG_TEMPLATE }) {
+            values[it.value] ?: it.value
+        }.ifBlank { values.getValue("{url}") }
+    }
+
     fun insertToken(
         text: String,
         selectionStart: Int,

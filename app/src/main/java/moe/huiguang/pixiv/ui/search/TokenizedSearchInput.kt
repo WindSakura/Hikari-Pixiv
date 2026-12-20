@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -43,7 +42,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -98,7 +96,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.style.TextAlign
 import com.itos.coui.icons.CouiIcons
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -123,6 +120,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.backdrop.CouiBackdrop
@@ -161,6 +159,7 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.search.MultiTagQuery
 import moe.huiguang.pixiv.data.search.SearchTagToken
+import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowSurface
@@ -1685,35 +1684,25 @@ private fun InlineTagBubble(
     }
 }
 
-/**
- * Floating multi-tag bubble bar rendered below the search capsule whenever 2+ tags
- * are confirmed. Displays all committed `#tag` bubbles with full COUI Glow, tap-to-exclude `-`,
- * tap `×` to remove, and synchronized red highlight when Backspace arms the trailing tag.
- */
+/** Scope and legend for any selection. A single tag stays in the search field. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun FloatingMultiTagBubbleBar(
+internal fun SelectedTagSection(
     state: TokenizedSearchState,
     active: Boolean,
     backdrop: CouiBackdrop,
     dark: Boolean,
     modifier: Modifier = Modifier,
+    maxWidth: Dp = AdaptiveTokens.ReadableMaxWidth,
 ) {
     val snapshot = state.snapshot
-    var cachedTokens by remember { mutableStateOf(snapshot.tokens) }
-    if (active && snapshot.tokens.isNotEmpty()) {
-        cachedTokens = snapshot.tokens
-    }
-    val displayTokens = if (active && snapshot.tokens.isNotEmpty()) snapshot.tokens else cachedTokens
+    val displayTokens = snapshot.tokens
     if (displayTokens.isEmpty()) return
     val pageColors = CouiPageDefaults.themeColors()
-    val haptics = LocalHapticFeedback.current
     val accentColor = CouiTheme.colorSchemeFor(dark).controlAccent
     val armedColor = CouiDialogDefaults.colors(dark).destructive
     val excludedColor = if (dark) Color(0xFFE67E22) else Color(0xFFD96B1B)
-    val removeDescription = stringResource(R.string.search_multitag_remove)
 
-    val scrollState = rememberScrollState()
     val hint = when {
         snapshot.armedDeleteIndex != null -> R.string.search_hint_disarm
         state.lastChanged?.excluded == true -> R.string.search_hint_any
@@ -1721,8 +1710,8 @@ internal fun FloatingMultiTagBubbleBar(
         else -> null
     }
 
-    CenteredReadableBox(modifier = modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth()) {
+    CenteredReadableBox(modifier = modifier.fillMaxWidth(), maxWidth = maxWidth) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1741,6 +1730,7 @@ internal fun FloatingMultiTagBubbleBar(
                     .fillMaxWidth()
                     .padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 TagColorLegendDot(
@@ -1763,103 +1753,38 @@ internal fun FloatingMultiTagBubbleBar(
                     label = stringResource(R.string.search_tag_legend_armed),
                     textColor = pageColors.summary,
                 )
-                if (hint != null) {
-                    Text(
-                        text = stringResource(hint),
-                        kind = CouiTextKind.ItemSummary,
-                        color = pageColors.summary,
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.weight(1f).defaultMinSize(minWidth = 120.dp),
-                    )
-                }
+            }
+            if (hint != null) {
+                Text(
+                    text = stringResource(hint),
+                    kind = CouiTextKind.ItemSummary,
+                    color = pageColors.summary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 2.dp),
+                )
             }
             if (displayTokens.size >= 2) FlowRow(
-                modifier = Modifier.fillMaxWidth().animateContentSize()
-                    .heightIn(max = 120.dp).verticalScroll(scrollState)
+                modifier = Modifier.fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-            displayTokens.forEachIndexed { index, token ->
-                key(token.tag.lowercase()) {
-                val isArmed = active && snapshot.armedDeleteIndex == index
-                val targetFill = when {
-                    isArmed -> armedColor
-                    token.anyOf -> AnyTagColor
-                    token.excluded -> excludedColor
-                    else -> accentColor
-                }
-                val animatedFill by animateColorAsState(
-                    targetValue = targetFill,
-                    animationSpec = tween(160),
-                    label = "multiTagBubbleFill",
-                )
-                val textColor = Color.White
-                GlowSurface(
-                    backdrop = backdrop,
-                    dark = dark,
-                    modifier = Modifier
-                        .tagMotion(token.tag, editor = true, active = active)
-                        .height(32.dp),
-                    shape = CouiCapsuleShape,
-                    cornerWeight = 1f,
-                    preset = SpotlightPreset.ChipTab,
-                    whiteMaterial = false,
-                    colored = animatedFill,
-                    chipTabShadow = false,
-                    cancelSpotlightOnScroll = true,
-                    onClick = {
-                        if (!active) return@GlowSurface
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        state.toggleExclusion(index)
-                    },
-                    foregroundComposition = true,
-                    staticSurface = false,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 14.dp, end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        BasicText(
-                            text = token.label(state.scope.tagScope),
-                            style = TextStyle(
-                                color = textColor,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                displayTokens.forEachIndexed { index, token ->
+                    key(token.tag.lowercase()) {
+                        EditableTagTokenChip(
+                            token = token,
+                            tagScope = state.scope.tagScope,
+                            modifier = Modifier.tagMotion(token.tag, editor = true, active = active),
+                            backdrop = backdrop,
+                            dark = dark,
+                            armed = active && snapshot.armedDeleteIndex == index,
+                            enabled = active,
+                            onToggleExclude = { state.toggleExclusion(index) },
+                            onRemove = { state.removeToken(index) },
                         )
-                        val removeSource = remember { MutableInteractionSource() }
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CouiCapsuleShape)
-                                .clickable(
-                                    interactionSource = removeSource,
-                                    indication = null,
-                                    enabled = active,
-                                    role = Role.Button,
-                                ) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    state.removeToken(index)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(
-                                imageVector = LucideThin.X,
-                                contentDescription = removeDescription,
-                                colorFilter = ColorFilter.tint(textColor.copy(alpha = 0.85f)),
-                                modifier = Modifier.size(13.dp),
-                            )
-                        }
                     }
                 }
-                }
-            }
             }
         }
     }

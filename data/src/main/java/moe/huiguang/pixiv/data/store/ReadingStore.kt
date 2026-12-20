@@ -105,6 +105,55 @@ class ReadingStore(
         }
     }
 
+    /** Replaces all reading marks and bookmarks with the supplied snapshots. */
+    fun replaceAll(
+        marks: Map<String, ReadingMark>,
+        bookmarks: Map<String, List<ReaderBookmark>>,
+    ) {
+        write(marks)
+        writeBookmarks(
+            bookmarks.mapValues { (_, list) ->
+                list.distinctBy { it.id }
+                    .sortedBy { it.blockIndex }
+                    .take(MAX_BOOKMARKS_PER_NOVEL)
+            }.filterValues { it.isNotEmpty() },
+        )
+    }
+
+    /** Merges remote marks (LWW by `updatedAt`) and bookmarks (union deduped by `id`/`blockIndex`). */
+    fun mergeFrom(
+        remoteMarks: Map<String, ReadingMark>,
+        remoteBookmarks: Map<String, List<ReaderBookmark>>,
+    ) {
+        val mergedMarks = _marks.value.toMutableMap()
+        remoteMarks.forEach { (id, remote) ->
+            val local = mergedMarks[id]
+            if (local == null || remote.updatedAt >= local.updatedAt) {
+                mergedMarks[id] = remote
+            }
+        }
+        val mergedBookmarks = _bookmarks.value.toMutableMap()
+        remoteBookmarks.forEach { (novelId, incoming) ->
+            val existing = mergedBookmarks[novelId].orEmpty()
+            val byId = LinkedHashMap<String, ReaderBookmark>()
+            (existing + incoming).forEach { bm ->
+                val prev = byId[bm.id]
+                if (prev == null || bm.createdAt >= prev.createdAt) {
+                    byId[bm.id] = bm
+                }
+            }
+            val deduped = byId.values
+                .sortedByDescending { it.createdAt }
+                .distinctBy { it.blockIndex }
+                .sortedBy { it.blockIndex }
+                .take(MAX_BOOKMARKS_PER_NOVEL)
+            if (deduped.isNotEmpty()) {
+                mergedBookmarks[novelId] = deduped
+            }
+        }
+        replaceAll(mergedMarks, mergedBookmarks)
+    }
+
     private fun persist(mark: ReadingMark) {
         write(_marks.value + (mark.novelId to mark))
     }

@@ -127,6 +127,8 @@ internal interface SearchDataSource {
         nick: String,
         page: Int,
     ): UserSearchResult
+
+    suspend fun fetchUserById(id: String): UserSearchItem? = null
 }
 
 private class PixivSearchDataSource(
@@ -178,6 +180,16 @@ private class PixivSearchDataSource(
         nick: String,
         page: Int,
     ): UserSearchResult = api.searchUsers(nick, page)
+
+    override suspend fun fetchUserById(id: String): UserSearchItem? =
+        runCatching { api.user(id) }.getOrNull()?.let { u ->
+            UserSearchItem(
+                userId = u.id,
+                userName = u.name,
+                avatarUrl = u.avatarUrl,
+                comment = u.comment,
+            )
+        }
 }
 
 /**
@@ -655,10 +667,30 @@ internal class SearchResultsViewModel(
 
         userJob = scope.launch {
             try {
-                val result = dataSource.fetchUsers(queryAtStart, pageToLoad)
+                val isNumericUid = pageToLoad == 1 && Regex("^\\d{1,12}$").matches(queryAtStart.trim())
+                val (result, directUser) = coroutineScope {
+                    val searchJob = async {
+                        runCatching { dataSource.fetchUsers(queryAtStart, pageToLoad) }
+                    }
+                    val directJob = if (isNumericUid) {
+                        async {
+                            runCatching { dataSource.fetchUserById(queryAtStart.trim()) }.getOrNull()
+                        }
+                    } else {
+                        null
+                    }
+                    val searchRes = searchJob.await().getOrThrow()
+                    val direct = directJob?.await()
+                    searchRes to direct
+                }
                 if (queryGeneration != queryGenAtStart) return@launch
                 val latest = _uiState.value.users
-                if (result.requiresLogin) {
+                val combinedCandidates = if (directUser != null) {
+                    listOf(directUser) + result.users.filterNot { it.userId == directUser.userId }
+                } else {
+                    result.users
+                }
+                if (result.requiresLogin && combinedCandidates.isEmpty()) {
                     val entry = SearchResultsCache.UserEntry(
                         users = latest.users,
                         nextPage = latest.nextPage,
@@ -678,9 +710,9 @@ internal class SearchResultsViewModel(
                     }
                 } else {
                     val known = latest.users.mapTo(HashSet(latest.users.size)) { it.userId }
-                    val fresh = result.users.filter { known.add(it.userId) }
+                    val fresh = combinedCandidates.filter { known.add(it.userId) }
                     val merged = if (fresh.isEmpty()) latest.users else latest.users + fresh
-                    val ended = fresh.isEmpty()
+                    val ended = result.requiresLogin || fresh.isEmpty()
                     val nextPage = pageToLoad + 1
                     cache.putUsers(
                         key,

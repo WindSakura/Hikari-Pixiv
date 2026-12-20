@@ -6,7 +6,10 @@ import moe.huiguang.pixiv.data.net.TranslationConfig
 import moe.huiguang.pixiv.data.net.TranslationException
 import moe.huiguang.pixiv.data.net.TranslationProvider
 import moe.huiguang.pixiv.data.net.TranslationService
+import moe.huiguang.pixiv.data.net.TranslationScope
 import moe.huiguang.pixiv.data.net.TranslationTargetLanguage
+import moe.huiguang.pixiv.data.store.InMemoryKeyValueStore
+import moe.huiguang.pixiv.data.store.TagNameEdits
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +19,103 @@ import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 
 class TranslationServiceTest {
+    @Test
+    fun `comments treat questions as source, reject missing prose replies and isolate title cache`() = runBlocking {
+        val prompts = mutableListOf<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/chat/completions") { ex ->
+                val messages = JSONObject(ex.requestBody.bufferedReader().readText()).getJSONArray("messages")
+                prompts += messages.getJSONObject(0).getString("content")
+                val text = if (prompts.size == 1) "你提供的內容裡沒有可以翻譯的原文，只有一句提問。請把原文貼上來。" else "誰的視角？"
+                val bytes = """{"choices":[{"message":{"content":"$text"}}]}""".toByteArray()
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            createContext("/google") { ex ->
+                val bytes = """[[["誰把我的視角放出來了？"]],null,"ja"]""".toByteArray()
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val service = TranslationService(googleEndpoint = "$base/google", allowLoopbackForTest = true)
+            val llm = TranslationProvider.CUSTOM_LLM
+            val cfg = TranslationConfig(provider = llm, commentEngine = llm, titleEngine = llm,
+                llmBaseUrl = base, llmModel = "test", llmApiKey = "test")
+            val text = "誰が俺視点を公開した？"
+            val comment = cfg.forScope(TranslationScope.COMMENT)
+            val result = service.translate(text, comment, "zh-HK")
+            assertTrue(result.fallbackToMachine)
+            assertEquals("誰把我的視角放出來了？", result.translatedText)
+            assertTrue(service.translate(text, comment, "zh-HK").fromCache)
+            assertEquals("誰的視角？", service.translate(text, cfg.forScope(TranslationScope.TITLE), "zh-HK").translatedText)
+            assertTrue(prompts.first().contains("comment") && !prompts.first().contains("SEG_N"))
+            assertTrue(prompts.last().contains("novel or chapter title"))
+            assertFalse(TranslationService.isLlmRefusal("這只是個玩笑嗎？", text))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `edited names survive cache eviction and recreation without leaking to other languages or tags`() {
+        val store = InMemoryKeyValueStore()
+        val service = TranslationService(tagEdits = TagNameEdits(store))
+        service.tagEdits.save("Blue_Sky", "zh-TW", " 晴空 ")
+        service.clearCache()
+        val reopened = TagNameEdits(store)
+        assertEquals("晴空", reopened.get("blue_sky", "zh-TW"))
+        assertEquals(null, reopened.get("blue_sky", "zh-CN"))
+        assertEquals(null, reopened.get("blue sky", "zh-TW"))
+        reopened.save("blue_sky", "zh-TW", null)
+        assertEquals(null, reopened.get("Blue_Sky", "zh-TW"))
+    }
+
+
+    @Test
+    fun `tag translation isolates prose cache and rejects echoes before caching machine fallback`() = runBlocking {
+        val requests = mutableListOf<String>()
+        var prompt = ""
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/chat/completions") { ex ->
+                val messages = JSONObject(ex.requestBody.bufferedReader().readText()).getJSONArray("messages")
+                prompt = messages.getJSONObject(0).getString("content")
+                requests += messages.getJSONObject(1).getString("content")
+                val body = """{"choices":[{"message":{"content":"這則訊息中沒有可供翻譯的正文內容，僅有標籤"}}]}""".toByteArray()
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            createContext("/google") { ex ->
+                requests += java.net.URLDecoder.decode(ex.requestBody.bufferedReader().readText(), "UTF-8")
+                val name = if (requests.size < 4) "Pukey_Goddess_Shot_Trick" else "測試譯名"
+                val body = """[[["$name"]],null,"en"]""".toByteArray()
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val service = TranslationService(googleEndpoint = "$base/google", allowLoopbackForTest = true)
+            val google = TranslationConfig(provider = TranslationProvider.GOOGLE)
+            val llm = google.copy(provider = TranslationProvider.CUSTOM_LLM, llmBaseUrl = base, llmModel = "test")
+            service.translate("PUKEY GODDESS SHOT TRICK", google, "zh-HK")
+            val failed = runCatching { service.translate("PUKEY_GODDESS_SHOT_TRICK", google, "zh-HK", isTagName = true) }
+            assertTrue(failed.exceptionOrNull() is TranslationException)
+            val result = service.translate("PUKEY_GODDESS_SHOT_TRICK", llm, "zh-HK", isTagName = true)
+            assertTrue(result.fallbackToMachine)
+            assertEquals("測試譯名", result.translatedText)
+            assertTrue(prompt.contains("Pixiv tag") && prompt.contains("Traditional Chinese"))
+            assertTrue(service.translate("PUKEY_GODDESS_SHOT_ TRICK", llm, "zh-HK", isTagName = true).fromCache)
+            assertEquals("測試譯名", service.translate("PUKEY_GODDESS_SHOT_TRICK", google, "zh-HK", isTagName = true).translatedText)
+            val words = "PUKEY GODDESS SHOT TRICK"
+            assertEquals(listOf("q=$words", "q=$words", words, "q=$words", "q=$words"), requests)
+        } finally {
+            server.stop(0)
+        }
+    }
 
     @Test
     fun `google gtx parses multi-segment output, detects source language, and caches repeats`() = runBlocking {

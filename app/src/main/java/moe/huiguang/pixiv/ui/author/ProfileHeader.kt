@@ -462,7 +462,7 @@ private fun AuthorBioCard(
         sourceText = comment,
         service = translation,
         config = translationConfig,
-        translationScope = TranslationScope.CAPTION,
+        translationScope = TranslationScope.AUTHOR,
     )
     val displayText = if (translator.showingTranslated && !translator.translatedText.isNullOrBlank()) {
         translator.translatedText.orEmpty()

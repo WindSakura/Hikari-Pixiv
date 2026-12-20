@@ -6,10 +6,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -295,51 +297,41 @@ fun TranslationSettingsScreen(
                                 ),
                             )
 
+                        @Composable
+                        fun engineSetting(title: Int, scope: TranslationScope, engine: TranslationProvider) {
+                            MenuSettingItem(
+                                title = stringResource(title),
+                                valueText = engineLabel(engine),
+                                items = engineMenuItems(engine),
+                                first = scope == TranslationScope.NOVEL_BODY,
+                                last = scope == TranslationScope.COMMENT,
+                                onSelect = { engine ->
+                                    settings.setTranslationEngine(scope, engine)
+                                    if (scope == TranslationScope.TITLE) {
+                                        settings.setTranslateNovelTitle(engine != TranslationProvider.OFF)
+                                    }
+                                },
+                            )
+                        }
+
                         Group(title = stringResource(R.string.translation_content_group)) {
-                            MenuSettingItem(
-                                title = stringResource(R.string.translation_scope_novel),
-                                valueText = engineLabel(state.translationNovelEngine),
-                                items = engineMenuItems(state.translationNovelEngine),
-                                onSelect = { chosen ->
-                                    settings.setTranslationEngine(TranslationScope.NOVEL_BODY, chosen)
-                                },
+                            engineSetting(R.string.translation_scope_novel, TranslationScope.NOVEL_BODY, state.translationNovelEngine)
+                            Divider()
+                            engineSetting(
+                                R.string.translation_scope_title,
+                                TranslationScope.TITLE,
+                                if (state.translateNovelTitle) state.translationTitleEngine else TranslationProvider.OFF,
                             )
                             Divider()
-                            MenuSettingItem(
-                                title = stringResource(R.string.translation_scope_caption),
-                                valueText = engineLabel(state.translationCaptionEngine),
-                                items = engineMenuItems(state.translationCaptionEngine),
-                                onSelect = { chosen ->
-                                    settings.setTranslationEngine(TranslationScope.CAPTION, chosen)
-                                },
-                            )
+                            engineSetting(R.string.translation_scope_caption, TranslationScope.CAPTION, state.translationCaptionEngine)
                             Divider()
-                            MenuSettingItem(
-                                title = stringResource(R.string.translation_scope_comment),
-                                valueText = engineLabel(state.translationCommentEngine),
-                                items = engineMenuItems(state.translationCommentEngine),
-                                onSelect = { chosen ->
-                                    settings.setTranslationEngine(TranslationScope.COMMENT, chosen)
-                                },
-                            )
+                            engineSetting(R.string.translation_scope_author, TranslationScope.AUTHOR, state.translationAuthorEngine)
                             Divider()
-                            SwitchSettingItem(
-                                title = stringResource(R.string.translation_translate_novel_title),
-                                summary = stringResource(R.string.translation_translate_novel_title_summary),
-                                checked = state.translateNovelTitle,
-                                onCheckedChange = { settings.setTranslateNovelTitle(it) },
-                            )
-                            if (state.translateNovelTitle) {
-                                Divider()
-                                MenuSettingItem(
-                                    title = stringResource(R.string.translation_scope_title),
-                                    valueText = engineLabel(state.translationTitleEngine),
-                                    items = engineMenuItems(state.translationTitleEngine),
-                                    onSelect = { chosen ->
-                                        settings.setTranslationEngine(TranslationScope.TITLE, chosen)
-                                    },
-                                )
-                            }
+                            engineSetting(R.string.translation_scope_tag, TranslationScope.TAG, state.translationTagEngine)
+                            Divider()
+                            engineSetting(R.string.translation_scope_pixpedia, TranslationScope.PIXPEDIA, state.translationPixpediaEngine)
+                            Divider()
+                            engineSetting(R.string.translation_scope_comment, TranslationScope.COMMENT, state.translationCommentEngine)
                         }
 
                         Group(
@@ -691,10 +683,13 @@ fun TranslationSettingsScreen(
 }
 
 @Composable
-private fun <T> MenuSettingItem(
+internal fun <T> MenuSettingItem(
     title: String,
     valueText: String,
     items: List<CouiMenuItem<T>>,
+    first: Boolean = false,
+    last: Boolean = false,
+    summary: String? = null,
     onSelect: (T) -> Unit,
 ) {
     val colors = CouiPageDefaults.themeColors()
@@ -702,8 +697,19 @@ private fun <T> MenuSettingItem(
     var expanded by remember { mutableStateOf(false) }
     Box {
         Item(
-            modifier = Modifier.couiMenuAnchor(anchor),
+            modifier = Modifier.couiMenuAnchor(anchor).then(
+                if (first || last) Modifier.defaultMinSize(minHeight = CouiPageDefaults.rowMinHeight + 2.dp) else Modifier,
+            ),
+            contentPadding = PaddingValues(
+                start = CouiPageDefaults.rowPadding,
+                top = CouiPageDefaults.contentPadding + if (first) 2.dp else 0.dp,
+                end = CouiPageDefaults.rowPadding,
+                bottom = CouiPageDefaults.contentPadding + if (last) 2.dp else 0.dp,
+            ),
             onClick = { anchor.open { expanded = true } },
+            summary = summary?.let { label ->
+                @Composable { Text(text = label, kind = CouiTextKind.ItemSummary, color = colors.summary) }
+            },
             trailing = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

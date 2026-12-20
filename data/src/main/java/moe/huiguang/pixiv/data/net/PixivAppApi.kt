@@ -988,6 +988,31 @@ internal class PixivAppApi(
         parseNovelList(arr).take(limit)
     }
 
+    internal data class AppIllustCursorPage(
+        val items: List<SearchItem>,
+        val nextUrl: String?,
+    )
+
+    internal suspend fun userIllustsCursorPage(
+        userId: String,
+        nextUrl: String? = null,
+        offset: Int = 0,
+    ): AppIllustCursorPage = withContext(Dispatchers.IO) {
+        if (!isValidPathId(userId)) return@withContext AppIllustCursorPage(emptyList(), null)
+        val path = nextUrl?.takeIf { it.isNotBlank() }?.let(::toRelativeCursorPath)
+            ?: "/v1/user/illusts?user_id=$userId&filter=for_android&offset=$offset"
+        val (code, body) = getAppJson(path)
+        if (code == 404) return@withContext AppIllustCursorPage(emptyList(), null)
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val json = JSONObject(body)
+        val items = parseIllustList(json.optJSONArray("illusts"))
+        val rawNext = json.optString("next_url").trim()
+        val resolvedNext = rawNext.takeUnless { it.isEmpty() || it == "null" }
+            ?.let(::toRelativeCursorPath)
+            ?.takeUnless { it == path }
+        AppIllustCursorPage(items = items, nextUrl = resolvedNext)
+    }
+
     suspend fun authorNeighborWorks(
         userId: String,
         currentId: String,
@@ -1702,6 +1727,7 @@ internal class PixivAppApi(
             authorNeighborWorks = emptyList(),
             smallUrl = small,
             aiType = o.optInt("illust_ai_type", 0),
+            tagTranslations = parseAppTagTranslations(o.optJSONArray("tags")),
         )
     }
 
@@ -1794,6 +1820,7 @@ internal class PixivAppApi(
             bookmarkId = if (detail.optBoolean("is_bookmarked", false) && id.isNotEmpty()) id else null,
             aiType = detail.optInt("novel_ai_type", detail.optInt("ai_type", 0)),
             language = webviewNovel?.optString("language").orEmpty(),
+            tagTranslations = parseAppTagTranslations(detail.optJSONArray("tags")),
         )
     }
 
@@ -2025,6 +2052,23 @@ internal class PixivAppApi(
                 if (name.isNotEmpty()) add(name)
             }
         }
+    }
+
+    private fun parseAppTagTranslations(array: JSONArray?): Map<String, String> {
+        if (array == null) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val name = obj.optString("name").trim()
+            val translated = obj.optString("translated_name").trim()
+            if (name.isNotEmpty() && translated.isNotEmpty() &&
+                !translated.equals("null", ignoreCase = true) &&
+                !translated.equals(name, ignoreCase = true)
+            ) {
+                out[name] = translated
+            }
+        }
+        return out
     }
 
     private fun HomePaging.rememberNextUrl(key: String, json: JSONObject, previous: String? = null) {

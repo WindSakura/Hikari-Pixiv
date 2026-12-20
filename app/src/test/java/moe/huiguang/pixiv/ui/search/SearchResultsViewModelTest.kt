@@ -64,6 +64,8 @@ class SearchResultsViewModelTest {
             )
         }
 
+        var userByIdHandler: suspend (String) -> UserSearchItem? = { null }
+
         var metadataHandler: suspend (String, SearchRatingFilter) -> TagMetadata? = { word, _ ->
             TagMetadata(tag = word, englishName = "scenery", illustTotal = 100, novelTotal = 20)
         }
@@ -96,6 +98,36 @@ class SearchResultsViewModelTest {
         override suspend fun fetchUsers(nick: String, page: Int): UserSearchResult {
             userCalls += page
             return userHandler(nick, page)
+        }
+
+        override suspend fun fetchUserById(id: String): UserSearchItem? = userByIdHandler(id)
+    }
+
+    @Test
+    fun `numeric user search prepends direct UID match even when search requires login`() = runBlocking {
+        val ds = FakeSearchDataSource().apply {
+            userHandler = { _, _ -> UserSearchResult(emptyList(), requiresLogin = true) }
+            userByIdHandler = { id -> UserSearchItem(userId = id, userName = "DirectArtist", avatarUrl = "") }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val vm = SearchResultsViewModel(
+                initialQuery = "3215185",
+                initialMode = SearchMode.KEYWORD,
+                dataSource = ds,
+                cache = SearchResultsCache(),
+                initialSortOrder = SearchSortOrder.NEWEST,
+                initialRatingFilter = SearchRatingFilter.ALL,
+                initialDateRange = SearchDateRange.ALL,
+                initialWorkFilter = ContentFilter(),
+                coroutineScopeOverride = scope,
+            )
+            vm.ensureTabLoaded(3)
+            val usersState = vm.uiState.value.users
+            assertFalse(usersState.requiresLogin)
+            assertEquals(listOf("3215185"), usersState.users.map { it.userId })
+        } finally {
+            scope.cancel()
         }
     }
 

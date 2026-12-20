@@ -26,6 +26,7 @@ internal data class AuthorCategoryState(
     val loading: Boolean = false,
     val ended: Boolean = false,
     val error: String? = null,
+    val nextOffset: Int = 0,
 )
 
 @Immutable
@@ -96,7 +97,7 @@ internal class AuthorViewModel(
 
         viewModelScope.launch {
             try {
-                val offset = _uiState.value.categories[categoryIndex].items.size
+                val offset = _uiState.value.categories[categoryIndex].nextOffset
                 val page = when (categoryIndex) {
                     1 -> api.userArtworkItemsPage(userId, SearchCategory.MANGA, offset = offset, limit = AUTHOR_PAGE_SIZE)
                     2 -> api.userNovelWorksPage(userId, offset = offset, limit = AUTHOR_PAGE_SIZE)
@@ -105,12 +106,14 @@ internal class AuthorViewModel(
                 updateCategory(categoryIndex) { prev ->
                     val known = prev.items.mapTo(HashSet(prev.items.size)) { it.id }
                     val fresh = page.filter { it.id !in known }
-                    val reachedEnd = page.size < AUTHOR_PAGE_SIZE || fresh.isEmpty()
+                    val nextOffset = prev.nextOffset + page.size
+                    val reachedEnd = page.isEmpty() || page.size < AUTHOR_PAGE_SIZE || (fresh.isEmpty() && nextOffset == prev.nextOffset)
                     prev.copy(
                         items = prev.items + fresh,
                         loading = false,
                         ended = reachedEnd,
                         error = null,
+                        nextOffset = nextOffset,
                     )
                 }
             } catch (c: CancellationException) {
