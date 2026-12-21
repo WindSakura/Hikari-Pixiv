@@ -24,6 +24,7 @@ Built natively with Jetpack Compose & [COUI-Kit](https://github.com/ItosEO/COUI-
 </p>
 
 <p>
+  <a href="https://hikari-pixiv-site.pages.dev/"><strong>Visit the Hikari website</strong></a> ·
   <a href="https://github.com/silorny/Hikari-Pixiv/releases"><strong>Download APK</strong></a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#highlights">Highlights</a> ·

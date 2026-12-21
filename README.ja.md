@@ -24,6 +24,7 @@
 </p>
 
 <p>
+  <a href="https://hikari-pixiv-site.pages.dev/"><strong>Hikari 公式サイト</strong></a> ·
   <a href="https://github.com/silorny/Hikari-Pixiv/releases"><strong>APK をダウンロード</strong></a> ·
   <a href="#スクリーンショット">スクリーンショット</a> ·
   <a href="#主な特徴">主な特徴</a> ·

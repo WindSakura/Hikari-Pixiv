@@ -24,6 +24,7 @@
 </p>
 
 <p>
+  <a href="https://hikari-pixiv-site.pages.dev/"><strong>访问绘光官网</strong></a> ·
   <a href="https://github.com/silorny/Hikari-Pixiv/releases"><strong>立即下载 APK</strong></a> ·
   <a href="#界面预览">界面预览</a> ·
   <a href="#核心特性">核心特性</a> ·
