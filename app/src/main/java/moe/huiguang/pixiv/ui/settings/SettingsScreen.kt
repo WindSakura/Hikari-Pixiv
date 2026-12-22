@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.settings
 
 import android.content.Intent
@@ -30,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -66,6 +72,7 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.NextChevron
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.design.components.SwitchSettingItem
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.nav.ExternalLinkIntegration
 import moe.huiguang.pixiv.storage.StorageUsageInspector
 import moe.huiguang.pixiv.storage.StorageUsageSnapshot
@@ -357,6 +364,13 @@ fun SettingsScreen(
 
                 Group(title = stringResource(R.string.settings_interaction)) {
                     SwitchSettingItem(
+                        title = stringResource(R.string.settings_touch_haptics),
+                        summary = stringResource(R.string.settings_touch_haptics_summary),
+                        checked = state.touchHaptics,
+                        onCheckedChange = settings::setTouchHaptics,
+                    )
+                    Divider()
+                    SwitchSettingItem(
                         title = stringResource(R.string.settings_scroll_to_top),
                         summary = stringResource(R.string.settings_scroll_to_top_summary),
                         checked = state.bottomBarScrollToTop,
@@ -454,7 +468,7 @@ fun SettingsScreen(
                     if (state.externalAppLinksEnabled) {
                         Divider()
                         Item(
-                            onClick = {
+                            onClick = touchAction {
                                 awaitingOpenByDefaultReturn = true
                                 val pkgUri = Uri.parse("package:${context.packageName}")
                                 val opened = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -665,7 +679,7 @@ fun SettingsScreen(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.action_confirm),
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 onClearCaches()
                 cleared = true
                 confirmClear = false
@@ -675,7 +689,7 @@ fun SettingsScreen(
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = { confirmClear = false },
+            onClick = touchAction { confirmClear = false },
         ),
     )
 }

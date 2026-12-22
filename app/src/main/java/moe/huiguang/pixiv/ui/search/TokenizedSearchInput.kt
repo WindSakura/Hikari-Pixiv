@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.search
 
 import android.graphics.RenderEffect as AndroidRenderEffect
@@ -164,6 +169,8 @@ import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.PillColorTransitionStiffness
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.design.icons.LucideThin
 
 internal const val TOKEN_SENTINEL = '\u200B'
@@ -670,8 +677,10 @@ internal fun TokenizedSearchBar(
 
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val fieldHaptics = LocalHapticFeedback.current
     val triggerCancel = {
         if (enabled && expanded) {
+            fieldHaptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
             keyboard?.hide()
             focusManager.clearFocus(force = true)
             onExpandedChange(false)
@@ -790,6 +799,7 @@ internal fun TokenizedSearchBar(
                             Modifier
                                 .semantics { contentDescription = placeholder }
                                 .clickable(bodySource, null, enabled = enabled, role = Role.Button) {
+                                    fieldHaptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
                                     onExpandedChange(true)
                                 }
                         } else {
@@ -1258,7 +1268,7 @@ internal fun TokenizedResultsSearchBar(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         role = Role.Button,
-                        onClick = {
+                        onClick = touchAction {
                             finishCollapse()
                             onExpand()
                         },
@@ -1586,9 +1596,9 @@ private fun TokenizedSearchInputRow(
                         renderEffect = contentRenderEffect
                     }
                     .semantics { contentDescription = clearDescription }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
+                    .clip(CouiCapsuleShape)
+                    .softClickable(
+                        dark = dark,
                         enabled = enabled && active && contentFade > 0.2f,
                         role = Role.Button,
                     ) {
@@ -1643,7 +1653,7 @@ private fun InlineTagBubble(
             .height(30.dp)
             .clip(CouiCapsuleShape)
             .background(bgColor)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onToggleExclusion)
+            .softClickable(enabled = enabled, role = Role.Button, dark = dark, onClick = onToggleExclusion)
             .padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -1665,9 +1675,8 @@ private fun InlineTagBubble(
             modifier = Modifier
                 .size(18.dp)
                 .clip(CouiCapsuleShape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
+                .softClickable(
+                    dark = dark,
                     enabled = enabled,
                     role = Role.Button,
                     onClick = onRemove,

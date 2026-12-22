@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.media
 
 import android.content.Context
@@ -15,6 +20,7 @@ data class OfflineIllustRecord(
     val pages: List<IllustPage>,
     val localPageUris: Map<Int, String>,
     val updatedAt: Long,
+    val localPageFingerprints: Map<Int, VerifiedFileFingerprint> = emptyMap(),
 ) {
     /**
      * Resolves an ordered page list whose downloaded indices prefer local `content://`
@@ -56,6 +62,7 @@ data class OfflineNovelRecord(
     val detail: NovelDetail,
     val localFileUri: String,
     val updatedAt: Long,
+    val localFileFingerprint: VerifiedFileFingerprint? = null,
 )
 
 /**
@@ -79,6 +86,7 @@ class OfflineWorkStore(
                 pages = pages.ifEmpty { existing?.pages.orEmpty() },
                 localPageUris = mergedUris,
                 updatedAt = System.currentTimeMillis(),
+                localPageFingerprints = existing?.localPageFingerprints.orEmpty(),
             ),
         )
     }
@@ -88,6 +96,7 @@ class OfflineWorkStore(
         fallbackDetail: IllustDetail?,
         fallbackPages: List<IllustPage>,
         newPageUris: Map<Int, String>,
+        newPageFingerprints: Map<Int, VerifiedFileFingerprint> = emptyMap(),
     ) {
         if (workId.isBlank() || newPageUris.isEmpty()) return
         val existing = readIllustRaw(workId)
@@ -96,39 +105,72 @@ class OfflineWorkStore(
         val merged = existing?.localPageUris.orEmpty().toMutableMap().apply {
             putAll(newPageUris)
         }
+        val mergedFps = existing?.localPageFingerprints.orEmpty().toMutableMap().apply {
+            putAll(newPageFingerprints)
+        }
         writeIllustRaw(
             OfflineIllustRecord(
                 detail = detail,
                 pages = pages,
                 localPageUris = merged,
                 updatedAt = System.currentTimeMillis(),
+                localPageFingerprints = mergedFps,
             ),
         )
     }
 
     fun loadVerifiedIllust(workId: String): OfflineIllustRecord? {
         val raw = readIllustRaw(workId) ?: return null
-        val verified = raw.localPageUris.filterValues { isContentUriReadable(context, it) }
+        val verified = raw.localPageUris.filter { (idx, uri) ->
+            val fp = raw.localPageFingerprints[idx]
+            val check = DownloadSecurity.verifyContentUri(
+                context = context,
+                uriString = uri,
+                expectedSha256 = fp?.sha256,
+                expectedSize = fp?.byteSize,
+                expectNovelText = false,
+            )
+            if (fp != null) {
+                check.status == SingleFileVerifyStatus.VERIFIED
+            } else {
+                check.status == SingleFileVerifyStatus.UNVERIFIED_NO_HASH ||
+                    check.status == SingleFileVerifyStatus.VERIFIED
+            }
+        }
         return if (verified.isEmpty()) null else raw.copy(localPageUris = verified)
     }
 
-    fun saveNovelMetadata(detail: NovelDetail, localFileUri: String = "") {
+    fun saveNovelMetadata(
+        detail: NovelDetail,
+        localFileUri: String = "",
+        localFileFingerprint: VerifiedFileFingerprint? = null,
+    ) {
         if (detail.id.isBlank()) return
         val existing = readNovelRaw(detail.id)
         val resolvedUri = localFileUri.ifBlank { existing?.localFileUri.orEmpty() }
+        val resolvedFp = localFileFingerprint ?: existing?.localFileFingerprint
         writeNovelRaw(
             OfflineNovelRecord(
                 detail = detail,
                 localFileUri = resolvedUri,
                 updatedAt = System.currentTimeMillis(),
+                localFileFingerprint = resolvedFp,
             ),
         )
     }
 
     fun loadVerifiedNovel(workId: String): OfflineNovelRecord? {
         val raw = readNovelRaw(workId) ?: return null
-        val valid = raw.localFileUri.isNotBlank() && isContentUriReadable(context, raw.localFileUri)
-        return if (valid) raw else null
+        if (raw.localFileUri.isBlank()) return null
+        val fp = raw.localFileFingerprint ?: return null
+        val check = DownloadSecurity.verifyContentUri(
+            context = context,
+            uriString = raw.localFileUri,
+            expectedSha256 = fp.sha256,
+            expectedSize = fp.byteSize,
+            expectNovelText = true,
+        )
+        return if (check.status == SingleFileVerifyStatus.VERIFIED) raw else null
     }
 
     private fun illustFile(workId: String): File = File(rootDir, "illust_${sanitizeFileId(workId)}.json")
@@ -220,11 +262,24 @@ class OfflineWorkStore(
                     }
                 }
             }
+            val fpsObj = json.optJSONObject("localPageFingerprints")
+            val fps = buildMap {
+                if (fpsObj != null) {
+                    val keys = fpsObj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val idx = key.toIntOrNull() ?: continue
+                        val fpObj = fpsObj.optJSONObject(key) ?: continue
+                        readFingerprint(fpObj)?.let { put(idx, it) }
+                    }
+                }
+            }
             OfflineIllustRecord(
                 detail = detail,
                 pages = pages,
                 localPageUris = uris,
                 updatedAt = json.optLong("updatedAt"),
+                localPageFingerprints = fps,
             )
         }.getOrNull()
     }
@@ -271,10 +326,14 @@ class OfflineWorkStore(
         val urisJson = JSONObject().apply {
             record.localPageUris.forEach { (idx, uri) -> put(idx.toString(), uri) }
         }
+        val fpsJson = JSONObject().apply {
+            record.localPageFingerprints.forEach { (idx, fp) -> put(idx.toString(), writeFingerprint(fp)) }
+        }
         val root = JSONObject().apply {
             put("detail", detailJson)
             put("pages", pagesJson)
             put("localPageUris", urisJson)
+            if (record.localPageFingerprints.isNotEmpty()) put("localPageFingerprints", fpsJson)
             put("updatedAt", record.updatedAt)
         }
         runCatching { illustFile(d.id).writeText(root.toString()) }
@@ -317,6 +376,7 @@ class OfflineWorkStore(
                 detail = detail,
                 localFileUri = json.optString("localFileUri"),
                 updatedAt = json.optLong("updatedAt"),
+                localFileFingerprint = json.optJSONObject("localFileFingerprint")?.let(::readFingerprint),
             )
         }.getOrNull()
     }
@@ -346,9 +406,31 @@ class OfflineWorkStore(
         val root = JSONObject().apply {
             put("detail", detailJson)
             put("localFileUri", record.localFileUri)
+            record.localFileFingerprint?.let { put("localFileFingerprint", writeFingerprint(it)) }
             put("updatedAt", record.updatedAt)
         }
         runCatching { novelFile(d.id).writeText(root.toString()) }
+    }
+
+    private fun readFingerprint(o: JSONObject): VerifiedFileFingerprint? {
+        val sha = o.optString("h").trim().lowercase()
+        val size = o.optLong("s", 0L)
+        if (sha.isEmpty() || size <= 0L) return null
+        return VerifiedFileFingerprint(
+            uri = o.optString("u"),
+            sha256 = sha,
+            byteSize = size,
+            mimeType = o.optString("m"),
+            lastModifiedSec = o.optLong("t", 0L),
+        )
+    }
+
+    private fun writeFingerprint(fp: VerifiedFileFingerprint): JSONObject = JSONObject().apply {
+        if (fp.uri.isNotEmpty()) put("u", fp.uri)
+        put("h", fp.sha256.trim().lowercase())
+        put("s", fp.byteSize)
+        if (fp.mimeType.isNotEmpty()) put("m", fp.mimeType)
+        if (fp.lastModifiedSec > 0L) put("t", fp.lastModifiedSec)
     }
 
     companion object {

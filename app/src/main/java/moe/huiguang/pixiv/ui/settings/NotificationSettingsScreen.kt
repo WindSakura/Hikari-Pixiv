@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.settings
 
 import android.Manifest
@@ -31,6 +36,7 @@ import com.itos.coui.text.Text
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.components.SwitchSettingItem
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.notifications.AppUpdateCheckWorker
 import moe.huiguang.pixiv.notifications.HikariNotificationManager
 import moe.huiguang.pixiv.notifications.PixivNotificationPollWorker
@@ -117,7 +123,7 @@ fun NotificationSettingsScreen(
                         end = CouiPageDefaults.rowPadding,
                         bottom = CouiPageDefaults.contentPadding + 2.dp,
                     ),
-                    onClick = {
+                    onClick = touchAction {
                         runCatching {
                             permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }.onFailure { openSystemNotificationSettings() }

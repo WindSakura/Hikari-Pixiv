@@ -1,9 +1,13 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.settings
 
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
@@ -91,6 +97,9 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.WindowWidthTier
 import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.SwitchSettingItem
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberWindowWidthTier
 import moe.huiguang.pixiv.storage.formatStorageBytes
@@ -140,9 +149,9 @@ fun WebDavSyncScreen(
 
     val serverUrlState = rememberTextFieldState(initialText = state.webdavServerUrl)
     val usernameState = rememberTextFieldState(initialText = state.webdavUsername)
-    val passwordState = rememberTextFieldState(initialText = state.webdavPassword)
+    val passwordState = remember { TextFieldState(initialText = state.webdavPassword) }
     val remoteDirState = rememberTextFieldState(initialText = state.webdavRemoteDir)
-    val passphraseState = rememberTextFieldState(initialText = state.webdavPassphrase)
+    val passphraseState = remember { TextFieldState(initialText = state.webdavPassphrase) }
 
     LaunchedEffect(serverUrlState) {
         snapshotFlow { serverUrlState.text.toString() }
@@ -204,6 +213,10 @@ fun WebDavSyncScreen(
         }
         if (cfg.syncAccountTokens && cfg.passphrase.isBlank() && mode != SyncMode.DOWNLOAD_OVERWRITE) {
             errorMessage = resources.getString(R.string.webdav_error_passphrase_required)
+            return
+        }
+        if (cfg.encryptAllData && cfg.passphrase.isBlank() && mode != SyncMode.DOWNLOAD_OVERWRITE) {
+            errorMessage = resources.getString(R.string.webdav_error_passphrase_required_encrypt_all)
             return
         }
         busy = true
@@ -315,7 +328,7 @@ fun WebDavSyncScreen(
                                     modifier = Modifier
                                         .size(36.dp)
                                         .clip(CircleShape)
-                                        .clickable(role = Role.Button) { showPassword = !showPassword },
+                                        .softClickable(role = Role.Button) { showPassword = !showPassword },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Image(
@@ -368,7 +381,7 @@ fun WebDavSyncScreen(
                                     modifier = Modifier
                                         .size(36.dp)
                                         .clip(CircleShape)
-                                        .clickable(role = Role.Button) { showPassphrase = !showPassphrase },
+                                        .softClickable(role = Role.Button) { showPassphrase = !showPassphrase },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Image(
@@ -417,7 +430,7 @@ fun WebDavSyncScreen(
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !busy,
                             style = CouiButtonStyle.Primary,
-                            onClick = { runSync(SyncMode.SMART_MERGE) },
+                            onClick = touchAction(HapticFeedbackType.Confirm) { runSync(SyncMode.SMART_MERGE) },
                         ) {
                             Text(
                                 text = stringResource(
@@ -434,11 +447,11 @@ fun WebDavSyncScreen(
                                 modifier = Modifier.weight(1f),
                                 enabled = !busy,
                                 style = CouiButtonStyle.Secondary,
-                                onClick = {
+                                onClick = touchAction(HapticFeedbackType.Confirm) {
                                     val cfg = currentConfig()
                                     if (!cfg.isConfigured) {
                                         errorMessage = resources.getString(R.string.webdav_error_incomplete)
-                                        return@Button
+                                        return@touchAction
                                     }
                                     busy = true
                                     statusMessage = null
@@ -470,11 +483,11 @@ fun WebDavSyncScreen(
                                 modifier = Modifier.weight(1f),
                                 enabled = !busy,
                                 style = CouiButtonStyle.Secondary,
-                                onClick = {
+                                onClick = touchAction(HapticFeedbackType.Confirm) {
                                     val cfg = currentConfig()
                                     if (!cfg.isConfigured) {
                                         errorMessage = resources.getString(R.string.webdav_error_incomplete)
-                                        return@Button
+                                        return@touchAction
                                     }
                                     backupsDialogVisible = true
                                     loadingBackups = true
@@ -538,7 +551,7 @@ fun WebDavSyncScreen(
                     Group(title = stringResource(R.string.webdav_group_overwrite)) {
                         Item(
                             enabled = !busy,
-                            onClick = { confirmUploadVisible = true },
+                            onClick = touchAction { confirmUploadVisible = true },
                             trailing = { NextChevron() },
                             summary = {
                                 Text(
@@ -557,7 +570,7 @@ fun WebDavSyncScreen(
                         Divider()
                         Item(
                             enabled = !busy,
-                            onClick = { confirmDownloadVisible = true },
+                            onClick = touchAction { confirmDownloadVisible = true },
                             trailing = { NextChevron() },
                             summary = {
                                 Text(
@@ -603,7 +616,7 @@ fun WebDavSyncScreen(
             backdrop = windowBackdrop,
             confirmAction = CouiDialogAction(
                 text = stringResource(R.string.action_confirm),
-                onClick = {
+                onClick = touchAction(HapticFeedbackType.Confirm) {
                     confirmUploadVisible = false
                     runSync(SyncMode.UPLOAD_OVERWRITE)
                 },
@@ -611,7 +624,7 @@ fun WebDavSyncScreen(
             ),
             dismissAction = CouiDialogAction(
                 text = stringResource(R.string.action_cancel),
-                onClick = { confirmUploadVisible = false },
+                onClick = touchAction { confirmUploadVisible = false },
             ),
         )
 
@@ -625,7 +638,7 @@ fun WebDavSyncScreen(
             backdrop = windowBackdrop,
             confirmAction = CouiDialogAction(
                 text = stringResource(R.string.action_confirm),
-                onClick = {
+                onClick = touchAction(HapticFeedbackType.Confirm) {
                     confirmDownloadVisible = false
                     runSync(SyncMode.DOWNLOAD_OVERWRITE)
                 },
@@ -634,7 +647,7 @@ fun WebDavSyncScreen(
             ),
             dismissAction = CouiDialogAction(
                 text = stringResource(R.string.action_cancel),
-                onClick = { confirmDownloadVisible = false },
+                onClick = touchAction { confirmDownloadVisible = false },
             ),
         )
 
@@ -655,7 +668,7 @@ fun WebDavSyncScreen(
             title = stringResource(R.string.webdav_action_backups),
             items = backupItems,
             selectedValue = pendingRestoreFile ?: backupItems.firstOrNull()?.value.orEmpty(),
-            onItemSelected = { fileName ->
+            onItemSelected = touchSelection { fileName ->
                 backupsDialogVisible = false
                 pendingRestoreFile = fileName
             },
@@ -663,7 +676,7 @@ fun WebDavSyncScreen(
                 listOf(
                     CouiDialogAction(
                         text = stringResource(R.string.action_cancel),
-                        onClick = { backupsDialogVisible = false },
+                        onClick = touchAction { backupsDialogVisible = false },
                     ),
                 ),
             ),
@@ -681,7 +694,7 @@ fun WebDavSyncScreen(
             backdrop = windowBackdrop,
             confirmAction = CouiDialogAction(
                 text = stringResource(R.string.action_confirm),
-                onClick = { backupsDialogVisible = false },
+                onClick = touchAction(HapticFeedbackType.Confirm) { backupsDialogVisible = false },
                 style = CouiDialogActionStyle.Primary,
             ),
         )
@@ -696,8 +709,8 @@ fun WebDavSyncScreen(
             backdrop = windowBackdrop,
             confirmAction = CouiDialogAction(
                 text = stringResource(R.string.action_confirm),
-                onClick = {
-                    val file = pendingRestoreFile ?: return@CouiDialogAction
+                onClick = touchAction(HapticFeedbackType.Confirm) {
+                    val file = pendingRestoreFile ?: return@touchAction
                     pendingRestoreFile = null
                     busy = true
                     statusMessage = null
@@ -724,7 +737,7 @@ fun WebDavSyncScreen(
             ),
             dismissAction = CouiDialogAction(
                 text = stringResource(R.string.action_cancel),
-                onClick = { pendingRestoreFile = null },
+                onClick = touchAction { pendingRestoreFile = null },
             ),
         )
     }

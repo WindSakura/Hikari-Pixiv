@@ -1,8 +1,14 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.history
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import kotlinx.coroutines.flow.drop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -62,6 +68,8 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.store.SettingsStore
+import moe.huiguang.pixiv.design.components.touchAction
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.ui.tags.rememberTagCovers
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
@@ -78,11 +86,20 @@ import moe.huiguang.pixiv.ui.common.workMeta
 // PageActivity owns the session. SettingsStore replaces its immutable list on each
 // visit, so retaining the old list keeps return targets stable through recreation.
 private class HistorySession(private val settings: SettingsStore) : ViewModel() {
+    private var accountId: String? = settings.current.session?.userId
     var entries by mutableStateOf(settings.current.history)
         private set
 
     fun refresh() {
+        accountId = settings.current.session?.userId
         entries = settings.current.history
+    }
+
+    fun syncAccount(nextAccountId: String?): Boolean {
+        if (accountId == nextAccountId) return false
+        accountId = nextAccountId
+        entries = settings.current.history
+        return true
     }
 
     fun remove(entry: HistoryEntry) {
@@ -136,6 +153,11 @@ fun HistoryScreen(
     LaunchedEffect(activeListState.isScrollInProgress) {
         if (activeListState.isScrollInProgress) swipeController.close()
     }
+    LaunchedEffect(state.session?.userId) {
+        if (session.syncAccount(state.session?.userId)) {
+            resetScroll()
+        }
+    }
     val effectDark = isDarkBackdrop(colors.background)
     var scrollTopActive by remember { mutableStateOf(false) }
     var autoScrollingToTop by remember { mutableStateOf(false) }
@@ -153,6 +175,13 @@ fun HistoryScreen(
         } else if (scrollTopActive && activeFirstItem <= 1) {
             scrollTopActive = false
         }
+    }
+
+    fun refreshHistory() {
+        swipeController.close()
+        if (filter != 0) settings.setHistoryFilter(0)
+        session.refresh()
+        activeListState.requestScrollToItem(0)
     }
 
     fun scrollHistoryToTop() {
@@ -278,6 +307,7 @@ fun HistoryScreen(
             search = search,
             showTop = state.bottomBarScrollToTop && scrollTopActive && !autoScrollingToTop,
             onTop = ::scrollHistoryToTop,
+            onRefresh = ::refreshHistory,
             leftHanded = state.leftHanded,
             dark = effectDark,
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -351,7 +381,7 @@ fun HistoryScreen(
                                 enabled = session.entries.isNotEmpty() || state.history.isNotEmpty(),
                             ),
                         ),
-                        onItemClick = { item ->
+                        onItemClick = touchSelection { item ->
                             menuExpanded = false
                             when (item.value) {
                                 0 -> {
@@ -368,11 +398,7 @@ fun HistoryScreen(
                                     settings.setHistoryFilter(filter xor item.value)
                                     resetScroll()
                                 }
-                                100 -> {
-                                    swipeController.close()
-                                    session.refresh()
-                                    activeListState.requestScrollToItem(0)
-                                }
+                                100 -> refreshHistory()
                                 101 -> confirmClear = true
                             }
                         },
@@ -391,7 +417,7 @@ fun HistoryScreen(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.history_clear),
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 swipeController.close()
                 session.clear()
                 confirmClear = false
@@ -401,7 +427,7 @@ fun HistoryScreen(
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = { confirmClear = false },
+            onClick = touchAction { confirmClear = false },
         ),
     )
 }

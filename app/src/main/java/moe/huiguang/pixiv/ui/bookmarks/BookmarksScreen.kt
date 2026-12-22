@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.bookmarks
 
 import android.widget.Toast
@@ -77,6 +82,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.data.model.BookmarkItem
 import moe.huiguang.pixiv.data.model.HistoryEntry
@@ -698,7 +704,7 @@ fun BookmarksScreen(
                         modifier = Modifier.widthIn(min = 168.dp),
                         offset = DpOffset(0.dp, 8.dp),
                         items = menuItems,
-                        onItemClick = { item ->
+                        onItemClick = touchSelection { item ->
                             when (item.value) {
                                 MENU_VISIBILITY_PUBLIC -> {
                                     menuExpanded = false
@@ -855,7 +861,14 @@ private fun BookmarksContent(
                                 isLiked = liked,
                                 textMeasurer = cardTextMeasurer,
                                 onToggleLike = { onToggleLike(searchItem, fallbackLiked) },
-                                onClick = { onOpen(item.kind, item.id) },
+                                onClick = {
+                                    val routeKind = when {
+                                        item.kind == HistoryEntry.KIND_NOVEL -> HistoryEntry.KIND_NOVEL
+                                        item.illustType == 1 -> "manga"
+                                        else -> HistoryEntry.KIND_ILLUST
+                                    }
+                                    onOpen(routeKind, item.id)
+                                },
                             )
                         }
                         if (loadingMore) {
@@ -934,7 +947,14 @@ private fun BookmarksContent(
                                         actionColor = actionColor,
                                         actionLabel = actionLabel,
                                         confirmActionLabel = confirmLabel,
-                                        onClick = { onOpen(item.kind, item.id) },
+                                        onClick = {
+                                    val routeKind = when {
+                                        item.kind == HistoryEntry.KIND_NOVEL -> HistoryEntry.KIND_NOVEL
+                                        item.illustType == 1 -> "manga"
+                                        else -> HistoryEntry.KIND_ILLUST
+                                    }
+                                    onOpen(routeKind, item.id)
+                                },
                                         onCommit = { onToggleVisibility(item) },
                                         actionIcon = { _, _ ->
                                             Image(
@@ -973,7 +993,14 @@ private fun BookmarksContent(
                                         tags = item.tags,
                                         maskBlockedTags = true,
                                         contentFilter = contentFilter,
-                                        onClick = { onOpen(item.kind, item.id) },
+                                        onClick = {
+                                    val routeKind = when {
+                                        item.kind == HistoryEntry.KIND_NOVEL -> HistoryEntry.KIND_NOVEL
+                                        item.illustType == 1 -> "manga"
+                                        else -> HistoryEntry.KIND_ILLUST
+                                    }
+                                    onOpen(routeKind, item.id)
+                                },
                                     )
                                 }
                             }

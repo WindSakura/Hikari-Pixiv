@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.net
 
 import moe.huiguang.pixiv.data.model.CommentEmoji
@@ -37,7 +42,12 @@ internal class CommentFeed(workId: String, novel: Boolean, private val parentId:
 
     fun parse(body: String, cursor: String?, userId: String?): CommentPage {
         val json = body.asJson() ?: throw PixivException("Invalid comment response")
-        if (json.hasError()) throw PixivException("Comments unavailable")
+        if (json.hasError()) {
+            if (isCommentsDisabledError(body)) {
+                return CommentPage(comments = emptyList(), nextCursor = null, total = 0, commentsDisabled = true)
+            }
+            throw PixivException("Comments unavailable")
+        }
         val items = json.optJSONArray("comments") ?: throw PixivException("Invalid comment list")
         val comments = List(items.length()) { index ->
             items.optJSONObject(index)?.toComment(userId, parentId) ?: throw PixivException("Invalid comment")
@@ -45,10 +55,16 @@ internal class CommentFeed(workId: String, novel: Boolean, private val parentId:
         val currentOffset = cursor?.let(::offsetOf) ?: 0
         val next = offsetOf(json.text("next_url"))?.takeIf { it > currentOffset && comments.isNotEmpty() }
         val explicitTotal = json.optInt("total_comments", -1).takeIf { it >= 0 }
+        val disabled = json.isCommentAccessDisabled()
         return CommentPage(
             comments = comments,
             nextCursor = next?.let { "$first&offset=$it" },
-            total = explicitTotal ?: if (parentId == null && cursor == null && next == null) comments.size else null,
+            total = explicitTotal ?: if (parentId == null && cursor == null && next == null && comments.none { it.hasReplies }) {
+                comments.size
+            } else {
+                null
+            },
+            commentsDisabled = disabled,
         )
     }
 }
@@ -97,17 +113,59 @@ internal fun HttpTextResponse.commentResult(
     parentId: String?,
 ): CommentWriteResult {
     if (code == 429) return CommentWriteResult.RateLimited(retryAfterSeconds)
-    if (code in 400..499) return CommentWriteResult.Failure(code)
+    if (code in 400..499) {
+        if (!delete && isCommentsDisabledError(body)) return CommentWriteResult.Disabled
+        return CommentWriteResult.Failure(code)
+    }
     if (code !in 200..299) return CommentWriteResult.Unknown
     if (delete && body.isBlank()) return CommentWriteResult.Success()
     val json = body.asJson() ?: return CommentWriteResult.Unknown
-    if (json.hasError()) return CommentWriteResult.Failure(code)
+    if (json.hasError()) {
+        if (!delete && isCommentsDisabledError(body)) return CommentWriteResult.Disabled
+        return CommentWriteResult.Failure(code)
+    }
     if (delete) return CommentWriteResult.Success()
     val comment = json.optJSONObject("comment")
     // Some versions acknowledge a post with just the new ID. The UI then reloads the thread.
     if (json.id("comment_id") == null && comment?.id("id") == null) return CommentWriteResult.Unknown
     val row = comment?.takeIf { it.optJSONObject("user") != null }?.toComment(userId, parentId)
     return CommentWriteResult.Success(row?.takeIf { it.text.isNotBlank() || it.stampUrl.isNotEmpty() })
+}
+
+internal fun JSONObject.isCommentAccessDisabled(): Boolean =
+    has("comment_access_control") && optInt("comment_access_control", 0) != 0
+
+internal fun JSONObject?.isWebCommentOff(): Boolean =
+    this != null && (optInt("commentOff", 0) != 0 || optBoolean("commentOff", false))
+
+internal fun isCommentsDisabledError(raw: String): Boolean {
+    val json = raw.asJson() ?: return false
+    val errorObj = json.optJSONObject("error")
+    val messages = listOf(
+        errorObj?.optString("user_message").orEmpty(),
+        errorObj?.optString("message").orEmpty(),
+        json.optString("user_message"),
+        json.optString("message"),
+    )
+    return messages.any { msg ->
+        if (msg.isBlank()) return@any false
+        val lower = msg.lowercase()
+        msg.contains("コメントを受け付けていません") ||
+            msg.contains("コメントはオフ") ||
+            msg.contains("コメントできません") ||
+            msg.contains("关闭评论") ||
+            msg.contains("无法评论") ||
+            msg.contains("無法留言") ||
+            lower.contains("comment_access_control") ||
+            lower.contains("commentoff") ||
+            (lower.contains("comment") && (
+                lower.contains("turned off") ||
+                    lower.contains("disabled") ||
+                    lower.contains("closed") ||
+                    lower.contains("not allowed") ||
+                    lower.contains("are off")
+                ))
+    }
 }
 
 private fun String.asJson() = try {

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.search
 
 import moe.huiguang.pixiv.design.components.BarRole
@@ -9,7 +14,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -93,7 +97,6 @@ import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiDialogActionStyle
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.Dialog
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.layout.CouiPageDefaults
@@ -134,6 +137,9 @@ import moe.huiguang.pixiv.design.components.captureBeforePress
 import moe.huiguang.pixiv.design.components.motionBar
 import moe.huiguang.pixiv.design.components.rememberControlAnchor
 import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.design.components.formatThrowableMarker
@@ -397,7 +403,7 @@ fun SearchTopBar(
                                         enabled = hasSearchHistory,
                                     ),
                                 ),
-                                onItemClick = { item ->
+                                onItemClick = touchSelection { item ->
                                     menuExpanded = false
                                     when (item.value) {
                                         0 -> tabState.refreshTick++
@@ -997,7 +1003,7 @@ fun SearchTab(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.action_clear),
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 settings.clearSearchHistory()
                 pinnedHistory = null
                 tabState.confirmClear = false
@@ -1007,7 +1013,7 @@ fun SearchTab(
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = { tabState.confirmClear = false },
+            onClick = touchAction { tabState.confirmClear = false },
         ),
     )
 
@@ -1020,7 +1026,7 @@ fun SearchTab(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.action_confirm),
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 val target = pendingDeleteQuery
                 pendingDeleteQuery = null
                 if (target != null) {
@@ -1033,7 +1039,7 @@ fun SearchTab(
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = { pendingDeleteQuery = null },
+            onClick = touchAction { pendingDeleteQuery = null },
         ),
     )
 }
@@ -1047,7 +1053,6 @@ private fun SearchSectionHeader(
     colors: CouiPageColors,
     actionIcon: ImageVector? = null,
 ) {
-    val actionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1064,13 +1069,7 @@ private fun SearchSectionHeader(
             Row(
                 modifier = Modifier
                     .clip(CouiCapsuleShape)
-                    .couiButtonFeedback(dark, actionSource, enabled = true)
-                    .clickable(
-                        interactionSource = actionSource,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = onAction,
-                    )
+                    .softClickable(role = Role.Button, dark = dark, onClick = onAction)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1156,7 +1155,7 @@ private fun TrendingTagCard(
                     tile.withMotion(onClick)
                 },
                 onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    // combinedClickable already delivers the platform long-press haptic.
                     tile.withMotion(onLongClick)
                 },
             ),

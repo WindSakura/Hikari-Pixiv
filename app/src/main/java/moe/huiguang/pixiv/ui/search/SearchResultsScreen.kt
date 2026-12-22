@@ -1,8 +1,14 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package moe.huiguang.pixiv.ui.search
 
 import android.content.Intent
+import com.itos.coui.shape.CouiCapsuleShape
 import moe.huiguang.pixiv.design.components.movingHeader
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -128,6 +134,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.nav.ArtworkWindowTransition
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchAiFilter
@@ -1387,7 +1395,7 @@ fun SearchResultsScreen(
                                 modifier = Modifier.widthIn(min = 196.dp),
                                 offset = DpOffset(0.dp, 8.dp),
                                 items = menuItems,
-                                onItemClick = { item ->
+                                onItemClick = touchSelection { item ->
                                     optionsMenuOpen = false
                                     when (item.value) {
                                         30, 31 -> handleTagPreferenceMenuAction(item.value)
@@ -1800,7 +1808,7 @@ private fun SearchWorkGridPage(
                                         text = stringResource(if (visible.isEmpty()) R.string.search_load_next_pages else R.string.search_load_more),
                                         kind = CouiTextKind.ItemSummary,
                                         color = colors.accent,
-                                        modifier = Modifier.clickable {
+                                        modifier = Modifier.softClickable(dark = dark, shape = CouiCapsuleShape) {
                                             emptyAutoLoadWaves = 0
                                             idleAutoFillWaves = 0
                                             onLoadNextPage(false)

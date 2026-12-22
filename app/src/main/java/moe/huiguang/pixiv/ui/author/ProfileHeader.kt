@@ -1,10 +1,14 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.author
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,13 +45,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -79,6 +81,7 @@ import moe.huiguang.pixiv.design.components.ArtworkAnchor
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.artworkSource
 import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.softClickable
 import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.StatValue
 import moe.huiguang.pixiv.ui.common.TranslatedStatusNote
@@ -121,7 +124,6 @@ internal fun ProfileHeader(
     val colors = CouiPageDefaults.themeColors()
     val context = LocalContext.current
     val resources = LocalResources.current
-    val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val nameShiftPx = with(density) { 10.dp.toPx() }
     val displayUid = profile?.id?.takeIf { it.isNotBlank() } ?: userId
@@ -157,7 +159,7 @@ internal fun ProfileHeader(
                             .height(coverHeight)
                             .clip(AuthorCoverShape)
                             .background(colors.card, AuthorCoverShape)
-                            .clickable(role = Role.Image) {
+                            .softClickable(role = Role.Image) {
                                 coverAnchor.withMotion { onOpenImagePreview(coverUrl, "user_cover_$displayUid") }
                             },
                     ) {
@@ -195,7 +197,6 @@ internal fun ProfileHeader(
                         uid = displayUid,
                         summaryColor = colors.summary,
                         onCopy = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             copyPlainText(context, "uid", displayUid, resources.getString(R.string.author_uid_copied))
                         },
                     )
@@ -217,7 +218,7 @@ internal fun ProfileHeader(
                             if (avatarUrl.isNotBlank()) {
                                 Modifier
                                     .clip(CircleShape)
-                                    .clickable(role = Role.Image) {
+                                    .softClickable(role = Role.Image) {
                                         avatarAnchor.withMotion { onOpenImagePreview(avatarUrl, "user_avatar_$displayUid") }
                                     }
                             } else {
@@ -274,7 +275,6 @@ internal fun ProfileHeader(
                     uid = displayUid,
                     summaryColor = colors.summary,
                     onCopy = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         copyPlainText(context, "uid", displayUid, resources.getString(R.string.author_uid_copied))
                     },
                 )
@@ -300,7 +300,7 @@ internal fun ProfileHeader(
                     modifier = if (avatarUrl.isNotBlank()) {
                         Modifier
                             .clip(CircleShape)
-                            .clickable(role = Role.Image) {
+                            .softClickable(role = Role.Image) {
                                 avatarAnchor.withMotion { onOpenImagePreview(avatarUrl, "user_avatar_$displayUid") }
                             }
                     } else {
@@ -441,7 +441,7 @@ internal fun UidCopyChip(
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .clip(UidChipShape)
-            .clickable(onClick = onCopy)
+            .softClickable(onClick = onCopy)
             .padding(horizontal = 4.dp, vertical = 2.dp),
     )
 }
@@ -602,7 +602,6 @@ internal fun AuthorLinkChip(
     accent: Color,
     onClick: () -> Unit,
 ) {
-    val haptics = LocalHapticFeedback.current
     val chipColor = platformChipColor(link.platform, dark = dark, fallbackAccent = accent)
     GlowSurface(
         backdrop = backdrop,
@@ -614,7 +613,6 @@ internal fun AuthorLinkChip(
         colored = chipColor,
         cancelSpotlightOnScroll = true,
         onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onClick()
         },
         foregroundComposition = true,

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.media
 
 import java.text.SimpleDateFormat
@@ -47,11 +52,18 @@ data class DownloadHistoryRecord(
     val lastPath: String = "",
     val error: String = "",
     val createdAt: Long,
+    val fileFingerprints: List<VerifiedFileFingerprint> = emptyList(),
+    val integrityState: String = INTEGRITY_UNCHECKED,
 ) {
     companion object {
         const val STATUS_COMPLETED = "completed"
         const val STATUS_FAILED = "failed"
         const val STATUS_CANCELLED = "cancelled"
+
+        const val INTEGRITY_UNCHECKED = "unchecked"
+        const val INTEGRITY_VERIFIED = "verified"
+        const val INTEGRITY_MISSING = "missing"
+        const val INTEGRITY_MODIFIED = "modified"
     }
 }
 

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.pixivision
 
 import moe.huiguang.pixiv.design.components.movingHeader
@@ -11,7 +16,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -117,6 +121,8 @@ import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.WindowWidthTier
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.rememberWindowWidthTier
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
@@ -804,7 +810,7 @@ private fun PixivisionTocCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(role = Role.Button) { expanded = !expanded }
+                .softClickable(role = Role.Button) { expanded = !expanded }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -828,7 +834,7 @@ private fun PixivisionTocCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(role = Role.Button) { onSelectAnchor(item.anchorId) }
+                        .softClickable(role = Role.Button) { onSelectAnchor(item.anchorId) }
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -907,7 +913,7 @@ private fun PixivisionProfileCard(
                             .artworkSource(avatar)
                             .clip(CircleShape)
                             .background(colors.background)
-                            .clickable(enabled = !authorId.isNullOrEmpty()) {
+                            .softClickable(enabled = !authorId.isNullOrEmpty()) {
                                 if (!authorId.isNullOrEmpty()) avatar.withMotion { onOpenAuthor(authorId) }
                             },
                     )
@@ -1190,7 +1196,7 @@ private fun PixivisionVideoCard(
             .fillMaxWidth()
             .clip(cardShape)
             .background(colors.card, cardShape)
-            .clickable(role = Role.Button, onClick = onOpenVideo),
+            .softClickable(role = Role.Button, onClick = onOpenVideo),
     ) {
         Box(
             modifier = Modifier
@@ -1297,7 +1303,7 @@ private fun PixivisionRelatedArticleCard(
             .fillMaxWidth()
             .clip(cardShape)
             .background(colors.card, cardShape)
-            .clickable(role = Role.Button) { cover.withMotion(onClick) }
+            .softClickable(role = Role.Button) { cover.withMotion(onClick) }
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1492,7 +1498,7 @@ private fun PixivisionWorkCard(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable { image.withMotion(onOpenWork) }
+                    .softClickable { image.withMotion(onOpenWork) }
                     .padding(
                         horizontal = if (isTwoColumn) 12.dp else 14.dp,
                         vertical = if (isTwoColumn) 10.dp else 12.dp,
@@ -1508,7 +1514,7 @@ private fun PixivisionWorkCard(
                         .size(if (isTwoColumn) 36.dp else 40.dp)
                         .artworkSource(avatar)
                         .clip(CircleShape)
-                        .clickable(enabled = work.authorId.isNotEmpty()) { avatar.withMotion(onOpenAuthor) },
+                        .softClickable(enabled = work.authorId.isNotEmpty()) { avatar.withMotion(onOpenAuthor) },
                 )
                 Spacer(Modifier.width(if (isTwoColumn) 10.dp else 12.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1527,7 +1533,7 @@ private fun PixivisionWorkCard(
                             text = work.authorName,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable(enabled = work.authorId.isNotEmpty()) {
+                            modifier = Modifier.softClickable(enabled = work.authorId.isNotEmpty(), shape = CouiCapsuleShape) {
                                 avatar.withMotion(onOpenAuthor)
                             },
                             style = TextStyle(
@@ -1555,7 +1561,7 @@ private fun PixivisionWorkCard(
                     Modifier
                         .fillMaxWidth()
                         .couiBackdrop(imageBackdrop)
-                        .clickable { image.withMotion(onOpenWork) },
+                        .softClickable { image.withMotion(onOpenWork) },
                 ) {
                     val imageModifier = if (isTwoColumn) {
                         Modifier
@@ -1676,7 +1682,7 @@ private fun PixivisionTopBar(
                         CouiMenuItem(value = 0, text = stringResource(R.string.detail_open_browser)),
                         CouiMenuItem(value = 1, text = stringResource(R.string.detail_copy_link)),
                     ),
-                    onItemClick = { item ->
+                    onItemClick = touchSelection { item ->
                         menuExpanded = false
                         when (item.value) {
                             0 -> onOpenInBrowser()

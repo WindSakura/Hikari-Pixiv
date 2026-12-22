@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.storage
 
 import android.content.Context
@@ -15,7 +20,7 @@ enum class StorageCategoryKind(
     val isUserProtected: Boolean,
 ) {
     IMAGE_CACHE(0xFF3B7BFF, isReleasableCache = true, isUserProtected = false),
-    TRANSLATION_CACHE(0xFF8B5CF6, isReleasableCache = true, isUserProtected = false),
+    TRANSLATION_CACHE(0xFF8B5CF6, isReleasableCache = false, isUserProtected = false),
     FEED_AND_MEMORY_CACHE(0xFF22C55E, isReleasableCache = true, isUserProtected = false),
     UPDATE_PACKAGES(0xFFF59E0B, isReleasableCache = true, isUserProtected = false),
     OTHER_TEMP_CACHE(0xFFF97316, isReleasableCache = true, isUserProtected = false),
@@ -207,7 +212,6 @@ class StorageUsageInspector(
 
     suspend fun clearAllReleasable(): StorageUsageSnapshot = withContext(Dispatchers.IO) {
         clearImageCaches()
-        clearTranslationCache()
         clearFeedAndMemoryCaches()
         clearUpdatePackages()
         clearOtherTempCaches()

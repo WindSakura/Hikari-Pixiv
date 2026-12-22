@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.history
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,10 +36,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -50,6 +57,7 @@ import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.effect.CouiFloatingSurface
 import com.itos.coui.effect.SpotlightPreset
 import com.itos.coui.effect.couiFabFeedback
+import com.itos.coui.effect.couiFloatingSurface
 import com.itos.coui.effect.couiFloatingSurfaces
 import com.itos.coui.effect.couiNavigationFeedback
 import com.itos.coui.effect.couiToolbarFeedback
@@ -69,6 +77,8 @@ import com.itos.coui.navigation.CouiNavigationBarDefaults
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.design.icons.LucideThin
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -101,12 +111,14 @@ internal fun HistoryControls(
     search: TextFieldState,
     showTop: Boolean,
     onTop: () -> Unit,
+    onRefresh: () -> Unit,
     leftHanded: Boolean,
     dark: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     val navRenderer = remember { CouiFloatingRenderer() }
+    val refreshRenderer = remember { CouiFloatingRenderer.standalone() }
     val searchOpen = panel == HistoryPanel.SEARCH
     val filterOpen = panel == HistoryPanel.FILTER
     val searchProgress by animateFloatAsState(
@@ -125,11 +137,16 @@ internal fun HistoryControls(
     val shortcut = rememberHistoryNode(topMotion.isPresent && showTop && !searchOpen)
     val filterInteractive = filterOpen && filterLift.value >= 0.92f
     val filterNode = rememberHistoryNode(filterInteractive)
+    val refreshNode = rememberHistoryNode(filterInteractive && !searchOpen)
     val toolbar = CouiFloatingToolbarDefaults.style(dark)
     val bar = CouiNavigationBarDefaults.material(dark)
     val top = CouiNavigationBarDefaults.coloredActionStyle(
         CouiFabDefaults.containerColor(CouiFabColor.InfraredRemote, dark), dark,
     )
+    val refreshExtension = with(density) { 4.dp.roundToPx() }
+    val refreshMaterial = remember(top.material, refreshExtension) {
+        top.material.copy(extension = refreshExtension)
+    }
     val normal = if (dark) Color.White else Color.Black
     val blue = CouiTheme.colorSchemeFor(dark).accent
 
@@ -164,10 +181,25 @@ internal fun HistoryControls(
             return Rect(left, height - size + dip, left + dockPx, height + dip)
         }
 
-        val filterWidth = minOf(296.dp, maxWidth)
         val filterHeight = CouiFloatingToolbarDefaults.height
+        val refreshGap = 8.dp
+        val refreshSlot = filterHeight + refreshGap
+        val filterWidth = minOf(296.dp, (maxWidth - refreshSlot).coerceAtLeast(0.dp))
         val filterPx = with(density) { filterWidth.roundToPx().toFloat() }
         val filterH = with(density) { filterHeight.roundToPx().toFloat() }
+        val refreshGapPx = with(density) { refreshGap.roundToPx().toFloat() }
+        val upperTotalW = filterPx + refreshGapPx + filterH
+        val upperLeft = (width - upperTotalW) / 2f
+        val filterTargetCenterX = if (leftHanded) {
+            upperLeft + filterH + refreshGapPx + filterPx / 2f
+        } else {
+            upperLeft + filterPx / 2f
+        }
+        val refreshTargetCenterX = if (leftHanded) {
+            upperLeft + filterH / 2f
+        } else {
+            upperLeft + filterPx + refreshGapPx + filterH / 2f
+        }
 
         fun filterBounds(): Rect {
             val progress = filterLift.value.coerceIn(0f, 1f)
@@ -177,10 +209,22 @@ internal fun HistoryControls(
             val w = (startW + (filterPx - startW) * widthFraction).roundToInt().coerceAtLeast(1).toFloat()
             val h = (filterH * (0.5f + 0.5f * progress)).roundToInt().coerceAtLeast(1).toFloat()
             val navCenter = (width - sign * slot * topMotion.alpha.value) / 2f
-            val x = (navCenter + (width / 2f - navCenter) * progress - w / 2f).roundToInt().toFloat()
+            val x = (navCenter + (filterTargetCenterX - navCenter) * progress - w / 2f).roundToInt().toFloat()
             val y = ((height - size * 0.5f) - (slot + (filterH - size) / 2f) * filterLift.value - h / 2f)
                 .roundToInt().toFloat()
             return Rect(x, y, x + w, y + h)
+        }
+
+        fun refreshBounds(): Rect {
+            val emerge = ((filterLift.value - 0.45f) / 0.55f).coerceIn(0f, 1f)
+            val eased = emerge * emerge * (3f - 2f * emerge)
+            val slideOffset = with(density) { 16.dp.toPx() } * (1f - eased)
+            val cx = refreshTargetCenterX + (if (leftHanded) slideOffset else -slideOffset)
+            val liftY = filterLift.value.coerceAtLeast(0.65f)
+            val cy = (height - size * 0.5f) - (slot + (filterH - size) / 2f) * liftY
+            val x = (cx - filterH / 2f).roundToInt().toFloat()
+            val y = (cy - filterH / 2f).roundToInt().toFloat()
+            return Rect(x, y, x + filterH, y + filterH)
         }
 
         fun topBounds(): Rect {
@@ -198,6 +242,19 @@ internal fun HistoryControls(
             return filterNode.surface(
                 bounds.translate(retreat), alpha = (exposed * 2f).coerceAtMost(1f) * accessoryAlpha,
                 visible = filterPresent && exposed > 0f && accessoryAlpha > 0f,
+            )
+        }
+        fun refreshSurface(): CouiFloatingSurface {
+            val bounds = refreshBounds()
+            val emerge = ((filterLift.value - 0.45f) / 0.55f).coerceIn(0f, 1f)
+            val eased = emerge * emerge * (3f - 2f * emerge)
+            val liftScale = 0.55f + 0.45f * eased
+            val alpha = eased * accessoryAlpha
+            return refreshNode.surface(
+                bounds.translate(retreat),
+                scale = liftScale,
+                alpha = alpha,
+                visible = filterPresent && alpha > 0.001f,
             )
         }
         fun topSurface() = shortcut.surface(
@@ -268,13 +325,54 @@ internal fun HistoryControls(
                     Modifier.size(56.dp)
                         .recordSurface(shortcut, ::topSurface, dark, Color.White, CouiFabDefaults.circleShape, fab = true)
                         .couiFabFeedback(dark, source)
-                        .clickable(source, indication = null, enabled = showTop && !searchOpen, role = Role.Button, onClick = onTop),
+                        .clickable(source, indication = null, enabled = showTop && !searchOpen, role = Role.Button, onClick = touchAction(action = onTop)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
                         LucideThin.ArrowUpToLine,
                         stringResource(R.string.action_scroll_to_top),
                         Modifier.size(24.dp),
+                        colorFilter = ColorFilter.tint(top.contentColor),
+                    )
+                }
+            }
+        }
+
+        // Render after couiFloatingSurfaces so its Src patches never clip the refresh FAB.
+        Box(
+            Modifier.fillMaxSize().couiFloatingSurface(
+                backdrop = backdrop,
+                renderer = refreshRenderer,
+                material = refreshMaterial,
+                shadow = top.shadow,
+                shape = CouiFabDefaults.circleShape,
+                contentLayer = refreshNode.layer,
+                contourGlowEnabled = toolbar.contourGlowEnabled,
+                foregroundComposition = true,
+            ) {
+                refreshSurface()
+            },
+        ) {
+            if (filterPresent) {
+                val source = remember { MutableInteractionSource() }
+                Box(
+                    Modifier.size(filterHeight)
+                        .recordSurface(refreshNode, ::refreshSurface, dark, Color.White, CouiFabDefaults.circleShape, fab = true)
+                        .couiFabFeedback(dark, source)
+                        .then(if (!filterInteractive || searchOpen) Modifier.clearAndSetSemantics { } else Modifier)
+                        .clickable(
+                            source,
+                            indication = null,
+                            enabled = filterInteractive && !searchOpen,
+                            role = Role.Button,
+                            onClick = touchAction(action = onRefresh),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        LucideThin.RotateCcw,
+                        stringResource(R.string.history_refresh_page),
+                        Modifier.size(21.dp),
                         colorFilter = ColorFilter.tint(top.contentColor),
                     )
                 }
@@ -367,11 +465,13 @@ private fun RowScope.HistoryFilters(mask: Int, onMask: (Int) -> Unit, normal: Co
             HistoryCategory.FEATURE -> R.string.pixivision_title to CouiIcons.Outlined.LayoutSpliced
         }
         val checked = mask and category.bit != 0
+        val haptics = LocalHapticFeedback.current
         val source = remember { MutableInteractionSource() }
         Box(
             Modifier.weight(1f).height(40.dp)
                 .couiToolbarFeedback(dark, source, enabled, pressFeedback = true, maskInset = (-4).dp)
                 .toggleable(checked, source, indication = null, enabled = enabled, role = Role.Checkbox) {
+                    haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
                     onMask(mask xor category.bit)
                 },
             contentAlignment = Alignment.Center,
@@ -398,7 +498,7 @@ private fun RowScope.HistoryAction(
     val source = remember { MutableInteractionSource() }
     Column(
         Modifier.weight(1f).height(48.dp).couiNavigationFeedback(dark, source)
-            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick).padding(top = 4.dp),
+            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = touchAction(action = onClick)).padding(top = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(icon, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(tint))
@@ -454,7 +554,7 @@ private fun RowScope.HistorySearch(search: TextFieldState, normal: Color, blue: 
         Image(
             CouiIcons.Filled.Close,
             stringResource(R.string.search_clear),
-            Modifier.size(44.dp).clickable(enabled = active, role = Role.Button) { search.clearText() }.padding(12.dp),
+            Modifier.size(44.dp).softClickable(enabled = active, shape = CouiCapsuleShape, role = Role.Button) { search.clearText() }.padding(12.dp),
             colorFilter = ColorFilter.tint(normal),
         )
     }

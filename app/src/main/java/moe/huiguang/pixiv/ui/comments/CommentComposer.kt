@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.comments
 
 import android.os.Build
@@ -20,12 +25,10 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,6 +92,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
@@ -121,7 +125,6 @@ import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.effect.CouiFloatingSurface
 import com.itos.coui.effect.LocalCouiContourGlowEnabled
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.effect.couiFloatingSurface
 import com.itos.coui.effect.rememberCouiMaterialEffect
 import com.itos.coui.icon.Icon
@@ -141,6 +144,7 @@ import moe.huiguang.pixiv.data.model.COMMENT_TEXT_LIMIT
 import moe.huiguang.pixiv.data.model.CommentStamp
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.RetryableImage
+import moe.huiguang.pixiv.design.components.softClickable
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 
@@ -758,13 +762,11 @@ private fun InputCapsuleContent(
             contentAlignment = Alignment.CenterStart,
         ) {
             if (stamp != null) {
-                val lockedInteraction = remember { MutableInteractionSource() }
-                val clearInteraction = remember { MutableInteractionSource() }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = CouiMessageInputBarDefaults.minHeight)
-                        .clickable(lockedInteraction, indication = null, enabled = enabled, onClick = onTapLockedInput)
+                        .softClickable(enabled = enabled, dark = dark, shape = CouiCapsuleShape, onClick = onTapLockedInput)
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -786,10 +788,8 @@ private fun InputCapsuleContent(
                                 .size(18.dp)
                                 .clip(CouiCapsuleShape)
                                 .background(if (dark) Color(0xE03A3A3C) else Color(0xD8202022))
-                                .couiButtonFeedback(dark = true, interactionSource = clearInteraction, enabled = enabled)
-                                .clickable(
-                                    interactionSource = clearInteraction,
-                                    indication = null,
+                                .softClickable(
+                                    dark = true,
                                     enabled = enabled,
                                     role = Role.Button,
                                     onClick = onClearStamp,
@@ -924,7 +924,6 @@ private fun InputCapsuleContent(
                 icon = CouiIcons.Filled.Send,
                 contentDescription = stringResource(R.string.comments_send),
                 color = barColors.content,
-                pressedColor = barColors.pressedIcon,
                 enabled = canSend,
                 visible = canSend,
                 presence = primaryPresence,
@@ -943,11 +942,10 @@ private fun AnimatedSwitchAction(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
     val tint = if (enabled) color else color.copy(alpha = color.alpha * 0.38f)
     Box(
         modifier = modifier
-            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .softClickable(enabled = enabled, role = Role.Button, shape = CouiCapsuleShape, onClick = onClick)
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
@@ -975,23 +973,19 @@ private fun SendActionButton(
     icon: ImageVector,
     contentDescription: String,
     color: Color,
-    pressedColor: Color,
     enabled: Boolean,
     visible: Boolean,
     presence: Float,
     onClick: () -> Unit,
 ) {
     if (!visible && presence == 0f) return
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val tint = when {
-        !enabled -> color.copy(alpha = color.alpha * 0.38f)
-        pressed -> pressedColor
-        else -> color
-    }
+    val tint = if (enabled) color else color.copy(alpha = color.alpha * 0.38f)
     val clickModifier = if (visible) {
         Modifier
-            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .softClickable(
+                enabled = enabled, role = Role.Button, shape = CouiCapsuleShape,
+                haptic = HapticFeedbackType.Confirm, onClick = onClick,
+            )
             .semantics { this.contentDescription = contentDescription }
     } else {
         Modifier.clearAndSetSemantics {}

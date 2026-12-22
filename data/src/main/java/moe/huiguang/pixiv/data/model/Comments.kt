@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.model
 
 const val COMMENT_TEXT_LIMIT = 140
@@ -34,6 +39,7 @@ data class CommentPage(
     val comments: List<PixivComment> = emptyList(),
     val nextCursor: String? = null,
     val total: Int? = null,
+    val commentsDisabled: Boolean = false,
 )
 
 /** Result of a comment mutation. */
@@ -41,6 +47,7 @@ sealed interface CommentWriteResult {
     data class Success(val comment: PixivComment? = null) : CommentWriteResult
     data class RateLimited(val retryAfterSeconds: Long? = null) : CommentWriteResult
     data class Failure(val code: Int, val message: String = "") : CommentWriteResult
+    data object Disabled : CommentWriteResult
     /** The request may have been applied. Refresh before offering to send again. */
     data object Unknown : CommentWriteResult
 }

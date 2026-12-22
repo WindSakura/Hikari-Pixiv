@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.nav
 
 import moe.huiguang.pixiv.data.model.SearchMode
@@ -52,6 +57,7 @@ sealed interface Route {
         val replyId: String? = null,
         val compose: Boolean = false,
         val authorId: String? = null,
+        val commentsDisabled: Boolean = false,
     ) : Route
     data class Author(val id: String) : Route
     data class Series(val kind: String, val seriesId: String, val startId: String) : Route
@@ -118,7 +124,8 @@ object RouteCodec {
             route.replyId != null -> "|reply|${encodeComponent(route.replyId)}"
             route.compose -> "|write"
             else -> ""
-        } + (route.authorId?.takeIf(::isNumericId)?.let { "|author|${encodeComponent(it)}" }.orEmpty())
+        } + (route.authorId?.takeIf(::isNumericId)?.let { "|author|${encodeComponent(it)}" }.orEmpty()) +
+            if (route.commentsDisabled) "|closed" else ""
         is Route.SearchResults -> "results|${encodeComponent(route.query)}|${encodeComponent(route.mode)}"
         is Route.Author -> "author|${encodeComponent(route.id)}"
         is Route.Series ->
@@ -294,6 +301,7 @@ object RouteCodec {
         var replyId: String? = null
         var compose = false
         var authorId: String? = null
+        var commentsDisabled = false
         when {
             index < tail.size && tail[index] == "write" -> {
                 compose = true
@@ -312,7 +320,11 @@ object RouteCodec {
             authorId = decoded
             index += 2
         }
-        return if (index == tail.size) Route.Comments(kind, id, replyId, compose, authorId) else null
+        if (index < tail.size && tail[index] == "closed") {
+            commentsDisabled = true
+            index++
+        }
+        return if (index == tail.size) Route.Comments(kind, id, replyId, compose, authorId, commentsDisabled) else null
     }
 
     private fun isNumericId(value: String): Boolean =

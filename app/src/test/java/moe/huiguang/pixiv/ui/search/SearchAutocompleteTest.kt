@@ -231,4 +231,72 @@ class SearchAutocompleteTest {
         assertEquals("Aplior", authors[0].userName)
         assertEquals("https://i.pximg.net/avatar900.jpg", authors[0].avatarUrl)
     }
+
+    @Test
+    fun `direct preview helpers handle found, not found, blur, and content filter hide states`() {
+        val illust = SearchItem(
+            id = "42",
+            category = SearchCategory.ILLUST,
+            title = "Night Sky",
+            thumbUrl = "https://i.pximg.net/42.jpg",
+            fullUrl = "https://i.pximg.net/42_o.jpg",
+            userId = "7",
+            userName = "Artist",
+            xRestrict = 1,
+            width = 100,
+            height = 100,
+            pageCount = 4,
+            textCount = 0,
+            tags = listOf("R-18"),
+            seriesTitle = null,
+        )
+        val blurred = buildDirectWorkPreview(illust, ContentFilter(r18 = ContentFilterPolicy.BLUR))
+        assertEquals(DirectPreviewStatus.FOUND, blurred.status)
+        assertEquals("Night Sky", blurred.title)
+        assertEquals("Artist · P·4", blurred.subtitle)
+        assertTrue(blurred.blurCover)
+        assertEquals(false, blurred.hiddenByFilter)
+
+        val hidden = buildDirectWorkPreview(illust, ContentFilter(r18 = ContentFilterPolicy.FILTER))
+        assertEquals(DirectPreviewStatus.FOUND, hidden.status)
+        assertTrue(hidden.hiddenByFilter)
+        assertEquals("", hidden.title)
+        assertEquals("", hidden.coverUrl)
+
+        val missing = buildDirectWorkPreview(null, ContentFilter())
+        assertEquals(DirectPreviewStatus.NOT_FOUND, missing.status)
+
+        val author = buildDirectAuthorPreview(
+            moe.huiguang.pixiv.data.model.UserSearchItem(
+                userId = "7",
+                userName = "Artist",
+                avatarUrl = "https://i.pximg.net/a.jpg",
+                comment = "Hello\nWorld",
+            ),
+        )
+        assertEquals(DirectPreviewStatus.FOUND, author.status)
+        assertTrue(author.isAvatar)
+        assertEquals("Hello World", author.subtitle)
+        assertEquals(DirectPreviewStatus.NOT_FOUND, buildDirectAuthorPreview(null).status)
+
+        val local = buildLocalSuggestions(
+            draftInput = "42",
+            committedTokens = emptyList(),
+            history = emptyList(),
+            favoriteTags = emptyList(),
+            trendingTags = emptyList(),
+            contentFilter = ContentFilter(),
+        )
+        val attached = applyDirectPreviews(
+            local,
+            mapOf(
+                (SearchIntent.Kind.ILLUST to "42") to blurred,
+                (SearchIntent.Kind.AUTHOR to "42") to author,
+                (SearchIntent.Kind.NOVEL to "42") to missing,
+            ),
+        )
+        assertEquals("Night Sky", attached[0].directPreview?.title)
+        assertEquals("Artist", attached[1].directPreview?.title)
+        assertEquals(DirectPreviewStatus.NOT_FOUND, attached[2].directPreview?.status)
+    }
 }

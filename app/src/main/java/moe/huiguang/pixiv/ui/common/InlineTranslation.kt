@@ -1,8 +1,11 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.common
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -28,7 +31,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.itos.coui.backdrop.CouiBackdrop
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.text.CouiTextKind
@@ -45,6 +47,7 @@ import moe.huiguang.pixiv.data.net.TranslationScope
 import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.net.TranslationTargetLanguage
 import moe.huiguang.pixiv.design.components.GlowChip
+import moe.huiguang.pixiv.design.components.softClickable
 
 @Stable
 internal class InlineTranslationController(
@@ -230,15 +233,12 @@ internal fun TranslationActionPill(
     enabled: Boolean = true,
 ) {
     val dark = CouiTheme.isDark
-    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .clip(CouiCapsuleShape)
             .background(containerColor)
-            .couiButtonFeedback(dark, interaction, enabled = enabled)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
+            .softClickable(
+                dark = dark,
                 enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
@@ -294,7 +294,7 @@ internal fun TranslatedStatusNote(
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .clip(CouiCapsuleShape)
-            .clickable(role = Role.Button, onClick = controller::toggle)
+            .softClickable(role = Role.Button, onClick = controller::toggle)
             .padding(horizontal = if (automatic) 0.dp else 4.dp, vertical = 4.dp),
     )
 }
@@ -394,14 +394,11 @@ internal fun WorkTagsHeader(
                     WorkTagDisplayMode.TRANSLATED -> R.string.tag_view_translated
                     WorkTagDisplayMode.BILINGUAL -> R.string.tag_view_bilingual
                 }
-                val modeInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .clip(CouiCapsuleShape)
-                        .couiButtonFeedback(dark, modeInteraction)
-                        .clickable(
-                            interactionSource = modeInteraction,
-                            indication = null,
+                        .softClickable(
+                            dark = dark,
                             role = Role.Button,
                             onClick = { onDisplayModeChange(displayMode.next()) },
                         )

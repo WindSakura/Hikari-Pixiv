@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package moe.huiguang.pixiv.ui.detail
@@ -13,7 +18,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -51,6 +55,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.ui.common.rememberEditedTagNames
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -79,9 +85,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -764,7 +772,7 @@ fun ArtworkDetailScaffold(
     api: PixivApi,
     onBack: () -> Unit,
     onOpenViewer: (Int) -> Unit,
-    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?) -> Unit,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?, commentsDisabled: Boolean) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
@@ -844,14 +852,14 @@ fun ArtworkDetailScaffold(
                     extraAction = {
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            Box(Modifier.clickable { onOpenAsNovel(controller.workId) }) {
+                            Box(Modifier.softClickable(shape = CouiCapsuleShape) { onOpenAsNovel(controller.workId) }) {
                                 Text(
                                     text = stringResource(R.string.detail_try_novel),
                                     kind = CouiTextKind.ItemSummary,
                                     color = colors.accent,
                                 )
                             }
-                            Box(Modifier.clickable { onOpenAuthor(controller.workId) }) {
+                            Box(Modifier.softClickable(shape = CouiCapsuleShape) { onOpenAuthor(controller.workId) }) {
                                 Text(
                                     text = stringResource(R.string.detail_try_author),
                                     kind = CouiTextKind.ItemSummary,
@@ -894,6 +902,8 @@ fun ArtworkDetailScaffold(
                         workDetail.id,
                         novel = false,
                         account = settingsState.session?.takeIf { it.isOAuth }?.userId,
+                        commentsDisabled = workDetail.commentsDisabled,
+                        knownTotal = workDetail.commentCount,
                     )
                     // Header and comment preview always span one row each, even without other works.
                     val firstRelLayoutIndex = 2 + (if (visibleAuthorWorks.size > 1) 1 else 0) +
@@ -1304,7 +1314,15 @@ fun ArtworkDetailScaffold(
                                     // The grid already supplies 12.dp between full-width items.
                                     CommentsEntry(
                                         preview = commentPreview,
-                                        onOpenComments = { id, focus -> onOpenComments(id, focus, workDetail.userId) },
+                                        onOpenComments = { id, focus ->
+                                            val disabled = workDetail.commentsDisabled || commentPreview.disabled
+                                            onOpenComments(
+                                                if (disabled) null else id,
+                                                !disabled && focus,
+                                                workDetail.userId,
+                                                disabled,
+                                            )
+                                        },
                                         modifier = Modifier.padding(top = 6.dp),
                                         workId = workDetail.id,
                                         translation = translation,
@@ -1524,7 +1542,7 @@ fun ArtworkDetailScaffold(
                                             if (effectDark) Color(0xFF9E66FF) else Color(0xFF8E44EC)
                                         else -> favoriteColor
                                     },
-                                    haptic = HapticFeedbackType.LongPress,
+                                    haptic = if (controller.isFavorite) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
                                     onLongClick = controller::openBookmarkVisibilityPicker,
                                     onClick = controller::toggleFavorite,
                                 ),
@@ -1895,7 +1913,7 @@ private fun DetailTopBar(
                         CouiMenuItem(value = 3, text = stringResource(R.string.detail_copy_link)),
                         CouiMenuItem(value = 4, text = stringResource(R.string.detail_action_share)),
                     ),
-                    onItemClick = { item ->
+                    onItemClick = touchSelection { item ->
                         menuExpanded = false
                         when (item.value) {
                             MENU_VISIBILITY_PUBLIC -> onFavoriteWithVisibility(false)
@@ -1997,7 +2015,7 @@ private fun CoverPager(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(colors.card)
-                            .clickable { onOpenViewer(index) },
+                            .softClickable { onOpenViewer(index) },
                     ) {
                         if (index == 0 && preview != null) {
                             Image(preview, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
@@ -2029,7 +2047,7 @@ private fun CoverPager(
                         modifier = Modifier
                             .fillMaxSize()
                             .artworkSource(anchor)
-                            .clickable { anchor.withMotion { onOpenViewer(index) } },
+                            .softClickable { anchor.withMotion { onOpenViewer(index) } },
                     )
                 }
             }
@@ -2080,7 +2098,7 @@ private fun AuthorRow(
             modifier = Modifier
                 .weight(1f)
                 .clip(CouiCapsuleShape)
-                .clickable { anchor.withMotion(onClick) }
+                .softClickable { anchor.withMotion(onClick) }
                 .padding(vertical = 2.dp, horizontal = 2.dp),
         ) {
             if (!avatar.isNullOrBlank()) {
@@ -2219,11 +2237,18 @@ private fun AuthorOtherWorksRow(
     }
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
         val spacing = 10.dp
         val cardWidth = ((maxWidth - spacing * 2) / 3f).coerceAtLeast(88.dp)
+        // Lock both per-title height and LazyRow height so mixed Latin/punctuation/CJK
+        // font metrics can never shift controls below the strip when scrolling horizontally.
+        val titleHeight = with(density) { 18.sp.toDp() }.coerceAtLeast(18.dp)
+        val rowHeight = cardWidth + 6.dp + titleHeight
         LazyRow(
             state = rowState,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(rowHeight),
             horizontalArrangement = Arrangement.spacedBy(spacing),
         ) {
             if (loadingNewer || newerError) {
@@ -2251,7 +2276,7 @@ private fun AuthorOtherWorksRow(
                         .width(cardWidth)
                         .clip(OtherWorkCardShape)
                         .captureBeforePress(anchor, dwell = true)
-                        .clickable(enabled = !isCurrent) { anchor.withMotion { onOpenWork(item) } },
+                        .softClickable(enabled = !isCurrent) { anchor.withMotion { onOpenWork(item) } },
                 ) {
                     Box(
                         modifier = Modifier
@@ -2335,18 +2360,35 @@ private fun AuthorOtherWorksRow(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    BasicText(
-                        text = item.title.ifBlank { stringResource(R.string.untitled_work) },
-                        style = TextStyle(
-                            color = if (isCurrent) colors.accent else colors.title,
-                            fontSize = 12.sp,
-                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                            lineHeight = 16.sp,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 2.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(titleHeight)
+                            .padding(horizontal = 2.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        BasicText(
+                            text = item.title
+                                .replace('\r', ' ')
+                                .replace('\n', ' ')
+                                .trim()
+                                .ifBlank { stringResource(R.string.untitled_work) },
+                            style = TextStyle(
+                                color = if (isCurrent) colors.accent else colors.title,
+                                fontSize = 12.sp,
+                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                lineHeight = 16.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                lineHeightStyle = LineHeightStyle(
+                                    alignment = LineHeightStyle.Alignment.Center,
+                                    trim = LineHeightStyle.Trim.None,
+                                ),
+                            ),
+                            softWrap = false,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             if (loadingOlder || olderError) {
@@ -2378,7 +2420,7 @@ private fun AuthorWorkEdgeCard(
             .aspectRatio(1f)
             .clip(OtherWorkCardShape)
             .background(colors.card)
-            .then(if (error && !loading) Modifier.clickable(onClick = onRetry) else Modifier),
+            .then(if (error && !loading) Modifier.softClickable(onClick = onRetry) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         if (loading) {

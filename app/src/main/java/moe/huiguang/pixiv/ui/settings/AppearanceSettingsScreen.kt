@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.settings
 
 import androidx.activity.compose.LocalActivity
@@ -17,11 +22,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.itos.coui.backdrop.couiBackdrop
@@ -52,6 +62,17 @@ internal fun ThemeMode.labelResource() = when (this) {
 internal fun AppearanceSettingsScreen(
     settings: SettingsStore,
     onBack: () -> Unit,
+) {
+    ThemeWaveHost(settings) { selectTheme ->
+        AppearanceSettingsContent(settings, onBack, selectTheme)
+    }
+}
+
+@Composable
+private fun AppearanceSettingsContent(
+    settings: SettingsStore,
+    onBack: () -> Unit,
+    selectTheme: (ThemeMode, Offset) -> Unit,
 ) {
     val state by settings.state.collectAsState()
     SettingsSubpageScaffold(title = stringResource(R.string.settings_appearance_effects), onBack = onBack) {
@@ -88,10 +109,12 @@ internal fun AppearanceSettingsScreen(
             Column(Modifier.selectableGroup()) {
                 ThemeMode.entries.forEachIndexed { index, mode ->
                     if (index > 0) Divider()
+                    var origin by remember(mode) { mutableStateOf(Offset.Unspecified) }
                     RadioSettingItem(
                         title = stringResource(mode.labelResource()),
                         selected = state.themeMode == mode,
-                        onSelect = { settings.setThemeMode(mode) },
+                        indicatorModifier = Modifier.onGloballyPositioned { origin = it.boundsInWindow().center },
+                        onSelect = { selectTheme(mode, origin) },
                     )
                 }
             }

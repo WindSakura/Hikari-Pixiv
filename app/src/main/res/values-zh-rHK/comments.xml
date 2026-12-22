@@ -30,4 +30,5 @@
     <string name="comments_resend">仍要重新傳送</string>
     <string name="comments_check_send">要重新傳送嗎？</string>
     <string name="comments_no_target">要回覆的留言已無法查看，請重新選擇或取消回覆。</string>
+    <string name="comments_disabled">作者已關閉留言功能</string>
 </resources>

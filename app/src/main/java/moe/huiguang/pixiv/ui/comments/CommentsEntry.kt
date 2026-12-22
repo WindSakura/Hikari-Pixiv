@@ -1,8 +1,11 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.comments
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,9 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -34,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icon.Icon
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
@@ -54,6 +54,7 @@ import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.controlSource
 import moe.huiguang.pixiv.design.components.rememberControlAnchor
+import moe.huiguang.pixiv.design.components.softClickable
 import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
@@ -64,12 +65,20 @@ private val EntryActionShape = CachedCouiShape(12.dp, 3f)
 private val PreviewStampShape = CachedCouiShape(10.dp, 3f)
 
 /** Owned by the detail page, so scrolling the lazy card out of view does not refetch it. */
-internal class CommentPreview(signedIn: Boolean) {
+internal class CommentPreview(signedIn: Boolean, initialDisabled: Boolean = false) {
     var request by mutableIntStateOf(0)
     var refreshOnReturn = false
+    var returnedFromComments = false
     var first by mutableStateOf<PixivComment?>(null)
     var total by mutableStateOf<Int?>(null)
-    var hint by mutableStateOf<Int?>(if (signedIn) R.string.search_loading else R.string.comments_login)
+    var disabled by mutableStateOf(initialDisabled)
+    var hint by mutableStateOf<Int?>(
+        when {
+            initialDisabled -> R.string.preview_comments_disabled
+            signedIn -> R.string.search_loading
+            else -> R.string.comments_login
+        },
+    )
     var emojiMap by mutableStateOf<Map<String, String>>(emptyMap())
 }
 
@@ -79,11 +88,20 @@ internal fun rememberCommentPreview(
     workId: String,
     novel: Boolean,
     account: String?,
+    commentsDisabled: Boolean = false,
+    knownTotal: Int? = null,
 ): CommentPreview {
-    val preview = remember(api, workId, novel, account) { CommentPreview(account != null) }
+    val preview = remember(api, workId, novel, account) { CommentPreview(account != null, commentsDisabled) }
+    if (commentsDisabled && !preview.disabled) {
+        preview.disabled = true
+        if (preview.first == null && (preview.hint == R.string.preview_empty || preview.hint == R.string.comments_login)) {
+            preview.hint = R.string.preview_comments_disabled
+        }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (preview.refreshOnReturn) {
             preview.refreshOnReturn = false
+            preview.returnedFromComments = true
             preview.request++
         }
     }
@@ -91,10 +109,32 @@ internal fun rememberCommentPreview(
         if (account == null || preview.request == 0) return@LaunchedEffect
         try {
             val page = api.comments(workId, novel)
+            val isDisabled = commentsDisabled || page.commentsDisabled
+            preview.disabled = isDisabled
             preview.first = page.comments.firstOrNull()
-            preview.total = page.total?.takeIf { it > 0 || preview.first == null }
+            val minImplied = page.comments.size + page.comments.count { it.hasReplies }
+            val pageTotal = page.total
+            val suspectTotal = pageTotal == null || (page.nextCursor == null && pageTotal < minImplied)
+            val returned = preview.returnedFromComments
+            preview.returnedFromComments = false
+            val resolvedTotal = when {
+                !suspectTotal -> pageTotal
+                !returned && knownTotal != null && knownTotal >= minImplied -> knownTotal
+                else -> {
+                    val fetchedTotal = try {
+                        api.commentTotalCount(workId, novel)
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: Exception) {
+                        null
+                    }?.takeIf { it >= minImplied }
+                    fetchedTotal ?: pageTotal?.let { maxOf(it, minImplied) } ?: knownTotal?.takeIf { it >= minImplied }
+                }
+            }
+            preview.total = resolvedTotal?.takeIf { it > 0 || preview.first == null }
             preview.hint = when {
                 preview.first != null -> null
+                isDisabled -> R.string.preview_comments_disabled
                 page.nextCursor != null || (page.total ?: 0) > 0 -> R.string.preview_unavailable
                 else -> R.string.preview_empty
             }
@@ -107,7 +147,11 @@ internal fun rememberCommentPreview(
         } catch (e: Exception) {
             preview.first = null
             preview.total = null
-            preview.hint = if ((e as? PixivException)?.code == 401) R.string.comments_login else R.string.preview_unavailable
+            preview.hint = when {
+                preview.disabled -> R.string.preview_comments_disabled
+                (e as? PixivException)?.code == 401 -> R.string.comments_login
+                else -> R.string.preview_unavailable
+            }
         }
     }
     return preview
@@ -123,12 +167,12 @@ internal fun CommentsEntry(
     translationConfig: TranslationConfig? = null,
 ) {
     LaunchedEffect(preview) { if (preview.request == 0) preview.request++ }
-    val haptics = LocalHapticFeedback.current
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val first = preview.first
     val total = preview.total
-    val empty = preview.hint == R.string.preview_empty
+    val disabled = preview.disabled
+    val empty = !disabled && preview.hint == R.string.preview_empty
     val formattedCount = remember(total) { total?.let { NumberFormat.getIntegerInstance().format(it) } }
     val buttonAnchor = rememberControlAnchor("comments-entry-$workId", 12.dp)
     val rowAnchor = rememberControlAnchor("comments-preview-$workId", 12.dp)
@@ -169,54 +213,60 @@ internal fun CommentsEntry(
                 translationConfig = translationConfig,
                 modifier = Modifier.controlSource(rowAnchor, colors.card),
                 onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     rowAnchor.withMotion { open(null, false) }
                 },
             )
+            if (disabled) {
+                Text(
+                    text = stringResource(R.string.preview_comments_disabled),
+                    kind = CouiTextKind.ItemSummary,
+                    color = colors.summary,
+                )
+            }
         } else {
-            preview.hint?.let {
+            val hintRes = if (disabled) R.string.preview_comments_disabled else preview.hint
+            hintRes?.let {
                 Text(text = stringResource(it), kind = CouiTextKind.ItemSummary, color = colors.summary)
             }
         }
-        val buttonInteraction = remember { MutableInteractionSource() }
-        val actionBg = if (dark) colors.title.copy(alpha = 0.09f) else colors.background
-        val actionSourceBg = if (dark) androidx.compose.ui.graphics.Color(0xFF28282A) else colors.background
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 36.dp)
-                .controlSource(buttonAnchor, actionSourceBg)
-                .clip(EntryActionShape)
-                .background(actionBg)
-                .couiButtonFeedback(dark, buttonInteraction)
-                .clickable(buttonInteraction, indication = null, role = Role.Button) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    buttonAnchor.withMotion { open(null, empty) }
-                }
-                .padding(horizontal = 14.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(
-                imageVector = if (empty) CouiIcons.Outlined.Pen else LucideThin.MessageCircle,
-                contentDescription = null,
-                tint = colors.summary,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = when {
-                    empty -> stringResource(R.string.preview_write)
-                    first == null || total == null -> stringResource(R.string.preview_view)
-                    else -> pluralStringResource(R.plurals.preview_view_count, total, total)
-                },
-                kind = CouiTextKind.ItemSummary,
-                color = if (empty) colors.summary else colors.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(4.dp))
-            NextChevron()
+        if (!(disabled && first == null)) {
+            val actionBg = if (dark) colors.title.copy(alpha = 0.09f) else colors.background
+            val actionSourceBg = if (dark) androidx.compose.ui.graphics.Color(0xFF28282A) else colors.background
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 36.dp)
+                    .controlSource(buttonAnchor, actionSourceBg)
+                    .clip(EntryActionShape)
+                    .background(actionBg)
+                    .softClickable(dark = dark, role = Role.Button) {
+                        buttonAnchor.withMotion { open(null, empty && !disabled) }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = if (empty) CouiIcons.Outlined.Pen else LucideThin.MessageCircle,
+                    contentDescription = null,
+                    tint = colors.summary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = when {
+                        empty -> stringResource(R.string.preview_write)
+                        first == null || total == null -> stringResource(R.string.preview_view)
+                        else -> pluralStringResource(R.plurals.preview_view_count, total, total)
+                    },
+                    kind = CouiTextKind.ItemSummary,
+                    color = if (empty) colors.summary else colors.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.width(4.dp))
+                NextChevron()
+            }
         }
     }
 }
@@ -232,7 +282,6 @@ private fun PreviewRow(
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
-    val interaction = remember { MutableInteractionSource() }
     val translator = rememberInlineTranslation(
         sourceText = comment.text,
         service = translation,
@@ -244,8 +293,7 @@ private fun PreviewRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(EntryActionShape)
-            .couiButtonFeedback(dark, interaction, list = true)
-            .clickable(interaction, indication = null, onClick = onClick)
+            .softClickable(dark = dark, onClick = onClick)
             .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

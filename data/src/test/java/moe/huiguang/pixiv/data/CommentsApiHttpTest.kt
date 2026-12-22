@@ -319,4 +319,80 @@ class CommentsApiHttpTest {
         assertTrue(api.followUser("9"))
         assertEquals(2, requests.size)
     }
+
+    @Test
+    fun `disabled comments are parsed from detail, comments feed, error payloads and writes`() = withApi({
+        when (it.requestURI.path) {
+            "/v1/illust/detail" -> it.reply(
+                """{"illust":{"id":101,"title":"Closed","type":"illust","image_urls":{"square_medium":"https://i.pximg.net/s.jpg","medium":"https://i.pximg.net/m.jpg","large":"https://i.pximg.net/l.jpg"},"user":{"id":11,"name":"pixiv"},"width":100,"height":100,"page_count":1,"tags":[],"total_view":10,"total_bookmarks":1,"x_restrict":0,"comment_access_control":1}}""",
+            )
+            "/v2/novel/detail" -> it.reply(
+                """{"novel":{"id":99,"title":"Closed novel","image_urls":{"medium":"https://i.pximg.net/m.jpg"},"user":{"id":11,"name":"pixiv"},"tags":[],"text_length":100,"total_view":10,"total_bookmarks":1,"x_restrict":0,"comment_access_control":1}}""",
+            )
+            "/v3/illust/comments" -> if (it.requestURI.query.contains("illust_id=101")) {
+                it.reply(
+                    """{"comments":[{"id":1,"comment":"old","user":{"id":8,"name":"Reader"}}],"next_url":null,"comment_access_control":1}""",
+                )
+            } else {
+                it.reply("""{"error":{"user_message":"この作品はコメントを受け付けていません。"}}""", 403)
+            }
+            "/v3/novel/comments" -> it.reply("""{"comments":[],"next_url":null,"comment_access_control":1}""")
+            "/v1/illust/comment/add" -> it.reply("""{"error":{"message":"Comments are turned off for this work."}}""", 400)
+            else -> it.reply("{}", 404)
+        }
+    }) { api ->
+        assertTrue(api.illust("101")!!.commentsDisabled)
+        assertTrue(api.novel("99")!!.commentsDisabled)
+
+        val closedWithHistory = api.comments("101")
+        assertTrue(closedWithHistory.commentsDisabled)
+        assertEquals(listOf("1"), closedWithHistory.comments.map { it.id })
+
+        val closedByError = api.comments("100")
+        assertTrue(closedByError.commentsDisabled)
+        assertTrue(closedByError.comments.isEmpty())
+
+        val closedNovel = api.comments("99", novel = true)
+        assertTrue(closedNovel.commentsDisabled)
+        assertTrue(closedNovel.comments.isEmpty())
+
+        assertEquals(CommentWriteResult.Disabled, api.addComment("101", "hi"))
+    }
+
+    @Test
+    fun `web ajax commentOff marks illust and novel as commentsDisabled`() = withApi({
+        when (it.requestURI.path) {
+            "/ajax/illust/55" -> it.reply(
+                """{"error":false,"body":{"id":"55","title":"Closed web","userId":"1","userName":"A","urls":{"thumb":"t","small":"s","regular":"r","original":"o"},"pageCount":1,"illustType":0,"xRestrict":0,"width":10,"height":10,"tags":{"tags":[]},"bookmarkCount":0,"likeCount":0,"viewCount":0,"createDate":"","commentOff":1}}""",
+            )
+            "/ajax/novel/66" -> it.reply(
+                """{"error":false,"body":{"id":"66","title":"Closed web novel","userId":"1","userName":"A","coverUrl":"c","description":"","content":"hello","tags":{"tags":[]},"xRestrict":0,"characterCount":5,"readingTime":1,"bookmarkCount":0,"likeCount":0,"viewCount":0,"createDate":"","commentOff":1}}""",
+            )
+            else -> it.reply("{}", 404)
+        }
+    }, loggedIn = false) { api ->
+        assertTrue(api.illust("55")!!.commentsDisabled)
+        assertTrue(api.novel("66")!!.commentsDisabled)
+    }
+
+    @Test
+    fun `missing total_comments with has_replies stays null and detail commentTotalCount returns authoritative count`() = withApi({
+        when (it.requestURI.path) {
+            "/v3/illust/comments" -> it.reply(
+                """{"comments":[{"id":1,"comment":"root","has_replies":true},{"id":2,"comment":"second","has_replies":false}],"next_url":null}""",
+            )
+            "/v1/illust/detail" -> it.reply(
+                """{"illust":{"id":42,"title":"t","type":"illust","total_comments":5,"user":{"id":1,"name":"A"}}}""",
+            )
+            "/v2/novel/detail" -> it.reply(
+                """{"novel":{"id":77,"title":"n","total_comments":9,"user":{"id":1,"name":"A"}}}""",
+            )
+            else -> it.reply("{}", 404)
+        }
+    }) { api ->
+        val page = api.comments("42")
+        assertNull(page.total)
+        assertEquals(5, api.commentTotalCount("42", novel = false))
+        assertEquals(9, api.commentTotalCount("77", novel = true))
+    }
 }

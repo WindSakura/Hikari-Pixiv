@@ -1,10 +1,13 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.account
 
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,7 +42,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -52,7 +55,6 @@ import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiDialogActionStyle
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.Dialog
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
@@ -72,6 +74,8 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.RetryableImage
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 
@@ -88,6 +92,7 @@ fun AccountManagementScreen(
     onSwitchAccount: (userId: String) -> Boolean,
     onRemoveAccount: (userId: String) -> Boolean,
     onLogoutAll: () -> Unit,
+    onRefreshActiveCover: () -> Unit = {},
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
@@ -98,13 +103,16 @@ fun AccountManagementScreen(
     val scroll = rememberScrollState()
     val context = LocalContext.current
     val resources = LocalResources.current
-    val haptics = LocalHapticFeedback.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val state by settings.state.collectAsState()
     val activeUid = state.session?.userId
     val accounts = state.accounts
+
+    LaunchedEffect(activeUid) {
+        if (activeUid != null) onRefreshActiveCover()
+    }
 
     var removeTargetUid by rememberSaveable { mutableStateOf<String?>(null) }
     var lastRemoveTargetLabel by rememberSaveable { mutableStateOf("") }
@@ -171,7 +179,6 @@ fun AccountManagementScreen(
                                         if (isActive) {
                                             onOpenAccountInfo()
                                         } else if (onSwitchAccount(account.userId)) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             Toast.makeText(
                                                 context,
                                                 resources.getString(
@@ -216,7 +223,7 @@ fun AccountManagementScreen(
                     if (activeUid != null || accounts.isNotEmpty()) {
                         Group {
                             if (activeUid != null) {
-                                Item(onClick = { confirmLogoutCurrent = true }) {
+                                Item(onClick = touchAction { confirmLogoutCurrent = true }) {
                                     Text(
                                         text = if (accounts.size > 1) {
                                             stringResource(R.string.account_logout_current)
@@ -230,7 +237,7 @@ fun AccountManagementScreen(
                             }
                             if (accounts.size > 1 || (activeUid == null && accounts.isNotEmpty())) {
                                 if (activeUid != null) Divider()
-                                Item(onClick = { confirmLogoutAll = true }) {
+                                Item(onClick = touchAction { confirmLogoutAll = true }) {
                                     Text(
                                         text = stringResource(R.string.account_logout_all),
                                         kind = CouiTextKind.ItemTitle,
@@ -279,7 +286,7 @@ fun AccountManagementScreen(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.action_confirm),
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 val uid = removeTargetUid
                 removeTargetUid = null
                 if (uid != null && onRemoveAccount(uid)) {
@@ -295,7 +302,7 @@ fun AccountManagementScreen(
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = { removeTargetUid = null },
+            onClick = touchAction { removeTargetUid = null },
         ),
     )
 
@@ -316,7 +323,7 @@ fun AccountManagementScreen(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.action_confirm),
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 confirmLogoutCurrent = false
                 if (accounts.size > 1 && activeUid != null) {
                     onRemoveAccount(activeUid)
@@ -329,7 +336,7 @@ fun AccountManagementScreen(
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = { confirmLogoutCurrent = false },
+            onClick = touchAction { confirmLogoutCurrent = false },
         ),
     )
 
@@ -342,7 +349,7 @@ fun AccountManagementScreen(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.action_confirm),
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 confirmLogoutAll = false
                 onLogoutAll()
             },
@@ -351,7 +358,7 @@ fun AccountManagementScreen(
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = { confirmLogoutAll = false },
+            onClick = touchAction { confirmLogoutAll = false },
         ),
     )
 }
@@ -365,8 +372,6 @@ private fun AccountEntryRow(
     onSelect: () -> Unit,
     onRemoveClick: () -> Unit,
 ) {
-    val mainSource = remember { MutableInteractionSource() }
-    val deleteSource = remember { MutableInteractionSource() }
     val secondary = remember(account.mailAddress, account.account) {
         account.maskedMailAddress().ifBlank {
             account.account.takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty()
@@ -382,10 +387,8 @@ private fun AccountEntryRow(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .couiButtonFeedback(dark, mainSource, enabled = true, list = true)
-                .clickable(
-                    interactionSource = mainSource,
-                    indication = null,
+                .softClickable(
+                    dark = dark,
                     role = Role.Button,
                     onClick = onSelect,
                 )
@@ -448,10 +451,8 @@ private fun AccountEntryRow(
                     .padding(end = 6.dp)
                     .size(48.dp)
                     .clip(CircleShape)
-                    .couiButtonFeedback(dark, deleteSource, enabled = true)
-                    .clickable(
-                        interactionSource = deleteSource,
-                        indication = null,
+                    .softClickable(
+                        dark = dark,
                         role = Role.Button,
                         onClick = onRemoveClick,
                     ),

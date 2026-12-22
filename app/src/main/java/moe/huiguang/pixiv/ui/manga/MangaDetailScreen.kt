@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.manga
 
 import androidx.compose.runtime.Composable
@@ -32,7 +37,7 @@ fun MangaDetailScreen(
     settings: SettingsStore,
     onBack: () -> Unit,
     onOpenViewer: (Int) -> Unit,
-    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?) -> Unit,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?, commentsDisabled: Boolean) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
@@ -74,7 +79,7 @@ fun MangaDetailContent(
     api: PixivApi,
     onBack: () -> Unit,
     onOpenViewer: (Int) -> Unit,
-    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?) -> Unit,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?, commentsDisabled: Boolean) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,

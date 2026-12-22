@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.author
 
 import moe.huiguang.pixiv.design.components.movingHeader
@@ -113,6 +118,7 @@ import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.computeAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
@@ -1059,7 +1065,7 @@ private fun AuthorTopBar(
                         CouiMenuItem(value = 4, text = stringResource(R.string.detail_copy_link)),
                         CouiMenuItem(value = 5, text = stringResource(R.string.detail_action_share)),
                     ),
-                    onItemClick = { item ->
+                    onItemClick = touchSelection { item ->
                         menuExpanded = false
                         when (item.value) {
                             in 0..2 -> onSelectFilter(item.value)

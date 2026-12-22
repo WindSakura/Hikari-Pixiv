@@ -1,8 +1,12 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.settings
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -92,6 +97,9 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.WindowWidthTier
 import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.SwitchSettingItem
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberWindowWidthTier
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
@@ -343,7 +351,7 @@ fun TranslationSettingsScreen(
                                     LlmProviderPreset.matchByBaseUrl(state.translationLlmBaseUrl)
                                 }
                                 Item(
-                                    onClick = { presetDialogVisible = true },
+                                    onClick = touchAction { presetDialogVisible = true },
                                     trailing = { NextChevron() },
                                     summary = {
                                         Text(
@@ -380,8 +388,8 @@ fun TranslationSettingsScreen(
                                 Divider()
                                 Item(
                                     enabled = !fetchingModels,
-                                    onClick = {
-                                        if (fetchingModels) return@Item
+                                    onClick = touchAction {
+                                        if (fetchingModels) return@touchAction
                                         fetchingModels = true
                                         modelsErrorText = null
                                         val cfg = settings.current.translationConfig
@@ -452,7 +460,7 @@ fun TranslationSettingsScreen(
                                             modifier = Modifier
                                                 .size(36.dp)
                                                 .clip(CircleShape)
-                                                .clickable(role = Role.Button) {
+                                                .softClickable(role = Role.Button) {
                                                     showApiKey = !showApiKey
                                                 },
                                             contentAlignment = Alignment.Center,
@@ -490,7 +498,7 @@ fun TranslationSettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = !testing,
                                 style = CouiButtonStyle.Primary,
-                                onClick = {
+                                onClick = touchAction(HapticFeedbackType.Confirm) {
                                     testing = true
                                     testResultText = null
                                     testErrorText = null
@@ -554,7 +562,7 @@ fun TranslationSettingsScreen(
                             )
                         }
                         Item(
-                            onClick = {
+                            onClick = touchAction {
                                 cacheStats = translation.cacheStats()
                                 if (cacheStats.entryCount > 0 || cacheStats.sizeBytes > 0L) {
                                     clearCacheDialogVisible = true
@@ -604,7 +612,7 @@ fun TranslationSettingsScreen(
             backdrop = windowBackdrop,
             confirmAction = CouiDialogAction(
                 text = stringResource(R.string.action_confirm),
-                onClick = {
+                onClick = touchAction(HapticFeedbackType.Confirm) {
                     translation.clearCache()
                     cacheStats = translation.cacheStats()
                     clearCacheDialogVisible = false
@@ -614,7 +622,7 @@ fun TranslationSettingsScreen(
             ),
             dismissAction = CouiDialogAction(
                 text = stringResource(R.string.action_cancel),
-                onClick = { clearCacheDialogVisible = false },
+                onClick = touchAction { clearCacheDialogVisible = false },
             ),
         )
 
@@ -632,7 +640,7 @@ fun TranslationSettingsScreen(
             items = presetChoices,
             selectedValue = selectedPreset ?: LlmProviderPreset.OPENAI,
             placement = if (isLargeScreen) CouiDialogPlacement.Center else CouiDialogPlacement.Bottom,
-            onItemSelected = { chosen ->
+            onItemSelected = touchSelection { chosen ->
                 baseUrlState.setTextAndPlaceCursorAtEnd(chosen.baseUrl)
                 modelState.setTextAndPlaceCursorAtEnd(chosen.defaultModel)
                 settings.setTranslationLlmBaseUrl(chosen.baseUrl)
@@ -647,7 +655,7 @@ fun TranslationSettingsScreen(
                 listOf(
                     CouiDialogAction(
                         text = stringResource(R.string.action_cancel),
-                        onClick = { presetDialogVisible = false },
+                        onClick = touchAction { presetDialogVisible = false },
                     ),
                 ),
             ),
@@ -663,7 +671,7 @@ fun TranslationSettingsScreen(
             items = modelChoices,
             selectedValue = state.translationLlmModel.ifBlank { modelChoices.firstOrNull()?.value.orEmpty() },
             placement = if (isLargeScreen) CouiDialogPlacement.Center else CouiDialogPlacement.Bottom,
-            onItemSelected = { chosenModel ->
+            onItemSelected = touchSelection { chosenModel ->
                 modelState.setTextAndPlaceCursorAtEnd(chosenModel)
                 settings.setTranslationLlmModel(chosenModel)
                 modelsDialogVisible = false
@@ -673,7 +681,7 @@ fun TranslationSettingsScreen(
                 listOf(
                     CouiDialogAction(
                         text = stringResource(R.string.action_cancel),
-                        onClick = { modelsDialogVisible = false },
+                        onClick = touchAction { modelsDialogVisible = false },
                     ),
                 ),
             ),
@@ -706,7 +714,7 @@ internal fun <T> MenuSettingItem(
                 end = CouiPageDefaults.rowPadding,
                 bottom = CouiPageDefaults.contentPadding + if (last) 2.dp else 0.dp,
             ),
-            onClick = { anchor.open { expanded = true } },
+            onClick = touchAction { anchor.open { expanded = true } },
             summary = summary?.let { label ->
                 @Composable { Text(text = label, kind = CouiTextKind.ItemSummary, color = colors.summary) }
             },
@@ -743,7 +751,7 @@ internal fun <T> MenuSettingItem(
             onDismissRequest = { expanded = false },
             items = items,
             showSelectionCheckmark = true,
-            onItemClick = { item ->
+            onItemClick = touchSelection { item ->
                 expanded = false
                 onSelect(item.value)
             },

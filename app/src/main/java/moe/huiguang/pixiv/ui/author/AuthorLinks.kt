@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.author
 
 import androidx.compose.ui.graphics.Color
@@ -124,6 +129,7 @@ fun buildLinkedBioAnnotatedString(
             color = linkColor,
             textDecoration = TextDecoration.Underline,
         ),
+        pressedStyle = SpanStyle(background = linkColor.copy(alpha = 0.09f)),
     )
     for (link in inlineLinks) {
         val range = link.range ?: continue

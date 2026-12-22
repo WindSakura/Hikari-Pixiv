@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.home
 
 import moe.huiguang.pixiv.design.components.placeChrome
@@ -140,6 +145,9 @@ import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.WindowWidthTier
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.rememberWindowWidthTier
@@ -472,7 +480,7 @@ fun HomeTopBar(
         placement = if (isLargeScreen) CouiDialogPlacement.Center else CouiDialogPlacement.Bottom,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.action_confirm),
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 val chosenDate = LocalDate.ofEpochDay(draftEpochDay).coerceIn(MIN_RANKING_DATE, maxRankingDate)
                 val targetTab = if (draftModeIndex == 1) 2 else 0
                 tabState.rankingDate = chosenDate.toString()
@@ -485,7 +493,7 @@ fun HomeTopBar(
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = { tabState.rankingDatePickerVisible = false },
+            onClick = touchAction { tabState.rankingDatePickerVisible = false },
         ),
         material = dialogMaterial,
         backdrop = windowBackdrop,
@@ -496,7 +504,7 @@ fun HomeTopBar(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             labels = modeLabels,
             selectedIndex = draftModeIndex.coerceIn(0, 1),
-            onSelected = { draftModeIndex = it },
+            onSelected = touchSelection { draftModeIndex = it },
         )
         CalendarPicker(
             value = LocalDate.ofEpochDay(draftEpochDay).coerceIn(MIN_RANKING_DATE, maxRankingDate),
@@ -993,7 +1001,7 @@ fun HomeScreen(
                                                         color = colors.summary,
                                                     )
                                                 },
-                                                onClick = onLogin,
+                                                onClick = touchAction(action = onLogin),
                                             ) {
                                                 Text(
                                                     text = stringResource(R.string.home_login_hint),
@@ -1040,7 +1048,7 @@ fun HomeScreen(
                                     CenteredReadableBox {
                                         Group {
                                             Item(
-                                                onClick = { tabState.rankingDatePickerVisible = true },
+                                                onClick = touchAction { tabState.rankingDatePickerVisible = true },
                                                 trailing = {
                                                     Text(
                                                         text = stringResource(R.string.ranking_reset_latest_short),
@@ -1048,7 +1056,7 @@ fun HomeScreen(
                                                         color = colors.accent,
                                                         modifier = Modifier
                                                             .clip(CouiCapsuleShape)
-                                                            .clickable {
+                                                            .softClickable(dark = dark) {
                                                                 tabState.rankingDate = null
                                                                 scope.launch {
                                                                     gridStates[HOME_SECTION_RANKING].scrollToItem(0)
@@ -1449,7 +1457,7 @@ private fun HomeTopBarSurface(
                     modifier = Modifier.widthIn(min = 168.dp),
                     offset = DpOffset(0.dp, 8.dp),
                     items = categoryItems,
-                    onItemClick = { item ->
+                    onItemClick = touchSelection { item ->
                         if (shouldDismissMenu(item.value)) {
                             menuOpen = false
                         }
@@ -1692,7 +1700,7 @@ private fun CategorySegmentedControl(
         modifier = controlModifier,
         labels = labels,
         selectedIndex = selected,
-        onSelected = onSelected,
+        onSelected = touchSelection(onSelected),
         backdrop = backdrop,
     )
 }

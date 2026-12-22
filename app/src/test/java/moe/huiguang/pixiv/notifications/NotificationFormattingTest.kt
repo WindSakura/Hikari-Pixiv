@@ -46,4 +46,24 @@ class NotificationFormattingTest {
         assertTrue(NotificationPollPolicy.shouldSkipFollowingForForeground(now - 30 * 60_000L, now, 120))
         assertFalse(NotificationPollPolicy.shouldSkipFollowingForForeground(now - 120 * 60_000L, now, 120))
     }
+
+    @Test
+    fun `sanitizeWorkNotificationThumbUrl strips images for R-18 and R-18G`() {
+        val url = "https://i.pximg.net/sample.jpg"
+        assertEquals(url, NotificationPollPolicy.sanitizeWorkNotificationThumbUrl(0, url))
+        assertEquals("", NotificationPollPolicy.sanitizeWorkNotificationThumbUrl(1, url))
+        assertEquals("", NotificationPollPolicy.sanitizeWorkNotificationThumbUrl(2, url))
+    }
+
+    @Test
+    fun `contentFilter hides works matching blocked tags`() {
+        val filter = moe.huiguang.pixiv.data.store.ContentFilter(
+            r18 = moe.huiguang.pixiv.data.store.ContentFilterPolicy.SHOW,
+            r18g = moe.huiguang.pixiv.data.store.ContentFilterPolicy.SHOW,
+            ai = moe.huiguang.pixiv.data.store.ContentFilterPolicy.SHOW,
+            blockedTags = setOf("spoiler"),
+        )
+        assertTrue(filter.shouldHide(0, 0, listOf("illustration", "spoiler")))
+        assertFalse(filter.shouldHide(0, 0, listOf("illustration", "landscape")))
+    }
 }

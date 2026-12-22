@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.design.components
 
 import androidx.compose.animation.animateColorAsState
@@ -57,6 +62,7 @@ fun GlowChip(
     textColor: Color? = null,
     supportingText: String? = null,
     onLongClick: (() -> Unit)? = null,
+    haptic: HapticFeedbackType = HapticFeedbackType.SegmentTick,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val haptics = LocalHapticFeedback.current
@@ -81,10 +87,8 @@ fun GlowChip(
         contourColor = resolvedContourColor,
         chipTabShadow = chipTabShadow && resolvedColored == null && !selected,
         cancelSpotlightOnScroll = true,
-        onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        },
+        haptic = haptic,
+        onClick = onClick,
         // combinedClickable inside GlowSurface already performs platform LongPress haptics once.
         onLongClick = onLongClick,
         foregroundComposition = true,
@@ -148,6 +152,7 @@ fun FollowChip(
     GlowChip(
         text = label,
         selected = !isFollowed,
+        haptic = if (isFollowed) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
         whiteMaterial = !dark,
         colored = targetColor,
         textColor = targetTextColor,

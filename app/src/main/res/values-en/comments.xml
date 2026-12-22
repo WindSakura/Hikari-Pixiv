@@ -30,4 +30,5 @@
     <string name="comments_resend">Send again anyway</string>
     <string name="comments_check_send">Send again?</string>
     <string name="comments_no_target">That comment is no longer available. Choose another comment or cancel your reply.</string>
+    <string name="comments_disabled">The creator has turned off comments</string>
 </resources>

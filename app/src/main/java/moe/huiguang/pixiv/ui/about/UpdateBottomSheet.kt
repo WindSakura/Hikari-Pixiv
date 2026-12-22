@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.about
 
 import android.content.Context
@@ -87,6 +92,7 @@ import moe.huiguang.pixiv.data.net.sanitizeUserFacingError
 import moe.huiguang.pixiv.data.store.AppLanguage
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.formatUiError
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.ui.common.CategoryBadge
 import moe.huiguang.pixiv.ui.common.ExpandableText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
@@ -264,7 +270,7 @@ fun UpdateBottomSheet(
         scrollableContent = false,
         leadingButton = if (!isForceUpdate) {
             CouiSheetButton(
-                onClick = { visible.value = false },
+                onClick = touchAction { visible.value = false },
                 icon = {
                     Image(
                         imageVector = CouiIcons.Filled.Back,

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.design.components
 
 import android.graphics.BlendMode as AndroidBlendMode
@@ -81,7 +86,6 @@ import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.effect.CouiFloatingShadow
 import com.itos.coui.effect.CouiFloatingSurface
 import com.itos.coui.effect.LocalCouiContourGlowEnabled
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.effect.couiFabFeedback
 import com.itos.coui.effect.couiFloatingPair
 import com.itos.coui.floatingactionbutton.CouiFabDefaults
@@ -622,7 +626,6 @@ private fun SwipeRevealSurface(
         val fullContentWidthPx = with(density) { fullContentWidth.roundToPx() }
 
         if (!swipeActive) {
-            val idleInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -630,10 +633,8 @@ private fun SwipeRevealSurface(
                     .clip(WorkRowCardShape)
                     .background(colors.card)
                     .then(modifier)
-                    .couiButtonFeedback(dark, idleInteraction, enabled = !deleteAnimating, list = true)
-                    .clickable(
-                        interactionSource = idleInteraction,
-                        indication = null,
+                    .softClickable(
+                        dark = dark,
                         enabled = !deleteAnimating,
                         onClickLabel = stringResource(R.string.history_view_details),
                         onClick = { latestOnClick() },

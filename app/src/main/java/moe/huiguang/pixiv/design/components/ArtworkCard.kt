@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.design.components
 
 import android.os.SystemClock
@@ -61,7 +66,6 @@ import androidx.compose.ui.unit.sp
 import coil3.memory.MemoryCache
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.effect.SpotlightPreset
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.layout.CouiPageDefaults
@@ -787,7 +791,7 @@ private fun CardFavoriteButton(
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val haptics = LocalHapticFeedback.current
+    val feedback = if (liked) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn
     val favoriteColor = if (dark) CouiColor.Night.RED else CouiColor.Day.RED
     val tint = if (liked) Color.White else colors.summary
     val label = stringResource(if (liked) R.string.detail_favorited_short else R.string.detail_favorite)
@@ -806,12 +810,8 @@ private fun CardFavoriteButton(
             contourColor = null,
             interactive = onClick != null,
             cancelSpotlightOnScroll = true,
-            onClick = onClick?.let {
-                {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    it()
-                }
-            },
+            haptic = feedback,
+            onClick = onClick,
             foregroundComposition = true,
             staticSurface = true,
             fixedSize = FavoriteButtonSize,
@@ -824,7 +824,6 @@ private fun CardFavoriteButton(
             )
         }
     } else {
-        val interaction = remember { MutableInteractionSource() }
         val fallbackBg = when {
             liked -> favoriteColor
             dark -> Color(0xFF2C2C2E)
@@ -842,15 +841,11 @@ private fun CardFavoriteButton(
                 .then(
                     if (onClick != null) {
                         Modifier
-                            .couiButtonFeedback(dark, interaction, enabled = true)
-                            .clickable(
-                                interactionSource = interaction,
-                                indication = null,
+                            .softClickable(
+                                dark = dark,
                                 role = Role.Button,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onClick()
-                                },
+                                haptic = feedback,
+                                onClick = onClick,
                             )
                     } else {
                         Modifier

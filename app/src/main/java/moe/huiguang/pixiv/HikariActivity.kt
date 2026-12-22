@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv
 
 import moe.huiguang.pixiv.design.components.ProvideMotionPlacement
@@ -39,6 +44,10 @@ internal val LocalVolumeKeyHandler = staticCompositionLocalOf<MutableState<((Key
  * lets the ROM own the task transitions and the predictive back animation.
  */
 abstract class HikariActivity : ComponentActivity() {
+
+    // Keep each bar legible until the theme reveal reaches its background.
+    internal var themeWaveStatusDark by mutableStateOf<Boolean?>(null)
+    internal var themeWaveNavigationDark by mutableStateOf<Boolean?>(null)
 
     internal val artworkMotion by lazy { moe.huiguang.pixiv.nav.ArtworkWindowTransition() }
     internal val motionBars by lazy { mutableMapOf<Any, moe.huiguang.pixiv.design.components.MotionBar>() }
@@ -88,16 +97,19 @@ abstract class HikariActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
             }
+            val statusDark = themeWaveStatusDark ?: dark
+            val navigationDark = themeWaveNavigationDark ?: dark
             SideEffect {
                 currentRevision
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !dark
-                    isAppearanceLightNavigationBars = !dark
+                    isAppearanceLightStatusBars = !statusDark
+                    isAppearanceLightNavigationBars = !navigationDark
                 }
             }
             HikariTheme(
                 darkTheme = dark,
                 contourGlow = state.contourGlow,
+                touchHaptics = state.touchHaptics,
             ) {
                 ProvideCouiMenuBackdrop(isolateContent = false) { windowSource ->
                     CompositionLocalProvider(LocalVolumeKeyHandler provides volumeKeyHandlerState) {

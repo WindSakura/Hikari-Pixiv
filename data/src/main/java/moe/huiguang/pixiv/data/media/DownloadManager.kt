@@ -1,7 +1,14 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.media
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +34,8 @@ import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.IllustDetail
 import moe.huiguang.pixiv.data.model.IllustPage
 import moe.huiguang.pixiv.data.model.NovelDetail
+import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.PixivException
 import moe.huiguang.pixiv.data.net.sanitizeUserFacingError
 import moe.huiguang.pixiv.data.store.SettingsStore
 import java.util.Locale
@@ -76,6 +85,7 @@ data class DownloadTaskSnapshot(
     val lastSavedPath: String = "",
     val error: String = "",
     val createdAt: Long,
+    val pageFingerprints: Map<Int, VerifiedFileFingerprint> = emptyMap(),
 ) {
     val completedCount: Int get() = completedIndices.size
     val totalCount: Int get() = request.items.size
@@ -107,6 +117,7 @@ class DownloadManager(
 
     private val pendingQueue = ArrayDeque<QueuedWork>()
     private var activeJob: Job? = null
+    private val lastOnlineVerifyRateLimitedAt = AtomicLong(0L)
 
     suspend fun loadOfflineIllust(workId: String): OfflineIllustRecord? = withContext(Dispatchers.IO) {
         offlineStore.loadVerifiedIllust(workId) ?: recoverOfflineIllustFromHistory(workId)
@@ -228,6 +239,7 @@ class DownloadManager(
                         lastSavedPath = "",
                         error = "",
                         createdAt = now,
+                        pageFingerprints = emptyMap(),
                     )
                 } else {
                     cur.copy(
@@ -272,6 +284,7 @@ class DownloadManager(
 
         val completedSet = initial.completedIndices.toMutableSet()
         val uriList = initial.savedUris.toMutableList()
+        val fingerprintMap = initial.pageFingerprints.toMutableMap()
         var lastPath = initial.lastSavedPath
         val itemFractions = ConcurrentHashMap<Int, Float>()
         completedSet.forEach { itemFractions[it] = 1f }
@@ -369,15 +382,29 @@ class DownloadManager(
                                 completedSet += target.pageIndex
                                 itemFractions[target.pageIndex] = 1f
                                 result.contentUri?.let { uri ->
+                                    val meta = DownloadSecurity.queryContentMetadata(appContext.contentResolver, Uri.parse(uri))
+                                    val fp = if (result.sha256.isNotBlank() && result.byteSize > 0L) {
+                                        VerifiedFileFingerprint(
+                                            uri = uri,
+                                            sha256 = result.sha256,
+                                            byteSize = result.byteSize,
+                                            mimeType = result.mimeType,
+                                            lastModifiedSec = meta.second,
+                                        )
+                                    } else {
+                                        null
+                                    }
                                     if (uri !in uriList) uriList += uri
+                                    if (fp != null) fingerprintMap[target.pageIndex] = fp
                                     if (req.kind == HistoryEntry.KIND_NOVEL) {
-                                        req.offlineNovel?.let { n -> offlineStore.saveNovelMetadata(n, uri) }
+                                        req.offlineNovel?.let { n -> offlineStore.saveNovelMetadata(n, uri, fp) }
                                     } else {
                                         offlineStore.recordIllustPageUris(
                                             workId = req.workId,
                                             fallbackDetail = req.offlineIllust,
                                             fallbackPages = req.offlinePages,
                                             newPageUris = mapOf(target.pageIndex to uri),
+                                            newPageFingerprints = if (fp != null) mapOf(target.pageIndex to fp) else emptyMap(),
                                         )
                                     }
                                     _offlineRevision.value = _offlineRevision.value + 1
@@ -391,6 +418,7 @@ class DownloadManager(
                                         progressFraction = frac.coerceIn(0f, 1f),
                                         savedUris = uriList.toList(),
                                         lastSavedPath = lastPath,
+                                        pageFingerprints = fingerprintMap.toMap(),
                                     )
                                 }
                             }
@@ -437,6 +465,7 @@ class DownloadManager(
                 lastSavedPath = lastPath,
                 status = finalStatus,
                 error = if (allDone) "" else firstError,
+                pageFingerprints = fingerprintMap.toMap(),
             )
             _currentTask.value = finished
             recordHistory(
@@ -466,6 +495,12 @@ class DownloadManager(
 
     private fun recordHistory(snapshot: DownloadTaskSnapshot, status: String) {
         val req = snapshot.request
+        val fps = snapshot.pageFingerprints.toSortedMap().values.toList()
+        val integrity = if (status == DownloadHistoryRecord.STATUS_COMPLETED && fps.isNotEmpty()) {
+            DownloadHistoryRecord.INTEGRITY_VERIFIED
+        } else {
+            DownloadHistoryRecord.INTEGRITY_UNCHECKED
+        }
         settings.recordDownloadHistory(
             DownloadHistoryRecord(
                 id = snapshot.id,
@@ -485,8 +520,585 @@ class DownloadManager(
                 lastPath = snapshot.lastSavedPath,
                 error = snapshot.error,
                 createdAt = snapshot.createdAt,
+                fileFingerprints = fps,
+                integrityState = integrity,
             ),
         )
+    }
+
+    /**
+     * Performs an incremental (size + mtime) or deep (SHA-256) sync check against the
+     * configured download directory.
+     *
+     * Security guarantee: makes **0 Pixiv API calls** regardless of how many fake files
+     * are present in the directory. Unknown files are strictly returned in
+     * [DownloadSyncReport.unverifiedFiles] and never written to `OfflineWorkStore`.
+     */
+    suspend fun syncDownloadRecords(
+        deepHashCheck: Boolean = false,
+        onProgress: (checked: Int, total: Int) -> Unit = { _, _ -> },
+    ): DownloadSyncReport = withContext(Dispatchers.IO) {
+        val scanned = scanDownloadDirectory()
+        val scannedByUri = scanned.files.associateBy { it.uri }
+        val hashSemaphore = Semaphore(2)
+        val records = settings.current.downloadHistory
+        val recordsWithFiles = records.filter { it.savedUris.isNotEmpty() }
+        val totalWork = recordsWithFiles.size
+        var checkedCount = 0
+        var verifiedCount = 0
+        var missingCount = 0
+        var modifiedCount = 0
+        val knownUris = ConcurrentHashMap.newKeySet<String>()
+
+        val updatedRecords = coroutineScope {
+            records.map { record ->
+                if (record.savedUris.isEmpty()) {
+                    return@map async { record }
+                }
+                async {
+                    val fpByUri = record.fileFingerprints.filter { it.uri.isNotBlank() }.associateBy { it.uri }
+                    var anyMissing = false
+                    var anyModified = false
+                    var allVerified = true
+                    var anyPresent = false
+                    val refreshedFps = ArrayList<VerifiedFileFingerprint>()
+
+                    record.savedUris.forEachIndexed { idx, uriStr ->
+                        knownUris += uriStr
+                        val existingFp = fpByUri[uriStr] ?: record.fileFingerprints.getOrNull(idx)
+                        val scannedMeta = scannedByUri[uriStr]
+                        val fallbackMeta by lazy {
+                            DownloadSecurity.queryContentMetadata(appContext.contentResolver, Uri.parse(uriStr))
+                        }
+                        val metaSize = scannedMeta?.byteSize ?: fallbackMeta.first
+                        val metaModSec = scannedMeta?.lastModifiedSec ?: fallbackMeta.second
+                        val readable = scannedMeta != null || OfflineWorkStore.isContentUriReadable(appContext, uriStr)
+                        if (!readable) {
+                            anyMissing = true
+                            allVerified = false
+                            if (existingFp != null) refreshedFps += existingFp
+                            return@forEachIndexed
+                        }
+                        anyPresent = true
+
+                        val fastPathMatches = !deepHashCheck &&
+                            existingFp != null &&
+                            existingFp.sha256.isNotBlank() &&
+                            metaSize > 0L &&
+                            metaSize == existingFp.byteSize &&
+                            (existingFp.lastModifiedSec <= 0L || metaModSec == existingFp.lastModifiedSec)
+
+                        if (fastPathMatches) {
+                            refreshedFps += if (existingFp.lastModifiedSec <= 0L && metaModSec > 0L) {
+                                existingFp.copy(lastModifiedSec = metaModSec)
+                            } else {
+                                existingFp
+                            }
+                            return@forEachIndexed
+                        }
+
+                        val verify = hashSemaphore.withPermit {
+                            DownloadSecurity.verifyContentUri(
+                                context = appContext,
+                                uriString = uriStr,
+                                expectedSha256 = existingFp?.sha256,
+                                expectedSize = existingFp?.byteSize,
+                                expectNovelText = record.kind == HistoryEntry.KIND_NOVEL,
+                            )
+                        }
+                        when (verify.status) {
+                            SingleFileVerifyStatus.VERIFIED -> {
+                                refreshedFps += VerifiedFileFingerprint(
+                                    uri = uriStr,
+                                    sha256 = verify.sha256,
+                                    byteSize = verify.byteSize,
+                                    mimeType = verify.detectedMime,
+                                    lastModifiedSec = verify.lastModifiedSec,
+                                )
+                            }
+                            SingleFileVerifyStatus.MISSING -> {
+                                anyMissing = true
+                                allVerified = false
+                                if (existingFp != null) refreshedFps += existingFp
+                            }
+                            SingleFileVerifyStatus.MODIFIED,
+                            SingleFileVerifyStatus.UNSAFE_FORMAT,
+                            SingleFileVerifyStatus.TOO_LARGE -> {
+                                anyModified = true
+                                allVerified = false
+                                if (existingFp != null) refreshedFps += existingFp
+                            }
+                            SingleFileVerifyStatus.UNVERIFIED_NO_HASH -> {
+                                allVerified = false
+                            }
+                        }
+                    }
+
+                    val nextIntegrity = when {
+                        anyModified -> DownloadHistoryRecord.INTEGRITY_MODIFIED
+                        !anyPresent || (anyMissing && record.savedUris.size == 1) -> DownloadHistoryRecord.INTEGRITY_MISSING
+                        anyMissing -> DownloadHistoryRecord.INTEGRITY_MISSING
+                        allVerified -> DownloadHistoryRecord.INTEGRITY_VERIFIED
+                        else -> DownloadHistoryRecord.INTEGRITY_UNCHECKED
+                    }
+                    synchronized(this@DownloadManager) {
+                        checkedCount++
+                        when (nextIntegrity) {
+                            DownloadHistoryRecord.INTEGRITY_VERIFIED -> verifiedCount++
+                            DownloadHistoryRecord.INTEGRITY_MISSING -> missingCount++
+                            DownloadHistoryRecord.INTEGRITY_MODIFIED -> modifiedCount++
+                        }
+                        onProgress(checkedCount, totalWork)
+                    }
+                    record.copy(
+                        fileFingerprints = if (refreshedFps.isNotEmpty()) refreshedFps else record.fileFingerprints,
+                        integrityState = nextIntegrity,
+                    )
+                }
+            }.awaitAll()
+        }
+
+        // Attempt reinstall recovery from WebDAV trusted hash manifest (zero network).
+        val manifestBySize = settings.trustedDownloadManifest().groupBy { it.byteSize }
+        val restoredRecords = ArrayList<DownloadHistoryRecord>()
+        val unverifiedFiles = ArrayList<DiscoveredExternalFile>()
+        var restoredFromManifestCount = 0
+
+        for (file in scanned.files) {
+            if (file.uri in knownUris) continue
+            if (DownloadSecurity.hasDangerousFilenameChars(file.displayName)) {
+                unverifiedFiles += file
+                continue
+            }
+            val sizeCandidates = manifestBySize[file.byteSize]
+            if (!sizeCandidates.isNullOrEmpty()) {
+                val verify = hashSemaphore.withPermit {
+                    DownloadSecurity.verifyContentUri(
+                        context = appContext,
+                        uriString = file.uri,
+                        expectedSha256 = null,
+                        expectedSize = null,
+                        expectNovelText = null,
+                    )
+                }
+                val matched = if (verify.sha256.isNotEmpty() &&
+                    (verify.status == SingleFileVerifyStatus.UNVERIFIED_NO_HASH || verify.status == SingleFileVerifyStatus.VERIFIED)
+                ) {
+                    sizeCandidates.firstOrNull { DownloadSecurity.hashesEqual(it.sha256, verify.sha256) }
+                } else {
+                    null
+                }
+                if (matched != null) {
+                    knownUris += file.uri
+                    restoredFromManifestCount++
+                    val fp = VerifiedFileFingerprint(
+                        uri = file.uri,
+                        sha256 = verify.sha256,
+                        byteSize = verify.byteSize,
+                        mimeType = verify.detectedMime,
+                        lastModifiedSec = verify.lastModifiedSec,
+                    )
+                    restoredRecords += DownloadHistoryRecord(
+                        id = "restored_${matched.kind}_${matched.workId}_${matched.pageIndex}_${verify.sha256.take(8)}",
+                        workId = matched.workId,
+                        kind = matched.kind,
+                        illustType = matched.illustType,
+                        title = matched.title.ifBlank { matched.workId },
+                        userName = matched.userName,
+                        userId = matched.userId,
+                        xRestrict = matched.xRestrict,
+                        aiType = matched.aiType,
+                        completedCount = 1,
+                        totalCount = matched.totalCount.coerceAtLeast(1),
+                        status = DownloadHistoryRecord.STATUS_COMPLETED,
+                        savedUris = listOf(file.uri),
+                        lastPath = file.relativePath.ifBlank { file.displayName },
+                        createdAt = matched.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                        fileFingerprints = listOf(fp),
+                        integrityState = DownloadHistoryRecord.INTEGRITY_VERIFIED,
+                    )
+                    continue
+                }
+            }
+            unverifiedFiles += file
+        }
+
+        settings.updateDownloadHistoryRecords { _ ->
+            (restoredRecords + updatedRecords).distinctBy { it.id }
+        }
+        if (restoredFromManifestCount > 0) {
+            _offlineRevision.value = _offlineRevision.value + 1
+        }
+
+        DownloadSyncReport(
+            checkedCount = checkedCount,
+            verifiedCount = verifiedCount,
+            missingCount = missingCount,
+            modifiedCount = modifiedCount,
+            restoredFromManifestCount = restoredFromManifestCount,
+            unverifiedFiles = unverifiedFiles,
+            truncated = scanned.truncated,
+            needsDirectoryAccess = scanned.usedMediaStoreFallback,
+        )
+    }
+
+    /**
+     * Explicit, single-item online verification triggered ONLY by user confirmation.
+     * Protects against account DoS via a 5-minute 429/403 cooldown, strict local
+     * pre-screening, and lightweight metadata checks before fetching novel bodies.
+     */
+    suspend fun verifySingleExternalFileWithPixiv(
+        file: DiscoveredExternalFile,
+        api: PixivApi,
+    ): ExternalOnlineVerifyOutcome = withContext(Dispatchers.IO) {
+        val lastLimited = lastOnlineVerifyRateLimitedAt.get()
+        if (lastLimited > 0L && System.currentTimeMillis() - lastLimited < DownloadSecurity.ONLINE_VERIFY_COOLDOWN_MS) {
+            return@withContext ExternalOnlineVerifyOutcome.RATE_LIMITED
+        }
+        if (DownloadSecurity.hasDangerousFilenameChars(file.displayName)) {
+            return@withContext ExternalOnlineVerifyOutcome.UNSAFE_LOCAL_FILE
+        }
+        val localCheck = DownloadSecurity.verifyContentUri(
+            context = appContext,
+            uriString = file.uri,
+            expectNovelText = null,
+        )
+        if (localCheck.status != SingleFileVerifyStatus.UNVERIFIED_NO_HASH &&
+            localCheck.status != SingleFileVerifyStatus.VERIFIED
+        ) {
+            return@withContext ExternalOnlineVerifyOutcome.UNSAFE_LOCAL_FILE
+        }
+        val workId = file.inferredWorkId?.takeIf { it.isNotBlank() }
+            ?: return@withContext ExternalOnlineVerifyOutcome.NOT_FOUND_ON_PIXIV
+
+        try {
+            if (localCheck.detectedMime == "text/plain") {
+                val localText = runCatching {
+                    appContext.contentResolver.openInputStream(Uri.parse(file.uri))?.use { input ->
+                        DownloadSecurity.readBoundedUtf8Text(input)
+                    }
+                }.getOrNull() ?: return@withContext ExternalOnlineVerifyOutcome.UNSAFE_LOCAL_FILE
+                val normalizedLocal = DownloadSecurity.normalizeNovelTextForCompare(localText)
+
+                // Lightweight metadata check before fetching full novel text.
+                val preview = api.novelPreview(workId)
+                    ?: return@withContext ExternalOnlineVerifyOutcome.NOT_FOUND_ON_PIXIV
+                if (preview.textCount > 0) {
+                    val delta = kotlin.math.abs(normalizedLocal.length - preview.textCount)
+                    val tolerance = maxOf(500, (preview.textCount * 0.35).toInt())
+                    if (delta > tolerance) {
+                        return@withContext ExternalOnlineVerifyOutcome.CONTENT_MISMATCH
+                    }
+                }
+                val detail = api.novel(workId)
+                    ?: return@withContext ExternalOnlineVerifyOutcome.NOT_FOUND_ON_PIXIV
+                val normalizedRemote = DownloadSecurity.normalizeNovelTextForCompare(detail.content)
+                if (normalizedLocal != normalizedRemote) {
+                    return@withContext ExternalOnlineVerifyOutcome.CONTENT_MISMATCH
+                }
+
+                val fp = VerifiedFileFingerprint(
+                    uri = file.uri,
+                    sha256 = localCheck.sha256,
+                    byteSize = localCheck.byteSize,
+                    mimeType = localCheck.detectedMime,
+                    lastModifiedSec = localCheck.lastModifiedSec,
+                )
+                offlineStore.saveNovelMetadata(detail, file.uri, fp)
+                val now = System.currentTimeMillis()
+                settings.recordDownloadHistory(
+                    DownloadHistoryRecord(
+                        id = "verified_novel_${workId}_$now",
+                        workId = workId,
+                        kind = HistoryEntry.KIND_NOVEL,
+                        title = detail.title,
+                        userName = detail.userName,
+                        userId = detail.userId,
+                        thumbUrl = detail.coverUrl,
+                        xRestrict = detail.xRestrict,
+                        aiType = detail.aiType,
+                        completedCount = 1,
+                        totalCount = 1,
+                        status = DownloadHistoryRecord.STATUS_COMPLETED,
+                        savedUris = listOf(file.uri),
+                        lastPath = file.relativePath.ifBlank { file.displayName },
+                        createdAt = now,
+                        fileFingerprints = listOf(fp),
+                        integrityState = DownloadHistoryRecord.INTEGRITY_VERIFIED,
+                    ),
+                )
+                settings.addTrustedDownloadManifestEntries(
+                    listOf(
+                        TrustedDownloadManifestEntry(
+                            workId = workId,
+                            kind = HistoryEntry.KIND_NOVEL,
+                            title = detail.title,
+                            userName = detail.userName,
+                            userId = detail.userId,
+                            xRestrict = detail.xRestrict,
+                            aiType = detail.aiType,
+                            totalCount = 1,
+                            createdAt = now,
+                            sha256 = fp.sha256,
+                            byteSize = fp.byteSize,
+                            mimeType = fp.mimeType,
+                            pageIndex = 0,
+                        ),
+                    ),
+                )
+                _offlineRevision.value = _offlineRevision.value + 1
+                ExternalOnlineVerifyOutcome.VERIFIED_IMPORTED
+            } else {
+                val bounds = android.graphics.BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                val decoded = runCatching {
+                    appContext.contentResolver.openInputStream(Uri.parse(file.uri))?.use { input ->
+                        android.graphics.BitmapFactory.decodeStream(input, null, bounds)
+                        true
+                    } ?: false
+                }.getOrDefault(false)
+                if (!decoded || bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    return@withContext ExternalOnlineVerifyOutcome.UNSAFE_LOCAL_FILE
+                }
+                val preview = api.illustPreview(workId)
+                    ?: return@withContext ExternalOnlineVerifyOutcome.NOT_FOUND_ON_PIXIV
+                if (!DownloadSecurity.isImageDimensionsCompatible(
+                        localWidth = bounds.outWidth,
+                        localHeight = bounds.outHeight,
+                        remoteWidth = preview.width,
+                        remoteHeight = preview.height,
+                        pageIndex = file.inferredPageIndex,
+                        remotePageCount = preview.pageCount,
+                    )
+                ) {
+                    return@withContext ExternalOnlineVerifyOutcome.CONTENT_MISMATCH
+                }
+                val fp = VerifiedFileFingerprint(
+                    uri = file.uri,
+                    sha256 = localCheck.sha256,
+                    byteSize = localCheck.byteSize,
+                    mimeType = localCheck.detectedMime,
+                    lastModifiedSec = localCheck.lastModifiedSec,
+                )
+                val now = System.currentTimeMillis()
+                val illustType = if (preview.category.name == "MANGA") 1 else 0
+                settings.recordDownloadHistory(
+                    DownloadHistoryRecord(
+                        id = "verified_illust_${workId}_$now",
+                        workId = workId,
+                        kind = HistoryEntry.KIND_ILLUST,
+                        illustType = illustType,
+                        title = preview.title,
+                        userName = preview.userName,
+                        userId = preview.userId,
+                        thumbUrl = preview.thumbUrl,
+                        xRestrict = preview.xRestrict,
+                        aiType = preview.aiType,
+                        completedCount = 1,
+                        totalCount = preview.pageCount.coerceAtLeast(1),
+                        status = DownloadHistoryRecord.STATUS_COMPLETED,
+                        savedUris = listOf(file.uri),
+                        lastPath = file.relativePath.ifBlank { file.displayName },
+                        createdAt = now,
+                        fileFingerprints = listOf(fp),
+                        integrityState = DownloadHistoryRecord.INTEGRITY_VERIFIED,
+                    ),
+                )
+                settings.addTrustedDownloadManifestEntries(
+                    listOf(
+                        TrustedDownloadManifestEntry(
+                            workId = workId,
+                            kind = HistoryEntry.KIND_ILLUST,
+                            illustType = illustType,
+                            title = preview.title,
+                            userName = preview.userName,
+                            userId = preview.userId,
+                            xRestrict = preview.xRestrict,
+                            aiType = preview.aiType,
+                            totalCount = preview.pageCount.coerceAtLeast(1),
+                            createdAt = now,
+                            sha256 = fp.sha256,
+                            byteSize = fp.byteSize,
+                            mimeType = fp.mimeType,
+                            pageIndex = file.inferredPageIndex ?: 0,
+                        ),
+                    ),
+                )
+                _offlineRevision.value = _offlineRevision.value + 1
+                ExternalOnlineVerifyOutcome.VERIFIED_IMPORTED
+            }
+        } catch (e: PixivException) {
+            if (e.code == 429 || e.code == 403) {
+                lastOnlineVerifyRateLimitedAt.set(System.currentTimeMillis())
+                ExternalOnlineVerifyOutcome.RATE_LIMITED
+            } else {
+                ExternalOnlineVerifyOutcome.NETWORK_ERROR
+            }
+        } catch (_: Exception) {
+            ExternalOnlineVerifyOutcome.NETWORK_ERROR
+        }
+    }
+
+    private data class ScanDirectoryResult(
+        val files: List<DiscoveredExternalFile>,
+        val truncated: Boolean,
+        val usedMediaStoreFallback: Boolean,
+    )
+
+    /** Returns `true` when the app holds a persisted SAF read grant for scanning downloads. */
+    fun hasPersistedScanTreeAccess(): Boolean = resolvePersistedScanTreeUri() != null
+
+    private fun resolvePersistedScanTreeUri(): Uri? {
+        val granted = runCatching {
+            appContext.contentResolver.persistedUriPermissions
+                .filter { it.isReadPermission }
+                .map { it.uri }
+        }.getOrDefault(emptyList())
+        if (granted.isEmpty()) return null
+        val candidates = listOf(
+            settings.current.downloadTreeUri.trim(),
+            settings.current.downloadScanTreeUri.trim(),
+        ).filter { it.isNotEmpty() }
+        for (raw in candidates) {
+            val match = granted.firstOrNull { it.toString() == raw }
+            if (match != null) return match
+        }
+        return null
+    }
+
+    private fun scanDownloadDirectory(): ScanDirectoryResult {
+        val safTree = resolvePersistedScanTreeUri()
+        if (safTree != null) {
+            return scanSafTreeBounded(safTree)
+        }
+        return scanMediaStoreBounded()
+    }
+
+    private fun scanMediaStoreBounded(): ScanDirectoryResult {
+        val resolver = appContext.contentResolver
+        val prefix = "${ImageDownloader.DEFAULT_MEDIA_STORE_DIR}/"
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.MIME_TYPE,
+        )
+        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+        val selectionArgs = arrayOf("$prefix%")
+        val out = ArrayList<DiscoveredExternalFile>()
+        var truncated = false
+        runCatching {
+            resolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val relCol = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val modCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                val mimeCol = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    if (out.size >= DownloadSecurity.MAX_SCAN_FILES) {
+                        truncated = true
+                        break
+                    }
+                    val id = if (idCol >= 0) cursor.getLong(idCol) else continue
+                    val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                    if (name.isBlank()) continue
+                    val rel = if (relCol >= 0) cursor.getString(relCol).orEmpty() else ""
+                    val subPath = rel.removePrefix(prefix).trim('/')
+                    val depth = if (subPath.isEmpty()) 0 else subPath.count { it == '/' } + 1
+                    if (depth > DownloadSecurity.MAX_SCAN_DEPTH) continue
+                    val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                    val mod = if (modCol >= 0 && !cursor.isNull(modCol)) cursor.getLong(modCol).coerceAtLeast(0L) else 0L
+                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
+                    val uri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id.toString()).toString()
+                    val (inferredId, inferredKind, inferredPage) = DownloadSecurity.inferWorkIdentityFromFileName(name)
+                    out += DiscoveredExternalFile(
+                        uri = uri,
+                        displayName = name,
+                        relativePath = if (subPath.isEmpty()) name else "$subPath/$name",
+                        byteSize = size,
+                        lastModifiedSec = mod,
+                        mimeType = mime,
+                        inferredWorkId = inferredId,
+                        inferredKind = inferredKind,
+                        inferredPageIndex = inferredPage,
+                    )
+                }
+            }
+        }
+        return ScanDirectoryResult(out, truncated, usedMediaStoreFallback = true)
+    }
+
+    private fun scanSafTreeBounded(treeUri: Uri): ScanDirectoryResult {
+        val resolver = appContext.contentResolver
+        val out = ArrayList<DiscoveredExternalFile>()
+        var truncated = false
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return ScanDirectoryResult(emptyList(), false, usedMediaStoreFallback = false)
+        val queue = ArrayDeque<Triple<String, String, Int>>()
+        queue.addLast(Triple(rootDocId, "", 0))
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
+        while (queue.isNotEmpty() && !truncated) {
+            val (parentDocId, relPrefix, depth) = queue.removeFirst()
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+            runCatching {
+                resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    val modCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    while (cursor.moveToNext()) {
+                        val docId = if (idCol >= 0) cursor.getString(idCol) else continue
+                        val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                        if (name.isBlank()) continue
+                        val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
+                        val relPath = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (depth < DownloadSecurity.MAX_SCAN_DEPTH) {
+                                queue.addLast(Triple(docId, relPath, depth + 1))
+                            }
+                            continue
+                        }
+                        if (out.size >= DownloadSecurity.MAX_SCAN_FILES) {
+                            truncated = true
+                            break
+                        }
+                        val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                        val modSec = if (modCol >= 0 && !cursor.isNull(modCol)) cursor.getLong(modCol).coerceAtLeast(0L) / 1000L else 0L
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId).toString()
+                        val (inferredId, inferredKind, inferredPage) = DownloadSecurity.inferWorkIdentityFromFileName(name)
+                        out += DiscoveredExternalFile(
+                            uri = docUri,
+                            displayName = name,
+                            relativePath = relPath,
+                            byteSize = size,
+                            lastModifiedSec = modSec,
+                            mimeType = mime,
+                            inferredWorkId = inferredId,
+                            inferredKind = inferredKind,
+                            inferredPageIndex = inferredPage,
+                        )
+                    }
+                }
+            }
+        }
+        return ScanDirectoryResult(out, truncated, usedMediaStoreFallback = false)
     }
 
     private fun recoverOfflineIllustFromHistory(workId: String): OfflineIllustRecord? {
@@ -496,7 +1108,20 @@ class DownloadManager(
         val record = candidates.firstOrNull { it.status == DownloadHistoryRecord.STATUS_COMPLETED }
             ?: candidates.firstOrNull()
             ?: return null
-        val readable = record.savedUris.filter { OfflineWorkStore.isContentUriReadable(appContext, it) }
+        val fpByUri = record.fileFingerprints.filter { it.uri.isNotBlank() }.associateBy { it.uri }
+        val readable = record.savedUris.filterIndexed { idx, uriStr ->
+            val fp = fpByUri[uriStr] ?: record.fileFingerprints.getOrNull(idx)
+            val check = DownloadSecurity.verifyContentUri(
+                context = appContext,
+                uriString = uriStr,
+                expectedSha256 = fp?.sha256,
+                expectedSize = fp?.byteSize,
+                expectNovelText = false,
+            )
+            if (fp != null) check.status == SingleFileVerifyStatus.VERIFIED
+            else check.status == SingleFileVerifyStatus.UNVERIFIED_NO_HASH ||
+                check.status == SingleFileVerifyStatus.VERIFIED
+        }
         if (readable.isEmpty()) return null
         val indexed = indexUrisByPage(readable) { queryDisplayName(it) }
         val maxIdx = indexed.keys.maxOrNull() ?: return null
@@ -548,12 +1173,54 @@ class DownloadManager(
         val record = candidates.firstOrNull { it.status == DownloadHistoryRecord.STATUS_COMPLETED }
             ?: candidates.firstOrNull()
             ?: return null
-        val localUri = record.savedUris.firstOrNull { OfflineWorkStore.isContentUriReadable(appContext, it) }
-            ?: return null
+        val fpByUri = record.fileFingerprints.filter { it.uri.isNotBlank() }.associateBy { it.uri }
+        val manifestForWork = settings.trustedDownloadManifest().filter {
+            it.workId == workId && it.kind == HistoryEntry.KIND_NOVEL
+        }
+        var matchedFp: VerifiedFileFingerprint? = null
+        val localUri = record.savedUris.firstOrNull { uriStr ->
+            val localFp = fpByUri[uriStr] ?: record.fileFingerprints.firstOrNull()
+            if (localFp != null) {
+                val check = DownloadSecurity.verifyContentUri(
+                    context = appContext,
+                    uriString = uriStr,
+                    expectedSha256 = localFp.sha256,
+                    expectedSize = localFp.byteSize,
+                    expectNovelText = true,
+                )
+                if (check.status == SingleFileVerifyStatus.VERIFIED) {
+                    matchedFp = localFp
+                    true
+                } else false
+            } else if (manifestForWork.isNotEmpty()) {
+                val check = DownloadSecurity.verifyContentUri(
+                    context = appContext,
+                    uriString = uriStr,
+                    expectNovelText = true,
+                )
+                val hit = if (check.status == SingleFileVerifyStatus.UNVERIFIED_NO_HASH) {
+                    manifestForWork.firstOrNull { DownloadSecurity.hashesEqual(it.sha256, check.sha256) }
+                } else null
+                if (hit != null) {
+                    matchedFp = VerifiedFileFingerprint(
+                        uri = uriStr,
+                        sha256 = check.sha256,
+                        byteSize = check.byteSize,
+                        mimeType = check.detectedMime,
+                        lastModifiedSec = check.lastModifiedSec,
+                    )
+                    true
+                } else false
+            } else {
+                // Never silently trust an unhashed public .txt file in ReaderScreen.
+                false
+            }
+        } ?: return null
         val text = runCatching {
-            appContext.contentResolver.openInputStream(Uri.parse(localUri))
-                ?.bufferedReader()?.use { it.readText() }
-        }.getOrNull().orEmpty()
+            appContext.contentResolver.openInputStream(Uri.parse(localUri))?.use { input ->
+                DownloadSecurity.readBoundedUtf8Text(input)
+            }
+        }.getOrNull() ?: return null
         val detail = NovelDetail(
             id = record.workId,
             title = record.title.ifBlank { record.workId },
@@ -574,11 +1241,12 @@ class DownloadManager(
             createDate = "",
             aiType = record.aiType,
         )
-        offlineStore.saveNovelMetadata(detail, localUri)
+        offlineStore.saveNovelMetadata(detail, localUri, matchedFp)
         return OfflineNovelRecord(
             detail = detail,
             localFileUri = localUri,
             updatedAt = record.createdAt,
+            localFileFingerprint = matchedFp,
         )
     }
 

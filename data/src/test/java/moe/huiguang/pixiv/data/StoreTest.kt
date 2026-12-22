@@ -20,6 +20,7 @@ import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.ContentFilterPolicy
 import moe.huiguang.pixiv.data.store.FavoriteStore
 import moe.huiguang.pixiv.data.store.ImageQuality
+import moe.huiguang.pixiv.data.store.ImmersiveViewingMask
 import moe.huiguang.pixiv.data.store.InMemoryKeyValueStore
 import moe.huiguang.pixiv.data.store.PaperTheme
 import moe.huiguang.pixiv.data.store.ReaderFontFamily
@@ -46,9 +47,39 @@ class StoreTest {
         val tag = history("cat", HistoryEntry.KIND_TAG).copy(title = "Cat", exactTag = true)
         store.addHistory(tag.copy(exactTag = false))
         store.addHistory(tag)
-        assertEquals(listOf(tag), SettingsStore(kv).current.history)
+        val stored = SettingsStore(kv).current.history
+        assertEquals(1, stored.size)
+        assertTrue(stored.single().at > 0L)
+        assertEquals(listOf(tag), stored.map { it.copy(at = 0L) })
         store.setHistoryFilter(0)
         assertEquals(0, SettingsStore(kv).current.historyFilter)
+    }
+
+    @Test
+    fun immersiveViewingMaskMigratesLegacyBooleanPersistsAndSyncs() {
+        val legacyKv = InMemoryKeyValueStore()
+        legacyKv.putBoolean("immersive_viewing", true)
+        val migrated = SettingsStore(legacyKv)
+        assertEquals(ImmersiveViewingMask.ALL, migrated.current.immersiveViewingMask)
+        assertTrue(migrated.current.immersiveViewing)
+
+        val partial = ImmersiveViewingMask.ILLUST or ImmersiveViewingMask.NOVEL
+        migrated.setImmersiveViewingMask(partial)
+        val reloaded = SettingsStore(legacyKv)
+        assertEquals(partial, reloaded.current.immersiveViewingMask)
+        assertTrue(reloaded.current.isImmersiveFor("illust"))
+        assertFalse(reloaded.current.isImmersiveFor("manga"))
+        assertTrue(reloaded.current.isImmersiveFor("novel"))
+
+        val target = SettingsStore(InMemoryKeyValueStore())
+        target.applySyncSettingsJson(reloaded.exportSyncSettingsJson())
+        assertEquals(partial, target.current.immersiveViewingMask)
+
+        target.setImmersiveViewingMask(ImmersiveViewingMask.NONE)
+        assertFalse(target.current.immersiveViewing)
+        assertFalse(target.current.isImmersiveFor("illust"))
+        assertFalse(target.current.isImmersiveFor("manga"))
+        assertFalse(target.current.isImmersiveFor("novel"))
     }
 
 
@@ -69,6 +100,158 @@ class StoreTest {
         store.removeHistory(tag.pid, tag.kind)
         store.updateTagHistoryCover(tag.pid, 12, "deleted")
         assertEquals(listOf(work), SettingsStore(kv).current.history)
+    }
+
+    @Test
+    fun historyIsScopedPerAccountAndMigratesLegacyOnce() {
+        val legacyJson = """[{"pid":"999","kind":"illust","title":"Legacy","thumb":"","at":1,"user":"","type":0}]"""
+        val kv = InMemoryKeyValueStore(
+            mapOf(
+                "history" to legacyJson,
+                "user_id" to "1001",
+                "oauth_access_token" to "acc_a",
+                "oauth_refresh_token" to "ref_a",
+                "oauth_expires_at" to "9999999999999",
+            ),
+        )
+        val store = SettingsStore(kv)
+        // Legacy history migrates once into account 1001 under a hashed key and removes the global key.
+        assertEquals(listOf("999"), store.current.history.map { it.pid })
+        assertNull(kv.getString("history"))
+        assertNull(kv.getString("history_user_1001"))
+        val hashed1001Key = kv.snapshot().keys.firstOrNull { it.startsWith("history_acct_") }
+        assertNotNull(hashed1001Key)
+        assertFalse(hashed1001Key!!.contains("1001"))
+
+        val workA = history("101", at = 10)
+        val workB = history("202", at = 20)
+        val workGuest = history("303", at = 30)
+        store.addHistory(workA)
+        assertEquals(listOf("101", "999"), store.current.history.map { it.pid })
+
+        // Saving/activating a second account must NOT inherit account 1001's history or legacy history.
+        store.saveOAuthAccount(
+            OAuthTokenResponse(
+                accessToken = "acc_b",
+                refreshToken = "ref_b",
+                expiresInSeconds = 3600,
+                expiresAtMillis = 9_999_999_999_999L,
+                userId = "2002",
+                userName = "Bob",
+            ),
+        )
+        assertTrue(store.current.history.isEmpty())
+        store.addHistory(workB)
+        assertEquals(listOf("202"), store.current.history.map { it.pid })
+        val hashed2002Key = kv.snapshot().keys.firstOrNull { it.startsWith("history_acct_") && it != hashed1001Key }
+        assertNotNull(hashed2002Key)
+        assertFalse(hashed2002Key!!.contains("2002"))
+
+        // Switching back restores account 1001's history.
+        assertTrue(store.switchAccount("1001"))
+        assertEquals(listOf("101", "999"), store.current.history.map { it.pid })
+
+        // Removing the active account deletes its history bucket and falls back to account 2002's history.
+        assertTrue(store.removeAccount("1001"))
+        assertNull(kv.getString(hashed1001Key))
+        assertEquals("2002", store.current.session?.userId)
+        assertEquals(listOf("202"), store.current.history.map { it.pid })
+
+        // Removing the last account deletes its history bucket and switches to guest history.
+        assertTrue(store.removeAccount("2002"))
+        assertNull(kv.getString(hashed2002Key))
+        assertNull(store.current.session)
+        assertTrue(store.current.history.isEmpty())
+        store.addHistory(workGuest)
+        assertEquals(listOf("303"), store.current.history.map { it.pid })
+
+        // Re-signing in as account 2002 starts clean without leaking guest entries.
+        store.saveOAuthAccount(
+            OAuthTokenResponse(
+                accessToken = "acc_b2",
+                refreshToken = "ref_b2",
+                expiresInSeconds = 3600,
+                expiresAtMillis = 9_999_999_999_999L,
+                userId = "2002",
+                userName = "Bob",
+            ),
+        )
+        assertTrue(store.current.history.isEmpty())
+        store.addHistory(workB)
+
+        // Logout falls back to guest history (303) and deletes account 2002's history bucket.
+        store.logout()
+        assertEquals(listOf("303"), store.current.history.map { it.pid })
+        assertNull(kv.getString(hashed2002Key))
+    }
+
+    @Test
+    fun legacyPlaintextHistoryKeyMigratesToHashedKeyAndIsRemoved() {
+        val legacyJson = """[{"pid":"777","kind":"illust","title":"Plain Legacy","thumb":"","at":100,"user":"","type":0}]"""
+        val kv = InMemoryKeyValueStore(
+            mapOf(
+                "history_user_8888" to legacyJson,
+                "user_id" to "8888",
+                "oauth_access_token" to "acc_x",
+                "oauth_refresh_token" to "ref_x",
+                "oauth_expires_at" to "9999999999999",
+            ),
+        )
+        val store = SettingsStore(kv)
+        assertEquals(listOf("777"), store.current.history.map { it.pid })
+        assertNull(kv.getString("history_user_8888"))
+        val hashed = kv.snapshot().keys.firstOrNull { it.startsWith("history_acct_") }
+        assertNotNull(hashed)
+        assertFalse(hashed!!.contains("8888"))
+    }
+
+    @Test
+    fun historyTimestampsNormalizeSafelyAndMergePrefersNewerTimestampWithRicherMetadata() {
+        val legacyJson = """[
+            {"pid":"1","kind":"illust","title":"Undated"},
+            {"pid":"2","kind":"illust","title":"Seconds","at":1700000000}
+        ]"""
+        val kv = InMemoryKeyValueStore(mapOf("history" to legacyJson))
+        val store = SettingsStore(kv)
+        val loaded = store.current.history
+        // Preserves legacy undated entries at 0L and upgrades 10-digit Unix seconds to millis.
+        assertEquals(0L, loaded.first { it.pid == "1" }.at)
+        assertFalse(loaded.first { it.pid == "1" }.hasRecordedTimestamp)
+        assertEquals(1_700_000_000_000L, loaded.first { it.pid == "2" }.at)
+        assertTrue(loaded.first { it.pid == "2" }.hasRecordedTimestamp)
+
+        // addHistory auto-fills positive timestamp when caller omits it (at <= 0L).
+        store.addHistory(HistoryEntry(pid = "3", kind = HistoryEntry.KIND_ILLUST, title = "New", thumbUrl = "", at = 0L))
+        assertTrue(store.current.history.first { it.pid == "3" }.at > 0L)
+
+        // applySyncHistory prefers newer timestamp and backfills missing cover/user metadata from older copy.
+        store.applySyncHistory(
+            history = listOf(
+                HistoryEntry(
+                    pid = "1",
+                    kind = HistoryEntry.KIND_ILLUST,
+                    title = "Undated",
+                    thumbUrl = "",
+                    at = 1_700_000_005_000L,
+                    userName = "Alice",
+                ),
+                HistoryEntry(
+                    pid = "2",
+                    kind = HistoryEntry.KIND_ILLUST,
+                    title = "Seconds",
+                    thumbUrl = "https://i.pximg.net/2.jpg",
+                    at = 0L,
+                ),
+            ),
+            searchHistory = emptyList(),
+            merge = true,
+        )
+        val merged1 = store.current.history.first { it.pid == "1" }
+        val merged2 = store.current.history.first { it.pid == "2" }
+        assertEquals(1_700_000_005_000L, merged1.at)
+        assertEquals("Alice", merged1.userName)
+        assertEquals(1_700_000_000_000L, merged2.at)
+        assertEquals("https://i.pximg.net/2.jpg", merged2.thumbUrl)
     }
 
     private fun history(pid: String, kind: String = HistoryEntry.KIND_ILLUST, at: Long = 0) =
@@ -243,14 +426,19 @@ class StoreTest {
     fun `invalidateActiveSession drops active account to guest without silently switching accounts`() {
         val kv = InMemoryKeyValueStore()
         val store = SettingsStore(kv)
+        var invalidatedUid: String? = null
         var invalidatedNotified = false
-        store.onSessionInvalidated = { invalidatedNotified = true }
+        store.onSessionInvalidated = { uid ->
+            invalidatedUid = uid
+            invalidatedNotified = true
+        }
         store.saveOAuthSession("acc_1", "ref_1_1234567890", 5_000L, "111")
         store.saveOAuthSession("acc_2", "ref_2_1234567890", 6_000L, "222")
         assertEquals("222", store.current.session?.userId)
 
         store.invalidateActiveSession()
         assertTrue(invalidatedNotified)
+        assertEquals("222", invalidatedUid)
         assertEquals(listOf("111"), store.current.accounts.map { it.userId })
         assertNull(store.current.session)
         assertNull(SessionHolder.userId)
@@ -409,6 +597,22 @@ class StoreTest {
         assertFalse(remaining.any { it.pid == "100" && it.kind == HistoryEntry.KIND_ILLUST })
         assertTrue(remaining.any { it.pid == "100" && it.kind == HistoryEntry.KIND_NOVEL })
         assertTrue(remaining.any { it.pid == "200" && it.kind == HistoryEntry.KIND_ILLUST })
+    }
+
+    @Test
+    fun `touch haptics survive reload and sync without being reset by legacy backups`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        assertTrue(store.current.touchHaptics)
+        store.setTouchHaptics(false)
+        val reloaded = SettingsStore(kv)
+        assertFalse(reloaded.current.touchHaptics)
+        val restored = SettingsStore(InMemoryKeyValueStore())
+        restored.applySyncSettingsJson(reloaded.exportSyncSettingsJson())
+        assertFalse(restored.current.touchHaptics)
+        restored.applySyncSettingsJson(org.json.JSONObject().put("leftHanded", true))
+        assertFalse(restored.current.touchHaptics)
+        assertTrue(restored.current.leftHanded)
     }
 
     @Test
@@ -933,6 +1137,88 @@ class StoreTest {
         assertEquals(moe.huiguang.pixiv.data.net.TranslationProvider.OFF, reloaded.translationCommentEngine)
         assertEquals(moe.huiguang.pixiv.data.net.TranslationProvider.CUSTOM_LLM, reloaded.translationTitleEngine)
         assertTrue(reloaded.translateNovelTitle)
+    }
+
+    @Test
+    fun `download history fingerprints persist and export manifest without content URIs`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        val fp = moe.huiguang.pixiv.data.media.VerifiedFileFingerprint(
+            uri = "content://media/external/downloads/99",
+            sha256 = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789",
+            byteSize = 4096L,
+            mimeType = "text/plain",
+            lastModifiedSec = 1750000000L,
+        )
+        store.recordDownloadHistory(
+            moe.huiguang.pixiv.data.media.DownloadHistoryRecord(
+                id = "dl_1",
+                workId = "555",
+                kind = HistoryEntry.KIND_NOVEL,
+                title = "Novel 555",
+                userName = "Author",
+                completedCount = 1,
+                totalCount = 1,
+                status = moe.huiguang.pixiv.data.media.DownloadHistoryRecord.STATUS_COMPLETED,
+                savedUris = listOf(fp.uri),
+                createdAt = 1000L,
+                fileFingerprints = listOf(fp),
+                integrityState = moe.huiguang.pixiv.data.media.DownloadHistoryRecord.INTEGRITY_VERIFIED,
+            ),
+        )
+        val reloaded = SettingsStore(kv)
+        val rec = reloaded.current.downloadHistory.single()
+        assertEquals(moe.huiguang.pixiv.data.media.DownloadHistoryRecord.INTEGRITY_VERIFIED, rec.integrityState)
+        assertEquals(fp.sha256.lowercase(), rec.fileFingerprints.single().sha256)
+        assertEquals(4096L, rec.fileFingerprints.single().byteSize)
+
+        val manifestJson = reloaded.exportDownloadManifestJson()
+        val raw = manifestJson.toString()
+        assertFalse(raw.contains("content://"))
+        assertTrue(raw.contains(fp.sha256.lowercase()))
+
+        val fresh = SettingsStore(InMemoryKeyValueStore())
+        fresh.applySyncDownloadManifestJson(manifestJson, merge = false)
+        assertEquals("555", fresh.trustedDownloadManifest().single().workId)
+        assertEquals(fp.sha256.lowercase(), fresh.trustedDownloadManifest().single().sha256)
+    }
+
+    @Test
+    fun `downloadScanTreeUri persists locally and is excluded from WebDAV settings export`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        val treeUri = "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FHikari"
+        store.setDownloadScanTreeUri(treeUri)
+        assertEquals(treeUri, SettingsStore(kv).current.downloadScanTreeUri)
+        val exported = store.exportSyncSettingsJson().toString()
+        assertFalse(exported.contains("downloadScanTreeUri"))
+        assertFalse(exported.contains(treeUri))
+        store.setDownloadScanTreeUri("")
+        assertEquals("", SettingsStore(kv).current.downloadScanTreeUri)
+    }
+
+    @Test
+    fun `stored account backgroundUrl persists survives partial updates and can be cleared`() {
+        val kv = InMemoryKeyValueStore()
+        val store = SettingsStore(kv)
+        store.saveOAuthSession("acc-1", "ref-1", 9_999_999_999_999L, "12345")
+        val cover = "https://i.pximg.net/user-profile/img/2026/01/01/cover_12345.jpg"
+        store.updateAccountProfile(
+            userId = "12345",
+            name = "Artist",
+            avatarUrl = "https://i.pximg.net/avatar.png",
+            backgroundUrl = cover,
+        )
+        assertEquals(cover, SettingsStore(kv).current.activeAccount?.backgroundUrl)
+
+        // Partial update with backgroundUrl = null must keep the existing cover URL.
+        store.updateAccountProfile(userId = "12345", name = "Artist Renamed")
+        assertEquals("Artist Renamed", SettingsStore(kv).current.activeAccount?.name)
+        assertEquals(cover, SettingsStore(kv).current.activeAccount?.backgroundUrl)
+
+        // Explicit empty string clears the cover URL.
+        store.updateAccountProfile(userId = "12345", backgroundUrl = "")
+        assertEquals("", SettingsStore(kv).current.activeAccount?.backgroundUrl)
     }
 }
 

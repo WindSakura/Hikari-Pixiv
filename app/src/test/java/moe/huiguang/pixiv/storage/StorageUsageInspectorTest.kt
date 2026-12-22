@@ -60,10 +60,16 @@ class StorageUsageInspectorTest {
             assertEquals(65L, snapshot.usageOf(StorageCategoryKind.OTHER_TEMP_CACHE).sizeBytes)
             assertEquals(80L, snapshot.usageOf(StorageCategoryKind.OFFLINE_METADATA).sizeBytes)
             assertEquals(320L + 120L + 35L, snapshot.usageOf(StorageCategoryKind.APP_DATA_SYSTEM).sizeBytes)
-            assertEquals(150L + 225L + 180L + 300L + 65L, snapshot.releasableBytes)
+            assertEquals(150L + 180L + 300L + 65L, snapshot.releasableBytes)
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test
+    fun translationCache_isExcludedFromGlobalReleasableCleanButNotUserProtected() {
+        assertEquals(false, StorageCategoryKind.TRANSLATION_CACHE.isReleasableCache)
+        assertEquals(false, StorageCategoryKind.TRANSLATION_CACHE.isUserProtected)
     }
 
     @Test

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.comments
 
 import androidx.compose.animation.AnimatedContent
@@ -7,8 +12,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +46,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
@@ -56,6 +58,8 @@ import moe.huiguang.pixiv.data.model.CommentEmoji
 import moe.huiguang.pixiv.data.model.CommentStamp
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.SecondaryButton
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 
 internal enum class CommentPickerTab { Emoji, Stamps }
@@ -112,7 +116,7 @@ internal fun CommentPicker(
                 modifier = Modifier.widthIn(min = 196.dp),
                 labels = labels,
                 selectedIndex = tab.ordinal,
-                onSelected = { index ->
+                onSelected = touchSelection { index ->
                     onTabChange(if (index == 0) CommentPickerTab.Emoji else CommentPickerTab.Stamps)
                 },
                 small = true,
@@ -188,13 +192,11 @@ private fun EmojiGridContent(
             modifier = Modifier.fillMaxSize(),
         ) {
             items(emojis, key = { it.slug }) { emoji ->
-                val interaction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .height(48.dp)
                         .clip(PickerCellShape)
-                        .couiButtonFeedback(dark, interaction)
-                        .clickable(interaction, indication = null, role = Role.Button) { onSelect(emoji) },
+                        .softClickable(dark = dark, role = Role.Button) { onSelect(emoji) },
                     contentAlignment = Alignment.Center,
                 ) {
                     RetryableImage(
@@ -245,13 +247,11 @@ private fun StampGridContent(
         ) {
             items(stamps, key = { it.id }) { stamp ->
                 var ready by remember(stamp.url) { mutableStateOf(false) }
-                val interaction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
                         .height(74.dp)
                         .clip(PickerCellShape)
-                        .couiButtonFeedback(dark, interaction, enabled = ready)
-                        .clickable(interaction, indication = null, enabled = ready, role = Role.Button) {
+                        .softClickable(dark = dark, enabled = ready, role = Role.Button) {
                             onSelect(stamp)
                         },
                     contentAlignment = Alignment.Center,

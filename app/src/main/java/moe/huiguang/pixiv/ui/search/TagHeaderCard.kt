@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package moe.huiguang.pixiv.ui.search
@@ -36,12 +41,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
@@ -69,6 +74,7 @@ import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.design.components.listMaxDecodeSizePx
 import moe.huiguang.pixiv.design.components.resolveListThumbUrl
+import moe.huiguang.pixiv.design.components.softClickable
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.common.TagTranslationAction
 import moe.huiguang.pixiv.ui.common.TranslationPillButton
@@ -192,7 +198,6 @@ private fun MagazineHeroTagHeaderCard(
     onPreviewCover: (String) -> Unit,
 ) {
     val colors = CouiPageDefaults.themeColors()
-    val haptics = LocalHapticFeedback.current
     val resolvedCoverUrl = remember(coverUrl, listQuality) {
         if (coverUrl.isBlank()) "" else resolveListThumbUrl(coverUrl, listQuality)
     }
@@ -239,15 +244,18 @@ private fun MagazineHeroTagHeaderCard(
         ) {
             // Ambient cover wash fading softly into the card surface (no custom RenderEffect blur).
             if (resolvedCoverUrl.isNotEmpty()) {
+                val cardSurface = colors.card.compositeOver(colors.background)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(140.dp),
+                        .height(140.dp)
+                        .clipToBounds(),
                 ) {
                     RetryableImage(
                         url = resolvedCoverUrl,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
+                        placeholderColor = Color.Transparent,
                         // Decode the same thumbnail against the banner bounds, not the list tile cap.
                         filterQuality = FilterQuality.High,
                         showLoadingSpinner = false,
@@ -262,11 +270,10 @@ private fun MagazineHeroTagHeaderCard(
                             .height(140.dp)
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(
-                                        colors.card.copy(alpha = if (dark) 0.26f else 0.18f),
-                                        colors.card.copy(alpha = if (dark) 0.68f else 0.62f),
-                                        colors.card,
-                                    ),
+                                    0.0f to cardSurface.copy(alpha = if (dark) 0.22f else 0.16f),
+                                    0.55f to cardSurface.copy(alpha = if (dark) 0.64f else 0.58f),
+                                    0.88f to cardSurface.copy(alpha = 0.94f),
+                                    1.0f to cardSurface,
                                 ),
                             ),
                     )
@@ -345,7 +352,7 @@ private fun MagazineHeroTagHeaderCard(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .clip(SkeletonBarShape)
-                                        .clickable(role = Role.Button) { onSelectTag(parentTag) },
+                                        .softClickable(dark = dark, role = Role.Button) { onSelectTag(parentTag) },
                                 )
                             }
                         }
@@ -366,7 +373,7 @@ private fun MagazineHeroTagHeaderCard(
                                 .clip(MagazineThumbShape)
                                 .background(colors.background)
                                 .border(0.5.dp, colors.title.copy(alpha = 0.08f), MagazineThumbShape)
-                                .clickable(role = Role.Image) { onPreviewCover(coverUrl) },
+                                .softClickable(dark = dark, role = Role.Image) { onPreviewCover(coverUrl) },
                         )
                     } else {
                         Box(
@@ -397,7 +404,6 @@ private fun MagazineHeroTagHeaderCard(
                         whiteMaterial = !blocked && !favorited,
                         colored = blockedActionColor,
                         onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (blocked) onUnblock() else onToggleFavorite()
                         },
                         backdrop = backdrop,
@@ -420,7 +426,7 @@ private fun MagazineHeroTagHeaderCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(ClassicCoverShape)
-                            .clickable(role = Role.Button) { onSelectTag(redirectTarget) }
+                            .softClickable(dark = dark, role = Role.Button) { onSelectTag(redirectTarget) }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -544,7 +550,7 @@ private fun MagazineHeroTagHeaderCard(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable(role = Role.Button) {
+                                        .softClickable(dark = dark, shape = SkeletonBarShape, role = Role.Button) {
                                             abstractExpanded = !abstractExpanded
                                         },
                                 )
@@ -562,7 +568,7 @@ private fun MagazineHeroTagHeaderCard(
                                         kind = CouiTextKind.GroupFooter,
                                         color = colors.accent,
                                         modifier = Modifier
-                                            .clickable(role = Role.Button) {
+                                            .softClickable(dark = dark, shape = SkeletonBarShape, role = Role.Button) {
                                                 abstractExpanded = !abstractExpanded
                                             }
                                             .padding(vertical = 2.dp),
@@ -574,7 +580,7 @@ private fun MagazineHeroTagHeaderCard(
                                         kind = CouiTextKind.GroupFooter,
                                         color = colors.summary,
                                         modifier = Modifier
-                                            .clickable(role = Role.Button) { onOpenDetails(tag) }
+                                            .softClickable(dark = dark, role = Role.Button, shape = SkeletonBarShape) { onOpenDetails(tag) }
                                             .padding(vertical = 2.dp),
                                     )
                                 }
@@ -769,7 +775,7 @@ private fun CompactPixpediaTagHeaderCard(
                         .fillMaxWidth()
                         .clip(ClassicCoverShape)
                         .background(colors.accent.copy(alpha = if (dark) 0.18f else 0.10f))
-                        .clickable(role = Role.Button) { onSelectTag(redirectTarget) }
+                        .softClickable(dark = dark, role = Role.Button) { onSelectTag(redirectTarget) }
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -816,7 +822,7 @@ private fun CompactPixpediaTagHeaderCard(
                                 kind = CouiTextKind.GroupFooter,
                                 color = colors.accent,
                                 modifier = Modifier
-                                    .clickable(role = Role.Button) { onOpenDetails(tag) }
+                                    .softClickable(dark = dark, role = Role.Button, shape = SkeletonBarShape) { onOpenDetails(tag) }
                                     .padding(horizontal = 4.dp, vertical = 2.dp),
                             )
                         }
@@ -842,7 +848,7 @@ private fun CompactPixpediaTagHeaderCard(
                         .fillMaxWidth()
                         .clip(ClassicCoverShape)
                         .background(colors.background.copy(alpha = if (dark) 0.55f else 0.72f))
-                        .clickable(role = Role.Button) { onOpenDetails(tag) }
+                        .softClickable(dark = dark, role = Role.Button) { onOpenDetails(tag) }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -881,7 +887,7 @@ private fun CompactPixpediaTagHeaderCard(
                             kind = CouiTextKind.GroupFooter,
                             color = colors.accent,
                             modifier = Modifier
-                                .clickable(role = Role.Button) { onOpenDetails(tag) }
+                                .softClickable(dark = dark, role = Role.Button, shape = SkeletonBarShape) { onOpenDetails(tag) }
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
                         )
                     }

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package moe.huiguang.pixiv.ui.common
@@ -22,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +60,7 @@ import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.TagButton
+import moe.huiguang.pixiv.design.components.touchAction
 
 private val TagSheetBannerShape = CouiShape(16.dp, 3f)
 
@@ -133,7 +140,7 @@ internal fun TagDetailBottomSheet(
             )
         },
         trailingButton = CouiSheetButton(
-            onClick = { visible.value = false },
+            onClick = touchAction { visible.value = false },
             label = stringResource(R.string.action_close),
             enabled = visible.value,
         ),
@@ -219,7 +226,7 @@ internal fun TagDetailBottomSheet(
                             color = colors.title,
                         )
                         Button(
-                            onClick = {
+                            onClick = touchAction(HapticFeedbackType.Confirm) {
                                 visible.value = false
                                 onSearchTag(redirectTarget)
                             },
@@ -314,7 +321,7 @@ internal fun TagDetailBottomSheet(
                     metadata?.pixpediaUrl?.takeIf { abstractText.isNotBlank() && it.isNotBlank() }?.let { url ->
                         Divider()
                         Item(
-                            onClick = { onOpenExternalUrl(url) },
+                            onClick = touchAction { onOpenExternalUrl(url) },
                             trailing = { NextChevron() },
                             title = {
                                 Text(

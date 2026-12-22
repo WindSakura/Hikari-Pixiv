@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.novel
 
 import moe.huiguang.pixiv.design.components.movingHeader
@@ -7,7 +12,6 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +35,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.ui.common.rememberEditedTagNames
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -153,7 +159,7 @@ fun NovelDetailScreen(
     engagement: EngagementRepository,
     onBack: () -> Unit,
     onStartReading: () -> Unit,
-    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?) -> Unit,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?, commentsDisabled: Boolean) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
@@ -518,14 +524,14 @@ fun NovelDetailScreen(
                         extraAction = {
                             Spacer(Modifier.height(12.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                                Box(Modifier.clickable { onOpenAsIllust(novelId) }) {
+                                Box(Modifier.softClickable(shape = CouiCapsuleShape) { onOpenAsIllust(novelId) }) {
                                     Text(
                                         text = stringResource(R.string.detail_try_illust),
                                         kind = CouiTextKind.ItemSummary,
                                         color = colors.accent,
                                     )
                                 }
-                                Box(Modifier.clickable { onOpenAuthor(novelId) }) {
+                                Box(Modifier.softClickable(shape = CouiCapsuleShape) { onOpenAuthor(novelId) }) {
                                     Text(
                                         text = stringResource(R.string.detail_try_author),
                                         kind = CouiTextKind.ItemSummary,
@@ -676,7 +682,7 @@ fun NovelDetailScreen(
                                 if (effectDark) Color(0xFF9E66FF) else Color(0xFF8E44EC)
                             else -> favoriteColor
                         },
-                        haptic = HapticFeedbackType.LongPress,
+                        haptic = if (isFavorite) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
                         onLongClick = { openBookmarkVisibilityPicker() },
                         onClick = { toggleFavorite() },
                     ),
@@ -902,7 +908,7 @@ private fun NovelTopBar(
                             CouiMenuItem(value = 3, text = stringResource(R.string.detail_copy_link)),
                             CouiMenuItem(value = 4, text = stringResource(R.string.detail_action_share)),
                         ),
-                        onItemClick = { item ->
+                        onItemClick = touchSelection { item ->
                             menuExpanded = false
                             when (item.value) {
                                 MENU_VISIBILITY_PUBLIC -> onFavoriteWithVisibility(false)
@@ -938,7 +944,7 @@ private fun NovelDetailContent(
     onFollowLongClick: () -> Unit,
     collapseProgress: () -> Float,
     commentAccount: String?,
-    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?) -> Unit,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?, commentsDisabled: Boolean) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
@@ -1184,14 +1190,20 @@ private fun NovelDetailContent(
                 }
             }
         }
+        val commentPreview = rememberCommentPreview(
+            api,
+            novel.id,
+            novel = true,
+            account = commentAccount,
+            commentsDisabled = novel.commentsDisabled,
+            knownTotal = novel.commentCount,
+        )
         CommentsEntry(
-            preview = rememberCommentPreview(
-                api,
-                novel.id,
-                novel = true,
-                account = commentAccount,
-            ),
-            onOpenComments = { id, focus -> onOpenComments(id, focus, novel.userId) },
+            preview = commentPreview,
+            onOpenComments = { id, focus ->
+                val disabled = novel.commentsDisabled || commentPreview.disabled
+                onOpenComments(if (disabled) null else id, !disabled && focus, novel.userId, disabled)
+            },
             modifier = Modifier.padding(horizontal = 20.dp).padding(top = 18.dp),
             workId = novel.id,
             translation = translation,
@@ -1225,7 +1237,7 @@ private fun NovelAuthorRow(
             Modifier
                 .weight(1f)
                 .clip(CouiCapsuleShape)
-                .clickable { anchor.withMotion(onClick) }
+                .softClickable { anchor.withMotion(onClick) }
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.viewer
 
 import android.app.Activity
@@ -22,7 +27,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -129,6 +133,8 @@ import com.itos.coui.topappbar.TopAppBarSurface
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.data.media.DownloadManager
 import moe.huiguang.pixiv.data.media.DownloadPageTarget
@@ -350,7 +356,6 @@ fun ImageViewerContent(
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val density = LocalDensity.current
-    val haptics = LocalHapticFeedback.current
     val dark = CouiTheme.isDark
     val accent = CouiTheme.colorScheme.controlAccent
     val canvasBg = if (dark) Color.Black else Color.White
@@ -515,7 +520,6 @@ fun ImageViewerContent(
         val page = currentPage
         val nextVertical = !vertical
         zoomed = false
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         if (settings != null) {
             settings.setViewerVertical(nextVertical)
         } else {
@@ -528,7 +532,6 @@ fun ImageViewerContent(
 
     fun saveCurrent() {
         val page = pages.getOrNull(currentPage) ?: return
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         if (downloadManager != null) {
             val typeLabel = resources.getString(
                 when (detail?.illustType ?: 0) {
@@ -576,7 +579,6 @@ fun ImageViewerContent(
 
     fun saveAll() {
         if (pages.isEmpty()) return
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         if (downloadManager != null) {
             val typeLabel = resources.getString(
                 when (detail?.illustType ?: 0) {
@@ -959,7 +961,7 @@ fun ImageViewerContent(
                                 offset = DpOffset(0.dp, 8.dp),
                                 style = CouiMenuDefaults.style(dark = dark),
                                 items = menuItems,
-                                onItemClick = { item ->
+                                onItemClick = touchSelection { item ->
                                     menuExpanded = false
                                     when (item.value) {
                                         0 -> saveCurrent()
@@ -1041,8 +1043,7 @@ fun ImageViewerContent(
                                     if (selected) Modifier.border(2.dp, accent, ThumbnailShape)
                                     else Modifier,
                                 )
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                .softClickable(haptic = HapticFeedbackType.SegmentTick) {
                                     jumpToPage(index)
                                 },
                         ) {
@@ -1073,6 +1074,7 @@ private fun SeamlessPage(
     onIntrinsicSize: (IntSize) -> Unit,
     fallbackPainter: Painter? = null,
 ) {
+    val feedback = LocalHapticFeedback.current
     val effectiveSize = decodedSize ?: IntSize(page.width, page.height)
     val ratio = if (effectiveSize.width > 0 && effectiveSize.height > 0) {
         (effectiveSize.width.toFloat() / effectiveSize.height.toFloat()).coerceIn(0.18f, 3.5f)
@@ -1090,7 +1092,10 @@ private fun SeamlessPage(
             .fillMaxWidth()
             .aspectRatio(ratio)
             .pointerInput(page.originalUrl) {
-                detectTapGestures(onTap = { onOpenSinglePage() })
+                detectTapGestures(onTap = {
+                    feedback.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                    onOpenSinglePage()
+                })
             },
     )
 }
@@ -1106,6 +1111,7 @@ private fun ZoomableImage(
     fallbackPainter: Painter? = null,
     modifier: Modifier = Modifier,
 ) {
+    val feedback = LocalHapticFeedback.current
     var targetScale by remember(page.originalUrl) { mutableFloatStateOf(1f) }
     var targetOffset by remember(page.originalUrl) { mutableStateOf(Offset.Zero) }
     var gestureActive by remember(page.originalUrl) { mutableStateOf(false) }
@@ -1207,8 +1213,12 @@ private fun ZoomableImage(
             }
             .pointerInput(page.originalUrl) {
                 detectTapGestures(
-                    onTap = { latestToggleChrome() },
+                    onTap = {
+                        feedback.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                        latestToggleChrome()
+                    },
                     onDoubleTap = { tapPos ->
+                        feedback.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                         gestureActive = false
                         val nextScale = nextDoubleTapZoomScale(targetScale)
                         if (nextScale <= MICRO_ZOOM_RESET_THRESHOLD) {

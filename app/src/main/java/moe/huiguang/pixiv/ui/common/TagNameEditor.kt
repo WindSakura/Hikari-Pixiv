@@ -1,6 +1,10 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.common
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -11,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
@@ -35,6 +40,8 @@ import moe.huiguang.pixiv.data.net.TranslationConfig
 import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.store.TagNameEdits
 import moe.huiguang.pixiv.design.WindowWidthTier
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.design.rememberWindowWidthTier
 
 @Composable
@@ -97,12 +104,12 @@ internal fun TagNameEditor(
     val material = if (backdrop != null && CouiDialogDefaults.isMaterialSupported()) {
         CouiDialogDefaults.material(CouiTheme.isDark)
     } else null
-    val cancel = CouiDialogAction(text = stringResource(R.string.action_cancel), onClick = dismiss)
+    val cancel = CouiDialogAction(text = stringResource(R.string.action_cancel), onClick = touchAction(action = dismiss))
     val save = CouiDialogAction(
         text = stringResource(R.string.tag_save_name),
         enabled = draft.isNotBlank() && draft.trim() != currentName && !draft.trim().equals(tag, true),
         style = CouiDialogActionStyle.Primary,
-        onClick = {
+        onClick = touchAction(HapticFeedbackType.Confirm) {
             service.tagEdits.save(tag, target, draft)
             dismiss()
         },
@@ -117,7 +124,7 @@ internal fun TagNameEditor(
         return CouiDialogAction(
             text = stringResource(label),
             enabled = (entities || ready) && !searching,
-            onClick = {
+            onClick = touchAction {
                 candidate = null
                 failed = false
                 useEntities = entities
@@ -129,7 +136,7 @@ internal fun TagNameEditor(
     val entitySearch = lookupAction(true)
     val restore = CouiDialogAction(
         text = stringResource(R.string.tag_restore_name),
-        onClick = {
+        onClick = touchAction {
             service.tagEdits.save(tag, target, null)
             dismiss()
         },
@@ -184,7 +191,7 @@ internal fun TagNameEditor(
                 text = "${stringResource(R.string.tag_name_source)} · ${result.sourceHost}",
                 kind = CouiTextKind.GroupFooter,
                 color = colors.accent,
-                modifier = inset.clickable(role = Role.Button) {
+                modifier = inset.softClickable(role = Role.Button) {
                     pendingSourceUrl = result.sourceUrl
                     confirmSourceVisible = true
                 }
@@ -195,7 +202,7 @@ internal fun TagNameEditor(
                     text = stringResource(R.string.tag_use_name),
                     kind = CouiTextKind.ItemTitle,
                     color = colors.accent,
-                    modifier = inset.clickable(role = Role.Button) { draft = result.name }.padding(vertical = 10.dp),
+                    modifier = inset.softClickable(role = Role.Button) { draft = result.name }.padding(vertical = 10.dp),
                 )
             }
         }

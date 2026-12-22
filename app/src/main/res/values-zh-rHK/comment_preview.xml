@@ -4,6 +4,7 @@
     <string name="preview_latest_count">最新留言 (%1$d)</string>
     <string name="preview_empty">還沒有留言，來搶沙發吧~</string>
     <string name="preview_unavailable">暫時無法預覽留言</string>
+    <string name="preview_comments_disabled">作者已關閉留言功能</string>
     <string name="preview_write">寫下你的第一則留言…</string>
     <string name="preview_view">查看全部留言</string>
     <plurals name="preview_view_count">

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.net
 
 /**
@@ -32,6 +37,7 @@ data class StoredAccount(
     val account: String = "",
     val mailAddress: String = "",
     val avatarUrl: String = "",
+    val backgroundUrl: String = "",
     val isPremium: Boolean = false,
     val xRestrict: Int = 0,
     val isMailAuthorized: Boolean = false,

@@ -1405,6 +1405,113 @@ class PixivApiHttpTest {
     }
 
     @Test
+    fun `signed-in authorWorksWindowInit prefers App API illust+manga over guest Web Ajax`() = runBlocking {
+        val requestedPaths = mutableListOf<String>()
+        val dualServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val portHolder = IntArray(1)
+        dualServer.createContext("/") { ex ->
+            val path = ex.requestURI.rawPath
+            val query = ex.requestURI.rawQuery.orEmpty()
+            requestedPaths += "$path?$query"
+            val (code, payload) = when {
+                path == "/ajax/user/2001/profile/all" ->
+                    200 to """{"error":false,"body":{"illusts":{"50":null},"manga":{}}}"""
+                path == "/v1/user/illusts" && query.contains("type=manga") && query.contains("offset=2") ->
+                    200 to """{"illusts":[{"id":"70","title":"M70","type":"manga","x_restrict":1,"image_urls":{"square_medium":"https://i.pximg.net/70.jpg","medium":"https://i.pximg.net/70.jpg","large":"https://i.pximg.net/70.jpg"},"user":{"id":"2001","name":"Artist"},"width":100,"height":100,"page_count":3,"tags":[]}],"next_url":null}"""
+                path == "/v1/user/illusts" && query.contains("type=manga") ->
+                    200 to """{"illusts":[{"id":"95","title":"M95","type":"manga","x_restrict":1,"image_urls":{"square_medium":"https://i.pximg.net/95.jpg","medium":"https://i.pximg.net/95.jpg","large":"https://i.pximg.net/95.jpg"},"user":{"id":"2001","name":"Artist"},"width":100,"height":100,"page_count":2,"tags":[]}],"next_url":"http://127.0.0.1:${portHolder[0]}/v1/user/illusts?user_id=2001&type=manga&filter=for_android&offset=2"}"""
+                path == "/v1/user/illusts" && query.contains("type=illust") && query.contains("offset=2") ->
+                    200 to """{"illusts":[{"id":"80","title":"I80","type":"illust","x_restrict":1,"image_urls":{"square_medium":"https://i.pximg.net/80.jpg","medium":"https://i.pximg.net/80.jpg","large":"https://i.pximg.net/80.jpg"},"user":{"id":"2001","name":"Artist"},"width":100,"height":100,"page_count":1,"tags":[]}],"next_url":null}"""
+                path == "/v1/user/illusts" && query.contains("type=illust") ->
+                    200 to """{"illusts":[{"id":"100","title":"I100","type":"illust","x_restrict":1,"image_urls":{"square_medium":"https://i.pximg.net/100.jpg","medium":"https://i.pximg.net/100.jpg","large":"https://i.pximg.net/100.jpg"},"user":{"id":"2001","name":"Artist"},"width":100,"height":100,"page_count":1,"tags":[]},{"id":"90","title":"I90","type":"illust","x_restrict":1,"image_urls":{"square_medium":"https://i.pximg.net/90.jpg","medium":"https://i.pximg.net/90.jpg","large":"https://i.pximg.net/90.jpg"},"user":{"id":"2001","name":"Artist"},"width":100,"height":100,"page_count":1,"tags":[]}],"next_url":"http://127.0.0.1:${portHolder[0]}/v1/user/illusts?user_id=2001&type=illust&filter=for_android&offset=2"}"""
+                else -> 404 to "{}"
+            }
+            val bytes = payload.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+            ex.sendResponseHeaders(code, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        dualServer.start()
+        portHolder[0] = dualServer.address.port
+        try {
+            val url = "http://127.0.0.1:${dualServer.address.port}"
+            val signedInApi = PixivApi(
+                baseUrl = url,
+                appApiBaseUrl = url,
+                oauthTokenProvider = { "oauth-access-token" },
+                oauthRefreshTokenProvider = { "oauth-refresh-token" },
+                oauthExpiresAtProvider = { Long.MAX_VALUE },
+                oauthUserIdProvider = { "1001" },
+            )
+            val init = signedInApi.authorWorksWindowInit(userId = "2001", currentId = "95")
+            assertTrue(init.usesAppPaging)
+            // currentId "95" is in the manga stream, so the illust stream fetches through page 2 (up to 3 pages).
+            assertEquals(listOf("100", "95", "90", "80"), init.items.map { it.id })
+            assertTrue(init.hasOlder)
+            assertTrue(requestedPaths.none { it.startsWith("/ajax/user/") })
+
+            val more = signedInApi.authorWorksWindowMore(userId = "2001", window = init, older = true)
+            assertEquals(listOf("100", "95", "90", "80", "70"), more.items.map { it.id })
+            assertEquals(false, more.hasOlder)
+        } finally {
+            dualServer.stop(0)
+        }
+    }
+
+    @Test
+    fun `illustPreview and novelPreview perform a single lightweight request and map 404 to null`() = runBlocking {
+        val requested = mutableListOf<String>()
+        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/") { ex ->
+            val path = ex.requestURI.rawPath
+            val query = ex.requestURI.rawQuery.orEmpty()
+            requested += "$path?$query"
+            val (code, payload) = when {
+                path == "/v1/illust/detail" && query.contains("illust_id=101") ->
+                    200 to """{"illust":{"id":101,"title":"Preview I","type":"manga","x_restrict":0,"image_urls":{"square_medium":"https://i.pximg.net/101.jpg","medium":"https://i.pximg.net/101m.jpg","large":"https://i.pximg.net/101l.jpg"},"user":{"id":1,"name":"Art"},"width":800,"height":600,"page_count":3,"tags":[],"series":{"id":5,"title":"S"}}}"""
+                path == "/v2/novel/detail" && query.contains("novel_id=202") ->
+                    200 to """{"novel":{"id":202,"title":"Preview N","x_restrict":0,"image_urls":{"square_medium":"https://i.pximg.net/202.jpg","medium":"https://i.pximg.net/202m.jpg"},"user":{"id":2,"name":"Writer"},"text_length":1500,"tags":[]}}"""
+                else -> 404 to "{}"
+            }
+            val bytes = payload.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+            ex.sendResponseHeaders(code, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        srv.start()
+        try {
+            val url = "http://127.0.0.1:${srv.address.port}"
+            val api = PixivApi(
+                baseUrl = url,
+                appApiBaseUrl = url,
+                oauthTokenProvider = { "oauth-access-token" },
+                oauthRefreshTokenProvider = { "oauth-refresh-token" },
+                oauthExpiresAtProvider = { Long.MAX_VALUE },
+                oauthUserIdProvider = { "1001" },
+            )
+            val illust = api.illustPreview("101")
+            assertNotNull(illust)
+            assertEquals("Preview I", illust!!.title)
+            assertEquals(SearchCategory.MANGA, illust.category)
+            assertEquals(3, illust.pageCount)
+
+            val novel = api.novelPreview("202")
+            assertNotNull(novel)
+            assertEquals("Preview N", novel!!.title)
+            assertEquals(SearchCategory.NOVEL, novel.category)
+            assertEquals(1500, novel.textCount)
+
+            assertNull(api.illustPreview("999"))
+            assertNull(api.novelPreview("999"))
+            // Must not trigger series episode or novel webview secondary requests.
+            assertEquals(4, requested.size)
+            assertTrue(requested.none { it.contains("webview") || it.contains("series") })
+        } finally {
+            srv.stop(0)
+        }
+    }
+
+    @Test
     fun `tagEncyclopedia parses normal, redirect and disambiguation Pixpedia entries`() = runBlocking {
         val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         srv.createContext("/") { ex ->

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 @file:OptIn(kotlinx.coroutines.FlowPreview::class)
 
 package moe.huiguang.pixiv.ui.reader
@@ -142,7 +147,6 @@ import com.itos.coui.dialog.CouiDialogActionStyle
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.effect.SpotlightPreset
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.effect.rememberCouiSpotlight
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
@@ -220,6 +224,9 @@ import moe.huiguang.pixiv.data.text.NovelLanguageDetector
 import java.text.DateFormat
 import java.util.Date
 import moe.huiguang.pixiv.design.AdaptiveTokens
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
@@ -1111,7 +1118,8 @@ fun ReaderScreen(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { chrome = !chrome }
+                            onClick = touchAction { chrome = !chrome },
+                        )
                         .padding(32.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1131,7 +1139,8 @@ fun ReaderScreen(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { chrome = !chrome },
+                            onClick = touchAction { chrome = !chrome },
+                        ),
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     val halfScreenWidth = maxWidth * 0.5f
@@ -1220,6 +1229,7 @@ fun ReaderScreen(
 
                                                 is PageSlice.Image -> EmbeddedImage(
                                                     image = slice.image,
+                                                    dark = palette.dark,
                                                     active = slice.blockIndex == highlightedBlock,
                                                     accent = accent,
                                                     subtle = palette.subtle,
@@ -1279,7 +1289,8 @@ fun ReaderScreen(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { chrome = !chrome },
+                            onClick = touchAction { chrome = !chrome },
+                        ),
                 ) {
                     SelectionContainer {
                         LazyColumn(
@@ -1433,6 +1444,7 @@ fun ReaderScreen(
 
                                             is NovelBlock.Image -> EmbeddedImage(
                                                 image = block.image,
+                                                dark = palette.dark,
                                                 active = index == highlightedBlock,
                                                 accent = accent,
                                                 subtle = palette.subtle,
@@ -2057,6 +2069,7 @@ private fun PageBreakLine(subtle: Color) {
 @Composable
 private fun EmbeddedImage(
     image: NovelImage?,
+    dark: Boolean,
     active: Boolean,
     accent: Color,
     subtle: Color,
@@ -2087,7 +2100,7 @@ private fun EmbeddedImage(
             .then(heightModifier)
             .then(if (active) Modifier.border(2.dp, accent, shape) else Modifier)
             .clip(shape)
-            .clickable(onClick = onClick),
+            .softClickable(dark = dark, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         RetryableImage(
@@ -2412,7 +2425,7 @@ private fun ReaderTopBar(
                         offset = DpOffset(0.dp, 8.dp),
                         style = CouiMenuDefaults.style(dark = dark),
                         items = menuItems,
-                        onItemClick = { item ->
+                        onItemClick = touchSelection { item ->
                             menuExpanded = false
                             when (item.value) {
                                 0 -> onStartSearch()
@@ -2478,7 +2491,7 @@ private fun ReaderTranslationBanner(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     ),
-                    modifier = Modifier.clickable(role = Role.Button, onClick = onStop),
+                    modifier = Modifier.softClickable(dark = dark, shape = CouiCapsuleShape, role = Role.Button, onClick = onStop),
                 )
             } else if (errorMessage != null) {
                 BasicText(
@@ -2495,7 +2508,7 @@ private fun ReaderTranslationBanner(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     ),
-                    modifier = Modifier.clickable(role = Role.Button, onClick = onRetry),
+                    modifier = Modifier.softClickable(dark = dark, shape = CouiCapsuleShape, role = Role.Button, onClick = onRetry),
                 )
             }
         }
@@ -2522,7 +2535,6 @@ private fun ReaderBottomProgressBar(
     val latestOnSeekFinished by rememberUpdatedState(onSeekFinished)
     val latestOnStepPrev by rememberUpdatedState(onStepPrev)
     val latestOnStepNext by rememberUpdatedState(onStepNext)
-    val haptics = LocalHapticFeedback.current
     val sliderAccent = CouiTheme.colorSchemeFor(dark).controlAccent
     val sliderColors = remember(sliderAccent, dark, canSeek) {
         CouiSliderDefaults.colors(sliderAccent, dark, enabled = canSeek)
@@ -2566,7 +2578,6 @@ private fun ReaderBottomProgressBar(
             icon = CouiIcons.Filled.Back,
             contentDescription = stringResource(R.string.reader_progress_prev_step),
             onClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 bubbleAnchorToThumb = false
                 stepBubbleNonce++
                 latestOnStepPrev()
@@ -2685,7 +2696,6 @@ private fun ReaderBottomProgressBar(
             icon = CouiIcons.Filled.Next,
             contentDescription = stringResource(R.string.reader_progress_next_step),
             onClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 bubbleAnchorToThumb = false
                 stepBubbleNonce++
                 latestOnStepNext()
@@ -2863,6 +2873,7 @@ private fun SteppedProgressSlider(
 }
 
 private fun performSteppedSliderHaptic(view: View, haptics: HapticFeedback, isEndpoint: Boolean) {
+    if (!view.isHapticFeedbackEnabled) return
     val hapticCode = if (isEndpoint) 306 else 305
     if (view.performHapticFeedback(hapticCode)) return
     val fallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -2936,7 +2947,6 @@ private fun ReaderSettingsSheet(
     onReset: () -> Unit,
 ) {
     val colors = CouiPageDefaults.themeColors(dark)
-    val haptics = LocalHapticFeedback.current
     val checkIcon = LucideThin.Check
     val restartIcon = LucideThin.RotateCcw
     val sheetMaterial = if (CouiDialogDefaults.isMaterialSupported() && windowBackdrop != null) {
@@ -2955,7 +2965,7 @@ private fun ReaderSettingsSheet(
         backdrop = windowBackdrop,
         material = sheetMaterial,
         leadingButton = CouiSheetButton(
-            onClick = { visible.value = false },
+            onClick = touchAction { visible.value = false },
             enabled = visible.value,
             icon = {
                 Image(
@@ -2973,7 +2983,7 @@ private fun ReaderSettingsSheet(
             )
         },
         trailingButton = CouiSheetButton(
-            onClick = { confirmReset = true },
+            onClick = touchAction { confirmReset = true },
             enabled = visible.value,
             icon = {
                 Image(
@@ -3007,7 +3017,6 @@ private fun ReaderSettingsSheet(
                     selected = style.paperTheme == theme,
                     accent = colors.accent,
                     onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onPaperTheme(theme)
                     },
                     modifier = Modifier.weight(1f),
@@ -3030,7 +3039,7 @@ private fun ReaderSettingsSheet(
                         stringResource(R.string.reader_mode_paged),
                     ),
                     selectedIndex = if (style.paged) 1 else 0,
-                    onSelected = { idx -> onPagedChange(idx == 1) },
+                    onSelected = touchSelection { idx -> onPagedChange(idx == 1) },
                     small = true,
                 )
                 Spacer(Modifier.height(14.dp))
@@ -3050,7 +3059,6 @@ private fun ReaderSettingsSheet(
                         enabled = style.fontSize > 13,
                         dark = dark,
                         onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onFontSize((style.fontSize - 1).coerceAtLeast(13))
                         },
                     )
@@ -3067,7 +3075,6 @@ private fun ReaderSettingsSheet(
                         enabled = style.fontSize < 23,
                         dark = dark,
                         onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onFontSize((style.fontSize + 1).coerceAtMost(23))
                         },
                     )
@@ -3092,7 +3099,7 @@ private fun ReaderSettingsSheet(
                         stringResource(R.string.reader_font_sans_serif),
                     ),
                     selectedIndex = fontFamilies.indexOf(style.fontFamily).coerceAtLeast(0),
-                    onSelected = { onFontFamily(fontFamilies[it]) },
+                    onSelected = touchSelection { onFontFamily(fontFamilies[it]) },
                     small = true,
                 )
                 Spacer(Modifier.height(14.dp))
@@ -3108,7 +3115,7 @@ private fun ReaderSettingsSheet(
                     modifier = Modifier.fillMaxWidth(),
                     labels = listOf("1.6×", "1.9×", "2.2×"),
                     selectedIndex = spacingIndex,
-                    onSelected = { onLineSpacing(spacings[it]) },
+                    onSelected = touchSelection { onLineSpacing(spacings[it]) },
                     small = true,
                 )
                 Spacer(Modifier.height(14.dp))
@@ -3129,7 +3136,7 @@ private fun ReaderSettingsSheet(
                         stringResource(R.string.reader_spacing_loose),
                     ),
                     selectedIndex = paragraphSpacingIndex,
-                    onSelected = { onParagraphSpacing(paragraphSpacings[it]) },
+                    onSelected = touchSelection { onParagraphSpacing(paragraphSpacings[it]) },
                     small = true,
                 )
                 Spacer(Modifier.height(14.dp))
@@ -3149,7 +3156,7 @@ private fun ReaderSettingsSheet(
                         stringResource(R.string.reader_weight_bold),
                     ),
                     selectedIndex = weights.indexOf(style.weight).coerceAtLeast(0),
-                    onSelected = { onWeight(weights[it]) },
+                    onSelected = touchSelection { onWeight(weights[it]) },
                     small = true,
                 )
             }
@@ -3218,7 +3225,7 @@ private fun ReaderSettingsSheet(
             backdrop = sheetDialogBackdrop,
             confirmAction = CouiDialogAction(
                 text = stringResource(R.string.reader_style_reset_confirm),
-                onClick = {
+                onClick = touchAction(HapticFeedbackType.Confirm) {
                     onReset()
                     confirmReset = false
                 },
@@ -3227,7 +3234,7 @@ private fun ReaderSettingsSheet(
             ),
             dismissAction = CouiDialogAction(
                 text = stringResource(R.string.action_cancel),
-                onClick = { confirmReset = false },
+                onClick = touchAction { confirmReset = false },
             ),
         )
     }
@@ -3249,7 +3256,6 @@ private fun PaperSwatchChip(
         PaperTheme.SAGE -> stringResource(R.string.reader_paper_sage)
         PaperTheme.DARK -> stringResource(R.string.reader_paper_dark)
     }
-    val interaction = remember { MutableInteractionSource() }
     val border = if (selected) {
         BorderStroke(2.dp, accent)
     } else {
@@ -3261,10 +3267,9 @@ private fun PaperSwatchChip(
             .clip(SwatchShape)
             .background(swatchPalette.background, SwatchShape)
             .border(border, SwatchShape)
-            .couiButtonFeedback(swatchPalette.dark, interaction)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
+            .softClickable(
+                dark = swatchPalette.dark,
+                haptic = HapticFeedbackType.SegmentTick,
                 role = Role.RadioButton,
                 onClick = onClick,
             )
@@ -3313,17 +3318,14 @@ private fun FontStepButton(
     onClick: () -> Unit,
 ) {
     val colors = CouiPageDefaults.themeColors()
-    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .width(38.dp)
             .height(30.dp)
             .clip(CouiCapsuleShape)
             .background(if (dark) Color(0x1FFFFFFF) else Color(0x12000000), CouiCapsuleShape)
-            .couiButtonFeedback(dark, interaction, enabled)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
+            .softClickable(
+                dark = dark,
                 enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
@@ -3547,7 +3549,7 @@ private fun TocSeriesHalfSheet(
         backdrop = windowBackdrop,
         material = sheetMaterial,
         leadingButton = CouiSheetButton(
-            onClick = { visible.value = false },
+            onClick = touchAction { visible.value = false },
             enabled = visible.value,
             icon = {
                 Image(
@@ -3566,7 +3568,7 @@ private fun TocSeriesHalfSheet(
                         stringResource(R.string.detail_series),
                     ),
                     selectedIndex = selectedTab.coerceIn(0, 1),
-                    onSelected = { selectedTab = it },
+                    onSelected = touchSelection { selectedTab = it },
                     small = false,
                     modifier = Modifier.widthIn(min = 168.dp, max = 216.dp),
                 )
@@ -3579,7 +3581,7 @@ private fun TocSeriesHalfSheet(
         },
         trailingButton = if (hasChapters || hasSeries) {
             CouiSheetButton(
-                onClick = {
+                onClick = touchAction {
                     if (showingSeries) seriesMenuExpanded = true else tocMenuExpanded = true
                 },
                 enabled = visible.value,
@@ -3600,12 +3602,12 @@ private fun TocSeriesHalfSheet(
                             offset = DpOffset(0.dp, 8.dp),
                             style = CouiMenuDefaults.style(dark = dark),
                             items = seriesMenuItems,
-                            onItemClick = { item ->
+                            onItemClick = touchSelection { item ->
                                 seriesMenuExpanded = false
                                 when (item.value) {
                                     0 -> seriesDescending = !seriesDescending
                                     1 -> {
-                                        val nav = series ?: return@Menu
+                                        val nav = series ?: return@touchSelection
                                         val target = !seriesFollowed
                                         remoteWatched = target
                                         favorites?.setSeriesFollowed(nav.seriesId, target)
@@ -3627,7 +3629,7 @@ private fun TocSeriesHalfSheet(
                             offset = DpOffset(0.dp, 8.dp),
                             style = CouiMenuDefaults.style(dark = dark),
                             items = tocMenuItems,
-                            onItemClick = { item ->
+                            onItemClick = touchSelection { item ->
                                 tocMenuExpanded = false
                                 when (item.value) {
                                     0 -> tocDescending = !tocDescending
@@ -3663,7 +3665,7 @@ private fun TocSeriesHalfSheet(
                                 else -> colors.title
                             }
                             Item(
-                                onClick = { onSelectBlock(entry.blockIndex) },
+                                onClick = touchAction { onSelectBlock(entry.blockIndex) },
                                 modifier = Modifier.onGloballyPositioned { coords ->
                                     val yInScroll = (coords.positionInRoot().y - tocContainerTopY + tocScrollState.value).roundToInt()
                                     chapterOffsetMap[entry.blockIndex] = yInScroll
@@ -3844,7 +3846,7 @@ private fun BookmarkHalfSheet(
         backdrop = windowBackdrop,
         material = sheetMaterial,
         leadingButton = CouiSheetButton(
-            onClick = { visible.value = false },
+            onClick = touchAction { visible.value = false },
             enabled = visible.value,
             icon = {
                 Image(
@@ -3888,7 +3890,7 @@ private fun BookmarkHalfSheet(
                 )
             }
             Item(
-                onClick = saveBookmark,
+                onClick = touchAction(action = saveBookmark),
                 trailing = {
                     Spacer(Modifier.width(8.dp))
                     CircleTopBarButton(
@@ -3968,7 +3970,7 @@ private fun BookmarkHalfSheet(
                         dateFormatter.format(Date(bm.createdAt))
                     }
                     Item(
-                        onClick = { onJumpToBookmark(bm.blockIndex) },
+                        onClick = touchAction { onJumpToBookmark(bm.blockIndex) },
                         trailing = {
                             Spacer(Modifier.width(8.dp))
                             CircleTopBarButton(

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.sync
 
 import java.text.SimpleDateFormat
@@ -12,6 +17,7 @@ import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.ReaderBookmark
 import moe.huiguang.pixiv.data.model.ReadingMark
 import moe.huiguang.pixiv.data.model.SearchHistoryEntry
+import moe.huiguang.pixiv.data.model.normalizeHistoryTimestamp
 import moe.huiguang.pixiv.data.net.WebDavClient
 import moe.huiguang.pixiv.data.net.WebDavCredentials
 import moe.huiguang.pixiv.data.store.FavoriteStore
@@ -94,6 +100,9 @@ class WebDavSyncEngine(
         if (config.syncAccountTokens && config.passphrase.isBlank() && mode != SyncMode.DOWNLOAD_OVERWRITE) {
             throw IllegalStateException("Sync passphrase is required when syncing account tokens")
         }
+        if (config.encryptAllData && config.passphrase.isBlank() && mode != SyncMode.DOWNLOAD_OVERWRITE) {
+            throw IllegalStateException("Sync passphrase is required when full encryption is enabled")
+        }
 
         val creds = config.toCredentials()
         val dir = creds.remoteDir
@@ -106,6 +115,7 @@ class WebDavSyncEngine(
             add(FILE_TAGS)
             add(FILE_READING)
             add(FILE_HISTORY)
+            add(FILE_DOWNLOAD_MANIFEST)
             if (config.syncAccountTokens) add(FILE_SECRETS)
         }
         val decodedRemote = LinkedHashMap<String, JSONObject>()
@@ -142,20 +152,26 @@ class WebDavSyncEngine(
                     reading.replaceAll(marks, bookmarks)
                     syncedModules.add("reading")
                 }
+                // Apply credentials before history so per-account history maps to the restored active account.
+                if (config.syncAccountTokens) {
+                    decodedRemote[FILE_SECRETS]?.let { json ->
+                        accountsChanged = settings.applySyncSecretsJson(json, merge = false)
+                        syncedModules.add("secrets")
+                    }
+                }
                 decodedRemote[FILE_HISTORY]?.let { json ->
-                    settings.applySyncHistory(
-                        history = decodeHistoryList(json.optJSONArray("history")),
+                    settings.applySyncHistoryByAccount(
+                        byAccount = decodeHistoryByAccount(json.optJSONObject("historyByAccount")),
+                        fallbackHistory = decodeHistoryList(json.optJSONArray("history")),
                         searchHistory = decodeSearchHistoryList(json.optJSONArray("searchHistory")),
                         merge = false,
                     )
                     favorites.replaceFollowedSeries(stringList(json.optJSONArray("followedSeries")).toSet())
                     syncedModules.add("history")
                 }
-                if (config.syncAccountTokens) {
-                    decodedRemote[FILE_SECRETS]?.let { json ->
-                        accountsChanged = settings.applySyncSecretsJson(json, merge = false)
-                        syncedModules.add("secrets")
-                    }
+                decodedRemote[FILE_DOWNLOAD_MANIFEST]?.let { json ->
+                    settings.applySyncDownloadManifestJson(json, merge = false)
+                    syncedModules.add("download_manifest")
                 }
                 if (accountsChanged) onActiveAccountChanged()
                 return SyncResult(
@@ -179,18 +195,23 @@ class WebDavSyncEngine(
                     val (marks, bookmarks) = decodeReadingJson(json)
                     reading.mergeFrom(marks, bookmarks)
                 }
+                // Apply credentials before history so per-account history merges into the right account bucket.
+                if (config.syncAccountTokens) {
+                    decodedRemote[FILE_SECRETS]?.let { json ->
+                        accountsChanged = settings.applySyncSecretsJson(json, merge = true)
+                    }
+                }
                 decodedRemote[FILE_HISTORY]?.let { json ->
-                    settings.applySyncHistory(
-                        history = decodeHistoryList(json.optJSONArray("history")),
+                    settings.applySyncHistoryByAccount(
+                        byAccount = decodeHistoryByAccount(json.optJSONObject("historyByAccount")),
+                        fallbackHistory = decodeHistoryList(json.optJSONArray("history")),
                         searchHistory = decodeSearchHistoryList(json.optJSONArray("searchHistory")),
                         merge = true,
                     )
                     favorites.mergeFollowedSeries(stringList(json.optJSONArray("followedSeries")).toSet())
                 }
-                if (config.syncAccountTokens) {
-                    decodedRemote[FILE_SECRETS]?.let { json ->
-                        accountsChanged = settings.applySyncSecretsJson(json, merge = true)
-                    }
+                decodedRemote[FILE_DOWNLOAD_MANIFEST]?.let { json ->
+                    settings.applySyncDownloadManifestJson(json, merge = true)
                 }
                 if (accountsChanged) onActiveAccountChanged()
             }
@@ -228,9 +249,15 @@ class WebDavSyncEngine(
         if (encryptRegular) encryptedModules.add("reading")
 
         val (history, searchHistory) = settings.exportSyncHistory()
+        val historyByAccount = if (encryptRegular || config.syncAccountTokens) {
+            settings.exportAllAccountHistories()
+        } else {
+            settings.exportActiveAccountHistoryBucket()
+        }
         val historyPayload = JSONObject()
-            .put("v", 1)
+            .put("v", 2)
             .put("history", encodeHistoryList(history))
+            .put("historyByAccount", encodeHistoryByAccount(historyByAccount))
             .put("searchHistory", encodeSearchHistoryList(searchHistory))
             .put("followedSeries", JSONArray(favorites.followedSeries.value.toList()))
             .toString()
@@ -238,6 +265,14 @@ class WebDavSyncEngine(
         client.putFile(creds, "$dir/$FILE_HISTORY", historyOut)
         syncedModules.add("history")
         if (encryptRegular) encryptedModules.add("history")
+
+        val downloadManifestObj = settings.exportDownloadManifestJson()
+        if ((downloadManifestObj.optJSONArray("entries")?.length() ?: 0) > 0) {
+            val dmOut = encodeModule(downloadManifestObj.toString(), config.passphrase, FILE_DOWNLOAD_MANIFEST, encryptRegular)
+            client.putFile(creds, "$dir/$FILE_DOWNLOAD_MANIFEST", dmOut)
+            syncedModules.add("download_manifest")
+            if (encryptRegular) encryptedModules.add("download_manifest")
+        }
 
         if (config.syncAccountTokens) {
             // Hard guarantee: secrets are ALWAYS encrypted.
@@ -328,20 +363,26 @@ class WebDavSyncEngine(
             reading.replaceAll(marks, bookmarks)
             syncedModules.add("reading")
         }
+        // Apply credentials before history so per-account history maps to the restored active account.
+        if (config.syncAccountTokens) {
+            decoded[FILE_SECRETS]?.let { json ->
+                accountsChanged = settings.applySyncSecretsJson(json, merge = false)
+                syncedModules.add("secrets")
+            }
+        }
         decoded[FILE_HISTORY]?.let { json ->
-            settings.applySyncHistory(
-                history = decodeHistoryList(json.optJSONArray("history")),
+            settings.applySyncHistoryByAccount(
+                byAccount = decodeHistoryByAccount(json.optJSONObject("historyByAccount")),
+                fallbackHistory = decodeHistoryList(json.optJSONArray("history")),
                 searchHistory = decodeSearchHistoryList(json.optJSONArray("searchHistory")),
                 merge = false,
             )
             favorites.replaceFollowedSeries(stringList(json.optJSONArray("followedSeries")).toSet())
             syncedModules.add("history")
         }
-        if (config.syncAccountTokens) {
-            decoded[FILE_SECRETS]?.let { json ->
-                accountsChanged = settings.applySyncSecretsJson(json, merge = false)
-                syncedModules.add("secrets")
-            }
+        decoded[FILE_DOWNLOAD_MANIFEST]?.let { json ->
+            settings.applySyncDownloadManifestJson(json, merge = false)
+            syncedModules.add("download_manifest")
         }
         if (accountsChanged) onActiveAccountChanged()
         return SyncResult(
@@ -362,7 +403,7 @@ class WebDavSyncEngine(
             val backupDir = "$dir/$DIR_BACKUPS"
             client.ensureDirectory(creds, backupDir)
             val filesObj = JSONObject().put(FILE_MANIFEST, manifestRaw)
-            val allModules = listOf(FILE_SETTINGS, FILE_TAGS, FILE_READING, FILE_HISTORY, FILE_SECRETS)
+            val allModules = listOf(FILE_SETTINGS, FILE_TAGS, FILE_READING, FILE_HISTORY, FILE_DOWNLOAD_MANIFEST, FILE_SECRETS)
             for (name in allModules) {
                 val content = alreadyFetched[name] ?: client.getFile(creds, "$dir/$name")?.text
                 if (content != null) {
@@ -491,6 +532,24 @@ class WebDavSyncEngine(
         return marks to bookmarks
     }
 
+    private fun encodeHistoryByAccount(byAccount: Map<String, List<HistoryEntry>>): JSONObject = JSONObject().apply {
+        byAccount.forEach { (bucket, entries) ->
+            if (entries.isNotEmpty()) put(bucket, encodeHistoryList(entries))
+        }
+    }
+
+    private fun decodeHistoryByAccount(obj: JSONObject?): Map<String, List<HistoryEntry>> {
+        if (obj == null) return emptyMap()
+        val out = LinkedHashMap<String, List<HistoryEntry>>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val bucket = keys.next().trim()
+            if (bucket.isEmpty()) continue
+            out[bucket] = decodeHistoryList(obj.optJSONArray(bucket))
+        }
+        return out
+    }
+
     private fun encodeHistoryList(list: List<HistoryEntry>): JSONArray = JSONArray().apply {
         list.forEach { e ->
             put(
@@ -499,7 +558,7 @@ class WebDavSyncEngine(
                     .put("kind", e.kind)
                     .put("title", e.title)
                     .put("thumb", e.thumbUrl)
-                    .put("at", e.at)
+                    .put("at", normalizeHistoryTimestamp(e.at))
                     .put("user", e.userName)
                     .put("type", e.illustType)
                     .put("xr", e.xRestrict)
@@ -523,7 +582,14 @@ class WebDavSyncEngine(
                         kind = o.optString("kind", HistoryEntry.KIND_ILLUST),
                         title = o.optString("title"),
                         thumbUrl = o.optString("thumb"),
-                        at = o.optLong("at"),
+                        at = normalizeHistoryTimestamp(
+                            when {
+                                o.has("at") -> o.optLong("at", 0L)
+                                o.has("visitedAt") -> o.optLong("visitedAt", 0L)
+                                o.has("timestamp") -> o.optLong("timestamp", 0L)
+                                else -> 0L
+                            },
+                        ),
                         userName = o.optString("user"),
                         illustType = o.optInt("type", 0),
                         xRestrict = o.optInt("xr", 0),
@@ -542,7 +608,7 @@ class WebDavSyncEngine(
                 JSONObject()
                     .put("q", e.query)
                     .put("m", e.mode)
-                    .put("at", e.at),
+                    .put("at", normalizeHistoryTimestamp(e.at)),
             )
         }
     }
@@ -558,7 +624,14 @@ class WebDavSyncEngine(
                     SearchHistoryEntry(
                         query = q,
                         mode = o.optString("m", "keyword"),
-                        at = o.optLong("at"),
+                        at = normalizeHistoryTimestamp(
+                            when {
+                                o.has("at") -> o.optLong("at", 0L)
+                                o.has("visitedAt") -> o.optLong("visitedAt", 0L)
+                                o.has("timestamp") -> o.optLong("timestamp", 0L)
+                                else -> 0L
+                            },
+                        ),
                     ),
                 )
             }
@@ -595,6 +668,7 @@ class WebDavSyncEngine(
         const val FILE_TAGS = "tags.json"
         const val FILE_READING = "reading.json"
         const val FILE_HISTORY = "history.json"
+        const val FILE_DOWNLOAD_MANIFEST = "download_manifest.json"
         const val FILE_SECRETS = "secrets.enc.json"
         const val DIR_BACKUPS = "backups"
         const val MAX_BACKUPS = 3

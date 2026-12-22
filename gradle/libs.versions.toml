@@ -13,7 +13,7 @@ coroutines = "1.11.0"
 okhttp = "5.5.0"
 coil = "3.6.3"
 junit = "4.13.2"
-json = "20240303"
+androidJson = "0.0.20131108.vaadin1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -42,7 +42,7 @@ okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhtt
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
-org-json = { group = "org.json", name = "json", version.ref = "json" }
+android-json = { group = "com.vaadin.external.google", name = "android-json", version.ref = "androidJson" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

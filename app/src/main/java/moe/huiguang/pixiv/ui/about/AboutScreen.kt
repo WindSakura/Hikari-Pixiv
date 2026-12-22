@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.about
 
 import android.content.ClipData
@@ -11,8 +16,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,7 +49,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -68,7 +70,6 @@ import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiDialogActionStyle
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.Dialog
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
@@ -90,6 +91,8 @@ import moe.huiguang.pixiv.data.store.AppLanguage
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.NextChevron
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.openExternalUrl
 import okhttp3.Request
@@ -196,7 +199,7 @@ fun AboutScreen(
 
                 Group(title = stringResource(R.string.about_group_version)) {
                     Item(
-                        onClick = {
+                        onClick = touchAction {
                             activeToast?.cancel()
                             if (devModeUnlocked) {
                                 Toast.makeText(
@@ -207,7 +210,7 @@ fun AboutScreen(
                                     activeToast = it
                                     it.show()
                                 }
-                                return@Item
+                                return@touchAction
                             }
                             val now = System.currentTimeMillis()
                             versionTapCount = if (now - lastVersionTapAt <= 1800L) {
@@ -256,7 +259,7 @@ fun AboutScreen(
                     }
                     Divider()
                     Item(
-                        onClick = {
+                        onClick = touchAction {
                             updateCheckKey++
                             showUpdateSheet.value = true
                         },
@@ -338,7 +341,7 @@ fun AboutScreen(
                     }
                     Divider()
                     Item(
-                        onClick = { showRepoDialog = true },
+                        onClick = touchAction { showRepoDialog = true },
                         trailing = { NextChevron() },
                     ) {
                         Text(
@@ -349,7 +352,7 @@ fun AboutScreen(
                     }
                     Divider()
                     Item(
-                        onClick = { showTelegramDialog = true },
+                        onClick = touchAction { showTelegramDialog = true },
                         trailing = { NextChevron() },
                     ) {
                         Text(
@@ -360,7 +363,7 @@ fun AboutScreen(
                     }
                     Divider()
                     Item(
-                        onClick = { showTelegramChannelDialog = true },
+                        onClick = touchAction { showTelegramChannelDialog = true },
                         trailing = { NextChevron() },
                     ) {
                         Text(
@@ -371,7 +374,7 @@ fun AboutScreen(
                     }
                     Divider()
                     Item(
-                        onClick = { showDiscordDialog = true },
+                        onClick = touchAction { showDiscordDialog = true },
                         trailing = { NextChevron() },
                     ) {
                         Text(
@@ -484,7 +487,7 @@ private fun CommunityLinkDialog(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = openText,
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 onDismiss()
                 openExternalUrl(context, url)
             },
@@ -493,7 +496,7 @@ private fun CommunityLinkDialog(
         ),
         dismissAction = CouiDialogAction(
             text = copyText,
-            onClick = {
+            onClick = touchAction {
                 onDismiss()
                 val cm = context.getSystemService(ClipboardManager::class.java)
                 cm?.setPrimaryClip(ClipData.newPlainText(clipLabel, url))
@@ -569,8 +572,6 @@ private fun AboutAuthorCard(
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
     val githubImageLoader = remember(context) { GitHubPublicClient.imageLoader(context) }
     var username by rememberSaveable { mutableStateOf(AUTHOR_GITHUB_HANDLE) }
     var avatarUrl by rememberSaveable { mutableStateOf(AUTHOR_GITHUB_AVATAR_FALLBACK) }
@@ -604,13 +605,10 @@ private fun AboutAuthorCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .couiButtonFeedback(dark, interaction, list = true)
-                .clickable(
-                    interactionSource = interaction,
-                    indication = null,
+                .softClickable(
+                    dark = dark,
                     role = Role.Button,
                     onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onClick()
                     },
                 )
@@ -728,14 +726,6 @@ private val OpenSourceComponents = listOf(
         homepageHost = "github.com",
         homepageUrl = "https://github.com/JetBrains/compose-multiplatform",
         copyright = "JetBrains s.r.o. and Compose Multiplatform Contributors",
-    ),
-    OpenSourceComponent(
-        name = "JetBrains Multiplatform AndroidX (lifecycle & savedstate)",
-        licenseShort = "Apache-2.0",
-        licenseAsset = "apache-2.0",
-        homepageHost = "github.com",
-        homepageUrl = "https://github.com/JetBrains/compose-multiplatform-core",
-        copyright = "JetBrains s.r.o. and The Android Open Source Project",
     ),
     OpenSourceComponent(
         name = "AndroidX & Jetpack Compose (Annotation / Activity / AppCompat / Arch Core / Autofill / Browser / Collection / Concurrent Futures / Core / Core ViewTree / CustomView / DynamicAnimation / Emoji2 / ExifInterface / Graphics Path & Shapes / Interpolator / Lifecycle / ProfileInstaller / Room / SavedState / SQLite / Startup / Tracing / VectorDrawable / VersionedParcelable / Window / WorkManager)",
@@ -1014,7 +1004,7 @@ private fun OpenSourceLicensesContent(
                             color = colors.summary,
                         )
                     },
-                    onClick = { openExternalUrl(context, component.homepageUrl) },
+                    onClick = touchAction { openExternalUrl(context, component.homepageUrl) },
                 ) {
                     Text(
                         text = stringResource(R.string.license_field_homepage),
@@ -1051,7 +1041,7 @@ private fun OpenSourceLicensesContent(
                                 color = colors.accent,
                             )
                         },
-                        onClick = { notesExpanded = !notesExpanded },
+                        onClick = touchAction { notesExpanded = !notesExpanded },
                     ) {
                         Text(
                             text = stringResource(R.string.license_field_notes),

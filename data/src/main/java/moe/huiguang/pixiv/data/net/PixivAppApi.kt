@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.net
 
 import kotlinx.coroutines.CancellationException
@@ -474,6 +479,26 @@ internal class PixivAppApi(
         detail
     }
 
+    /** Lightweight single-request artwork preview for numeric ID direct-jump suggestions. */
+    suspend fun illustPreview(id: String): SearchItem? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
+        val (code, body) = getAppJson("/v1/illust/detail?illust_id=$id")
+        if (code == 404) return@withContext null
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val obj = JSONObject(body).optJSONObject("illust") ?: return@withContext null
+        parseIllustList(JSONArray().put(obj)).firstOrNull()
+    }
+
+    /** Lightweight single-request novel preview for numeric ID direct-jump suggestions. */
+    suspend fun novelPreview(id: String): SearchItem? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
+        val (code, body) = getAppJson("/v2/novel/detail?novel_id=$id")
+        if (code == 404) return@withContext null
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val obj = JSONObject(body).optJSONObject("novel") ?: return@withContext null
+        parseNovelList(JSONArray().put(obj)).firstOrNull()
+    }
+
     suspend fun illustPages(id: String): List<IllustPage> = withContext(Dispatchers.IO) {
         if (!isValidPathId(id)) return@withContext emptyList()
         val (code, body) = try {
@@ -539,8 +564,21 @@ internal class PixivAppApi(
         }
         val feed = CommentFeed(workId, novel, parentCommentId)
         val (code, body) = getAppJson(feed.path(nextCursor))
+        if (code in 400..499 && isCommentsDisabledError(body)) {
+            return CommentPage(comments = emptyList(), nextCursor = null, total = 0, commentsDisabled = true)
+        }
         if (code != 200) throw PixivException("HTTP $code", code)
         return feed.parse(body, nextCursor, userIdProvider())
+    }
+
+    suspend fun commentTotalCount(workId: String, novel: Boolean): Int? {
+        if (!workId.isCommentId()) return null
+        val path = if (novel) "/v2/novel/detail?novel_id=$workId" else "/v1/illust/detail?illust_id=$workId"
+        val (code, body) = getAppJson(path)
+        if (code != 200) return null
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val obj = root.optJSONObject(if (novel) "novel" else "illust") ?: return null
+        return obj.optInt("total_comments", -1).takeIf { it >= 0 }
     }
 
     suspend fun commentStamps(): List<CommentStamp> {
@@ -997,10 +1035,11 @@ internal class PixivAppApi(
         userId: String,
         nextUrl: String? = null,
         offset: Int = 0,
+        type: String = "illust",
     ): AppIllustCursorPage = withContext(Dispatchers.IO) {
         if (!isValidPathId(userId)) return@withContext AppIllustCursorPage(emptyList(), null)
         val path = nextUrl?.takeIf { it.isNotBlank() }?.let(::toRelativeCursorPath)
-            ?: "/v1/user/illusts?user_id=$userId&filter=for_android&offset=$offset"
+            ?: "/v1/user/illusts?user_id=$userId&type=$type&filter=for_android&offset=$offset"
         val (code, body) = getAppJson(path)
         if (code == 404) return@withContext AppIllustCursorPage(emptyList(), null)
         if (code != 200) throw PixivException("HTTP $code", code)
@@ -1019,9 +1058,21 @@ internal class PixivAppApi(
         radius: Int,
     ): List<SearchItem> = withContext(Dispatchers.IO) {
         if (!isValidPathId(userId) || !isValidPathId(currentId)) return@withContext emptyList()
-        val (code, body) = getAppJson("/v1/user/illusts?user_id=$userId&filter=for_android")
-        if (code != 200) return@withContext emptyList()
-        val items = parseIllustList(JSONObject(body).optJSONArray("illusts"))
+        val items = coroutineScope {
+            val illustDeferred = async {
+                runCatching { userIllustsCursorPage(userId = userId, type = "illust").items }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
+            }
+            val mangaDeferred = async {
+                runCatching { userIllustsCursorPage(userId = userId, type = "manga").items }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
+            }
+            (illustDeferred.await() + mangaDeferred.await())
+                .distinctBy { it.id }
+                .sortedByDescending { it.id.toLongOrNull() ?: 0L }
+        }
         if (items.isEmpty()) return@withContext emptyList()
         val center = items.indexOfFirst { it.id == currentId }
         if (center < 0) return@withContext items.take(radius * 2 + 1)
@@ -1728,6 +1779,8 @@ internal class PixivAppApi(
             smallUrl = small,
             aiType = o.optInt("illust_ai_type", 0),
             tagTranslations = parseAppTagTranslations(o.optJSONArray("tags")),
+            commentsDisabled = o.isCommentAccessDisabled(),
+            commentCount = o.optInt("total_comments", -1).takeIf { it >= 0 },
         )
     }
 
@@ -1821,6 +1874,8 @@ internal class PixivAppApi(
             aiType = detail.optInt("novel_ai_type", detail.optInt("ai_type", 0)),
             language = webviewNovel?.optString("language").orEmpty(),
             tagTranslations = parseAppTagTranslations(detail.optJSONArray("tags")),
+            commentsDisabled = detail.isCommentAccessDisabled() || webviewNovel.isWebCommentOff(),
+            commentCount = detail.optInt("total_comments", -1).takeIf { it >= 0 },
         )
     }
 

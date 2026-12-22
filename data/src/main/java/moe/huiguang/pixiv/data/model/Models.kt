@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.model
 
 /** A Pixiv illustration (or manga) work. */
@@ -43,6 +48,10 @@ data class IllustDetail(
     val isBookmarkPrivate: Boolean? = null,
     /** Native Pixiv tag translations keyed by raw tag name. */
     val tagTranslations: Map<String, String> = emptyMap(),
+    /** True when the creator turned comments off (`comment_access_control != 0` or `commentOff != 0`). */
+    val commentsDisabled: Boolean = false,
+    /** Authoritative total comment count including replies when reported by detail APIs. */
+    val commentCount: Int? = null,
 ) {
     val isAdult: Boolean get() = xRestrict > 0
     val isAi: Boolean get() = aiType == 2
@@ -129,6 +138,10 @@ data class NovelDetail(
     val isBookmarkPrivate: Boolean? = null,
     /** Native Pixiv tag translations keyed by raw tag name. */
     val tagTranslations: Map<String, String> = emptyMap(),
+    /** True when the creator turned comments off (`comment_access_control != 0` or `commentOff != 0`). */
+    val commentsDisabled: Boolean = false,
+    /** Authoritative total comment count including replies when reported by detail APIs. */
+    val commentCount: Int? = null,
 ) {
     val isAdult: Boolean get() = xRestrict > 0
     val isAi: Boolean get() = aiType == 2
@@ -165,6 +178,9 @@ data class HistoryEntry(
     val tags: List<String> = emptyList(),
     val exactTag: Boolean = false,
 ) {
+    /** True when this entry carries a valid recorded visit timestamp (legacy entries use `0L`). */
+    val hasRecordedTimestamp: Boolean get() = at > 0L
+
     companion object {
         const val KIND_TAG = "tag"
         const val KIND_ILLUST = "illust"
@@ -172,4 +188,14 @@ data class HistoryEntry(
         const val KIND_AUTHOR = "author"
         const val KIND_PIXIVISION = "pixivision"
     }
+}
+
+/**
+ * Normalizes a persisted history timestamp into UTC epoch milliseconds.
+ * Preserves `0L` for legacy undated entries and upgrades 10-digit Unix seconds.
+ */
+fun normalizeHistoryTimestamp(raw: Long): Long = when {
+    raw <= 0L -> 0L
+    raw in 1_000_000_000L..9_999_999_999L -> raw * 1000L
+    else -> raw
 }

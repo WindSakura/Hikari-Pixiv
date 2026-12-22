@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.comments
 
 import android.widget.Toast
@@ -28,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
@@ -66,6 +72,7 @@ import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.SecondaryButton
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.design.icons.LucideThin
 
 @Composable
@@ -80,6 +87,8 @@ internal fun CommentsScreen(
     onLogin: () -> Unit,
     onOpenAuthor: (String) -> Unit,
     authorId: String? = null,
+    initialCommentsDisabled: Boolean = false,
+    initialTotalComments: Int? = null,
     sessionKey: String = "comments-$novel-$workId",
     translation: TranslationService? = null,
 ) {
@@ -88,10 +97,13 @@ internal fun CommentsScreen(
         CommentsViewModel(
             initialReplyId = initialReplyId,
             initialCompose = initialCompose,
+            initialCommentsDisabled = initialCommentsDisabled,
+            initialTotalComments = initialTotalComments,
             accounts = settings.state.map { it.session?.takeIf { session -> session.isOAuth }?.userId },
             fetch = { cursor, parent -> api.comments(workId, novel, cursor, parent) },
             fetchStamps = api::commentStamps,
             fetchEmojis = api::commentEmojis,
+            fetchTotalCount = { api.commentTotalCount(workId, novel) },
             post = { text, parent, account, stampId ->
                 api.addComment(workId, text, novel, parent, expectedUserId = account, stampId = stampId)
             },
@@ -140,7 +152,7 @@ internal fun CommentsView(
             modifier = Modifier.fillMaxSize().background(colors.background),
             containerColor = colors.background,
             bottomBar = {
-                if (state.account != null && !state.loginRequired) {
+                if (state.account != null && !state.loginRequired && !state.commentsDisabled) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         state.progress?.let { CommentHint(it) }
                         CommentComposer(
@@ -160,13 +172,14 @@ internal fun CommentsView(
             topBar = {
                 TopAppBar(
                     navigationIcon = {
-                        TopAppBarButton(onClick = onBack) {
+                        TopAppBarButton(onClick = touchAction(action = onBack)) {
                             Icon(imageVector = CouiIcons.Filled.Back, contentDescription = stringResource(R.string.action_back))
                         }
                     },
                     title = {
-                        val formattedTotal = remember(state.main.total) {
-                            state.main.total?.let { NumberFormat.getIntegerInstance().format(it) }
+                        val displayTotal = state.displayTotal
+                        val formattedTotal = remember(displayTotal) {
+                            displayTotal?.let { NumberFormat.getIntegerInstance().format(it) }
                         }
                         Text(
                             text = if (formattedTotal != null) {
@@ -197,7 +210,7 @@ internal fun CommentsView(
                             }
                             TopAppBarButton(
                                 enabled = !state.main.loading && !state.busy,
-                                onClick = {
+                                onClick = touchAction {
                                     list.requestScrollToItem(0)
                                     vm.refresh()
                                 },
@@ -243,6 +256,7 @@ internal fun CommentsView(
                                         error = state.main.error, onRetry = { vm.retry(null) }, fillScreen = false,
                                     )
                                     state.main.loading || state.account == null -> CommentHint(R.string.search_loading)
+                                    state.commentsDisabled -> CommentHint(R.string.comments_disabled)
                                     else -> {
                                         CommentHint(R.string.comments_empty)
                                         if (state.main.next != null) MoreComments { vm.more() }
@@ -251,6 +265,16 @@ internal fun CommentsView(
                             }
                         }
                     } else {
+                        if (state.commentsDisabled) {
+                            item(key = "disabled-banner") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CommentHint(R.string.comments_disabled)
+                                }
+                            }
+                        }
                         if (state.main.refreshing) {
                             item("refresh") { PageFooter(state.main, vm) }
                         }
@@ -263,6 +287,7 @@ internal fun CommentsView(
                                 authorId = authorId,
                                 emojiMap = state.emojiMap,
                                 onOpenAuthor = onOpenAuthor,
+                                canReply = !state.commentsDisabled,
                                 onReply = { vm.reply(root.id, it.id) },
                                 canDelete = state::owns,
                                 onDelete = { vm.requestDelete(root.id, it.id) },
@@ -291,7 +316,7 @@ private fun CommentDialogs(pending: CommentConfirmation?, confirm: () -> Unit, d
     val dark = CouiTheme.isDark
     val backdrop = rememberCouiWindowBackdrop()
     val material = if (backdrop != null) CouiDialogDefaults.material(dark) else null
-    val cancel = CouiDialogAction(text = stringResource(R.string.action_cancel), onClick = dismiss)
+    val cancel = CouiDialogAction(text = stringResource(R.string.action_cancel), onClick = touchAction(action = dismiss))
     Dialog(
         visible = pending is CommentConfirmation.Delete,
         onDismissRequest = dismiss,
@@ -301,7 +326,7 @@ private fun CommentDialogs(pending: CommentConfirmation?, confirm: () -> Unit, d
         backdrop = backdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.comments_delete),
-            onClick = confirm,
+            onClick = touchAction(HapticFeedbackType.Confirm, confirm),
             style = CouiDialogActionStyle.Primary,
             colors = CouiDialogDefaults.primaryActionColors(CouiDialogDefaults.colors(dark).destructive),
         ),
@@ -314,7 +339,7 @@ private fun CommentDialogs(pending: CommentConfirmation?, confirm: () -> Unit, d
         message = stringResource(R.string.comments_send_uncertain),
         material = material,
         backdrop = backdrop,
-        confirmAction = CouiDialogAction(text = stringResource(R.string.comments_resend), onClick = confirm),
+        confirmAction = CouiDialogAction(text = stringResource(R.string.comments_resend), onClick = touchAction(HapticFeedbackType.Confirm, confirm)),
         dismissAction = cancel,
     )
 }

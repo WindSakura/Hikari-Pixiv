@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.dev
 
 import android.Manifest
@@ -55,6 +60,8 @@ import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.data.store.TagHeaderStyle
 import moe.huiguang.pixiv.design.WindowWidthTier
 import moe.huiguang.pixiv.design.components.NextChevron
+import moe.huiguang.pixiv.design.components.touchAction
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.rememberWindowWidthTier
 import moe.huiguang.pixiv.nav.Route
 import moe.huiguang.pixiv.notifications.GroupedWorkSummaryItem
@@ -75,6 +82,7 @@ private val DEV_MOCK_PAGES = listOf(
     DevMockPageSpec("profile", R.string.dev_page_profile, R.string.dev_page_profile_desc),
     DevMockPageSpec("following", R.string.dev_page_following, R.string.dev_page_following_desc),
     DevMockPageSpec("history", R.string.dev_page_history, R.string.dev_page_history_desc),
+    DevMockPageSpec("download_history", R.string.dev_page_download_history, R.string.dev_page_download_history_desc),
     DevMockPageSpec("bookmarks", R.string.dev_page_bookmarks, R.string.dev_page_bookmarks_desc),
     DevMockPageSpec("author", R.string.dev_page_author, R.string.dev_page_author_desc),
     DevMockPageSpec("detail", R.string.dev_page_detail, R.string.dev_page_detail_desc),
@@ -165,7 +173,7 @@ fun DeveloperOptionsScreen(
                     end = CouiPageDefaults.rowPadding,
                     bottom = CouiPageDefaults.contentPadding,
                 ),
-                onClick = {
+                onClick = touchAction {
                     if (notifGranted) {
                         openSystemNotificationSettings()
                     } else {
@@ -198,7 +206,7 @@ fun DeveloperOptionsScreen(
             }
             Divider()
             Item(
-                onClick = {
+                onClick = touchAction {
                     runWithNotificationPermission {
                         scope.launch {
                             notifications.cancelNotification(HikariNotificationManager.NOTIFICATION_ID_WORK_SUMMARY)
@@ -243,7 +251,7 @@ fun DeveloperOptionsScreen(
             }
             Divider()
             Item(
-                onClick = {
+                onClick = touchAction {
                     runWithNotificationPermission {
                         scope.launch {
                             notifications.cancelNotification(9001)
@@ -311,7 +319,7 @@ fun DeveloperOptionsScreen(
             }
             Divider()
             Item(
-                onClick = {
+                onClick = touchAction {
                     runWithNotificationPermission {
                         scope.launch {
                             val compat = NotificationManagerCompat.from(context)
@@ -375,7 +383,7 @@ fun DeveloperOptionsScreen(
             }
             Divider()
             Item(
-                onClick = {
+                onClick = touchAction {
                     runWithNotificationPermission {
                         notifications.postAppUpdateNotification(
                             versionTag = "v0.2.2-dev",
@@ -412,7 +420,7 @@ fun DeveloperOptionsScreen(
                     end = CouiPageDefaults.rowPadding,
                     bottom = CouiPageDefaults.contentPadding + 2.dp,
                 ),
-                onClick = {
+                onClick = touchAction {
                     notifications.clearAllNotifications()
                     Toast.makeText(
                         context,
@@ -438,7 +446,7 @@ fun DeveloperOptionsScreen(
                 },
             )
             Item(
-                onClick = { tagHeaderDialogVisible = true },
+                onClick = touchAction { tagHeaderDialogVisible = true },
                 trailing = { NextChevron() },
                 summary = {
                     Text(
@@ -460,7 +468,7 @@ fun DeveloperOptionsScreen(
             DEV_MOCK_PAGES.forEachIndexed { index, spec ->
                 if (index > 0) Divider()
                 Item(
-                    onClick = { onOpenMockPage(spec.key) },
+                    onClick = touchAction { onOpenMockPage(spec.key) },
                     trailing = { NextChevron() },
                     summary = {
                         Text(
@@ -483,7 +491,7 @@ fun DeveloperOptionsScreen(
             Spacer(Modifier.height(4.dp))
             Group {
                 Item(
-                    onClick = {
+                    onClick = touchAction {
                         settings.setDeveloperModeEnabled(false)
                         onBack()
                     },
@@ -518,7 +526,7 @@ fun DeveloperOptionsScreen(
         items = styleChoices,
         selectedValue = state.tagHeaderStyle,
         placement = if (isLargeScreen) CouiDialogPlacement.Center else CouiDialogPlacement.Bottom,
-        onItemSelected = { chosen ->
+        onItemSelected = touchSelection { chosen ->
             settings.setTagHeaderStyle(chosen)
             tagHeaderDialogVisible = false
         },
@@ -527,7 +535,7 @@ fun DeveloperOptionsScreen(
             listOf(
                 CouiDialogAction(
                     text = stringResource(R.string.action_cancel),
-                    onClick = { tagHeaderDialogVisible = false },
+                    onClick = touchAction { tagHeaderDialogVisible = false },
                 ),
             ),
         ),

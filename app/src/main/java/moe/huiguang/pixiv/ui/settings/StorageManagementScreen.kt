@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.settings
 
 import android.widget.Toast
@@ -40,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -74,6 +80,7 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.WindowWidthTier
 import moe.huiguang.pixiv.design.components.ArcLoadingSpinner
 import moe.huiguang.pixiv.design.components.NextChevron
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.design.rememberWindowWidthTier
 import moe.huiguang.pixiv.storage.StorageCategoryKind
 import moe.huiguang.pixiv.storage.StorageUsageInspector
@@ -125,7 +132,6 @@ fun StorageManagementScreen(
     val cacheKinds = remember {
         listOf(
             StorageCategoryKind.IMAGE_CACHE,
-            StorageCategoryKind.TRANSLATION_CACHE,
             StorageCategoryKind.FEED_AND_MEMORY_CACHE,
             StorageCategoryKind.UPDATE_PACKAGES,
             StorageCategoryKind.OTHER_TEMP_CACHE,
@@ -133,6 +139,7 @@ fun StorageManagementScreen(
     }
     val appDataKinds = remember {
         listOf(
+            StorageCategoryKind.TRANSLATION_CACHE,
             StorageCategoryKind.OFFLINE_METADATA,
             StorageCategoryKind.APP_DATA_SYSTEM,
         )
@@ -295,7 +302,7 @@ fun StorageManagementScreen(
                         val canClean = !busy && releasableBytes > 0L
                         Item(
                             enabled = canClean,
-                            onClick = { if (canClean) confirmCleanAllVisible = true },
+                            onClick = touchAction { if (canClean) confirmCleanAllVisible = true },
                             title = {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
@@ -353,7 +360,7 @@ fun StorageManagementScreen(
                     .widthIn(max = AdaptiveTokens.ReadableMaxWidth)
                     .fillMaxWidth()
                     .height(48.dp),
-                onClick = { confirmCleanAllVisible = true },
+                onClick = touchAction(HapticFeedbackType.Confirm) { confirmCleanAllVisible = true },
                 enabled = !busy && releasableBytes > 0L,
                 backdrop = bodyBackdrop,
                 style = CouiButtonStyle.Primary,
@@ -392,7 +399,7 @@ fun StorageManagementScreen(
             backdrop = windowBackdrop,
             confirmAction = CouiDialogAction(
                 text = stringResource(R.string.storage_action_clean),
-                onClick = {
+                onClick = touchAction(HapticFeedbackType.Confirm) {
                     confirmCleanAllVisible = false
                     busy = true
                     val freed = releasableBytes
@@ -411,7 +418,7 @@ fun StorageManagementScreen(
             ),
             dismissAction = CouiDialogAction(
                 text = stringResource(R.string.action_cancel),
-                onClick = { confirmCleanAllVisible = false },
+                onClick = touchAction { confirmCleanAllVisible = false },
             ),
         )
 
@@ -431,8 +438,8 @@ fun StorageManagementScreen(
             backdrop = windowBackdrop,
             confirmAction = CouiDialogAction(
                 text = stringResource(R.string.storage_action_clean),
-                onClick = {
-                    val target = selectedCategory ?: return@CouiDialogAction
+                onClick = touchAction(HapticFeedbackType.Confirm) {
+                    val target = selectedCategory ?: return@touchAction
                     val freed = snapshot?.usageOf(target)?.sizeBytes ?: 0L
                     selectedCategoryName = null
                     busy = true
@@ -451,7 +458,7 @@ fun StorageManagementScreen(
             ),
             dismissAction = CouiDialogAction(
                 text = stringResource(R.string.action_cancel),
-                onClick = { selectedCategoryName = null },
+                onClick = touchAction { selectedCategoryName = null },
             ),
         )
 
@@ -465,7 +472,7 @@ fun StorageManagementScreen(
             backdrop = windowBackdrop,
             confirmAction = CouiDialogAction(
                 text = stringResource(R.string.action_confirm),
-                onClick = { infoDialogVisible = false },
+                onClick = touchAction(HapticFeedbackType.Confirm) { infoDialogVisible = false },
                 style = CouiDialogActionStyle.Primary,
             ),
         )
@@ -489,7 +496,7 @@ private fun StorageCategoryRow(
             minHeight = CouiPageDefaults.rowMinHeight + topExtra + bottomExtra,
         ),
         enabled = interactive,
-        onClick = onClick,
+        onClick = touchAction(action = onClick),
         contentPadding = PaddingValues(
             start = CouiPageDefaults.rowPadding,
             end = CouiPageDefaults.rowPadding,

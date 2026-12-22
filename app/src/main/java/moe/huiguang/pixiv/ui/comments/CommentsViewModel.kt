@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.comments
 
 import androidx.compose.foundation.text.input.TextFieldState
@@ -52,6 +57,7 @@ internal data class CommentNotice(val label: Int, val seconds: Long? = null)
 internal data class CommentsState(
     val account: String? = null,
     val loginRequired: Boolean = false,
+    val commentsDisabled: Boolean = false,
     val main: CommentList = CommentList(),
     val replies: Map<String, CommentList> = emptyMap(),
     val expanded: Set<String> = emptySet(),
@@ -70,7 +76,8 @@ internal data class CommentsState(
     val notice: CommentNotice? = null,
 ) {
     val busy get() = progress != null
-    val canWrite get() = account != null && !loginRequired && !busy && confirmation == null
+    val canWrite get() = account != null && !loginRequired && !commentsDisabled && !busy && confirmation == null
+    val canDeleteAction get() = account != null && !loginRequired && !busy && confirmation == null
 
     fun find(rootId: String, id: String): PixivComment? {
         val root = main.items.firstOrNull { it.id == rootId } ?: return null
@@ -83,6 +90,15 @@ internal data class CommentsState(
 
     fun withList(parent: String?, value: CommentList) =
         if (parent == null) copy(main = value) else copy(replies = replies + (parent to value))
+
+    val minKnownTotal: Int
+        get() = main.items.size + main.items.sumOf { root ->
+            val loaded = replies[root.id]?.items.orEmpty().size
+            if (loaded > 0) loaded else if (root.hasReplies) 1 else 0
+        }
+
+    val displayTotal: Int?
+        get() = main.total?.let { maxOf(it, minKnownTotal) }
 }
 
 internal class CommentsViewModel(
@@ -95,8 +111,11 @@ internal class CommentsViewModel(
         { _, _ -> CommentWriteResult.Failure(401) },
     initialReplyId: String? = null,
     initialCompose: Boolean = false,
+    private val initialCommentsDisabled: Boolean = false,
     private val fetchStamps: suspend () -> List<CommentStamp> = { emptyList() },
     private val fetchEmojis: suspend () -> List<CommentEmoji> = { emptyList() },
+    private val initialTotalComments: Int? = null,
+    private val fetchTotalCount: (suspend () -> Int?)? = null,
 ) : ViewModel() {
     private val scope = scopeOverride ?: viewModelScope
     private val state = MutableStateFlow(CommentsState())
@@ -106,6 +125,8 @@ internal class CommentsViewModel(
     private var write: Job? = null
     private var stampRead: Job? = null
     private var emojiRead: Job? = null
+    private var totalRead: Job? = null
+    private var usedInitialTotal = false
     private val uncertain = linkedSetOf<CommentConfirmation.Resend>()
 
     init {
@@ -117,14 +138,17 @@ internal class CommentsViewModel(
                 write?.cancel()
                 stampRead?.cancel()
                 emojiRead?.cancel()
+                totalRead?.cancel()
+                usedInitialTotal = false
                 uncertain.clear()
                 // Reserve the original destination even if a newer comment appears during navigation.
-                val target = initialReplyId?.takeIf { firstAccount && id != null }
+                val target = initialReplyId?.takeIf { firstAccount && id != null && !initialCommentsDisabled }
                 state.value = CommentsState(
                     account = id,
                     loginRequired = id == null,
+                    commentsDisabled = initialCommentsDisabled,
                     pendingReplyId = target,
-                    focusComposer = firstAccount && id != null && target == null && initialCompose,
+                    focusComposer = firstAccount && id != null && !initialCommentsDisabled && target == null && initialCompose,
                 )
                 firstAccount = false
                 if (id != null) {
@@ -226,7 +250,7 @@ internal class CommentsViewModel(
     fun requestDelete(rootId: String, id: String) {
         val current = state.value
         val row = current.find(rootId, id) ?: return
-        if (!current.canWrite || !current.owns(row)) return
+        if (!current.canDeleteAction || !current.owns(row)) return
         state.value = current.copy(confirmation = CommentConfirmation.Delete(CommentTarget(rootId, id, row.user.name)))
     }
 
@@ -278,7 +302,8 @@ internal class CommentsViewModel(
     private fun performWrite(text: String = "", removal: CommentTarget? = null) {
         val start = state.value
         val account = start.account ?: return
-        if (!start.canWrite) return
+        val allowed = if (removal != null) start.canDeleteAction else start.canWrite
+        if (!allowed) return
         val target = start.replyTo
         val thread = if (removal != null) removal.listId else target?.rootId
         state.value = start.copy(
@@ -321,6 +346,18 @@ internal class CommentsViewModel(
                     val notice = result.retryAfterSeconds?.takeIf { it > 0 }?.let { CommentNotice(R.string.comments_retry_after, it) }
                         ?: CommentNotice(R.string.comments_rate_limit)
                     state.update { it.copy(notice = notice) }
+                }
+                CommentWriteResult.Disabled -> {
+                    state.update {
+                        it.copy(
+                            commentsDisabled = true,
+                            replyTo = null,
+                            pendingReplyId = null,
+                            focusComposer = false,
+                            stamp = null,
+                            notice = CommentNotice(R.string.comments_disabled),
+                        )
+                    }
                 }
                 is CommentWriteResult.Failure -> {
                     val message = when (result.code) {
@@ -382,13 +419,16 @@ internal class CommentsViewModel(
         val remaining = list.items.filterNot { it.id == target.id }
         val updated = current.withList(thread, list.copy(items = remaining))
         val rootDeleted = thread == null
+        val rootRow = if (rootDeleted) current.main.items.firstOrNull { it.id == target.id } else null
+        val loadedReplies = if (rootDeleted) current.replies[target.id]?.items.orEmpty() else emptyList()
+        val removedCount = if (list.items.size == remaining.size) 0 else if (rootDeleted) 1 + loadedReplies.size else 1
         if (rootDeleted) reads.remove(target.id)?.cancel()
         state.value = updated.copy(
             main = updated.main.copy(
                 items = updated.main.items.map {
                     if (it.id == thread && remaining.isEmpty() && list.next == null) it.copy(hasReplies = false) else it
                 },
-                total = if (list.items.size == remaining.size) updated.main.total else updated.main.total?.let { (it - 1).coerceAtLeast(0) },
+                total = if (removedCount == 0) updated.main.total else updated.main.total?.let { (it - removedCount).coerceAtLeast(0) },
             ),
             replies = if (rootDeleted) updated.replies - target.id else updated.replies,
             expanded = if (rootDeleted) updated.expanded - target.id else updated.expanded,
@@ -399,6 +439,26 @@ internal class CommentsViewModel(
             },
             notice = CommentNotice(R.string.comments_deleted),
         )
+        // Refresh authoritative total when deleting a thread whose replies were not fully loaded.
+        if (rootDeleted && rootRow?.hasReplies == true &&
+            (current.replies[target.id] == null || current.replies[target.id]?.next != null) &&
+            fetchTotalCount != null
+        ) {
+            val expectedAccount = current.account
+            totalRead?.cancel()
+            totalRead = scope.launch {
+                val authoritative = try {
+                    fetchTotalCount()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Exception) {
+                    null
+                }
+                if (isActive && authoritative != null && state.value.account == expectedAccount) {
+                    state.update { it.copy(main = it.main.copy(total = authoritative)) }
+                }
+            }
+        }
         // Offset cursors move back after a deletion; using the old one could skip a comment.
         if (list.next != null) load(thread, reset = true, removedId = target.id)
     }
@@ -417,16 +477,53 @@ internal class CommentsViewModel(
                 val prefix = if (reset) listOfNotNull(confirmed) else list.items
                 val merged = (prefix + page.comments).filterNot { it.id == removedId }.distinctBy { it.id }
                 val items = if (parent == null) merged else sortRepliesChronologically(merged)
+                val resolvedTotal = if (parent == null && reset) {
+                    val minImplied = items.size + items.count { it.hasReplies }
+                    val pageTotal = page.total
+                    val needsAuthoritative = pageTotal == null || (page.nextCursor == null && pageTotal < minImplied)
+                    if (!needsAuthoritative) {
+                        pageTotal
+                    } else if (!usedInitialTotal && initialTotalComments != null && initialTotalComments >= minImplied) {
+                        usedInitialTotal = true
+                        initialTotalComments
+                    } else {
+                        val fetchedTotal = if (fetchTotalCount != null) {
+                            try {
+                                fetchTotalCount()
+                            } catch (c: CancellationException) {
+                                throw c
+                            } catch (_: Exception) {
+                                null
+                            }
+                        } else {
+                            null
+                        }?.takeIf { it >= minImplied }
+                        fetchedTotal ?: pageTotal ?: list.total.takeUnless { reset }
+                    }
+                } else {
+                    page.total ?: list.total.takeUnless { reset }
+                }
                 val result = CommentList(
                     items = items,
                     next = page.nextCursor?.takeUnless { it == cursor },
-                    total = page.total ?: list.total.takeUnless { reset },
+                    total = resolvedTotal,
                     autoLoad = reset || items.size > list.items.size,
                 )
                 if (parent == null && reset) {
                     reads.keys.filterNotNull().forEach { reads.remove(it)?.cancel() }
                     state.update {
-                        val fresh = it.copy(main = result, replies = emptyMap(), expanded = emptySet())
+                        val disabled = page.commentsDisabled || initialCommentsDisabled
+                        val fresh = it.copy(
+                            main = result,
+                            replies = emptyMap(),
+                            expanded = emptySet(),
+                            commentsDisabled = disabled,
+                            replyTo = if (disabled) null else it.replyTo,
+                            pendingReplyId = if (disabled) null else it.pendingReplyId,
+                            focusComposer = if (disabled) false else it.focusComposer,
+                            stamp = if (disabled) null else it.stamp,
+                        )
+                        if (disabled) return@update fresh
                         val id = it.pendingReplyId ?: return@update fresh
                         val row = items.firstOrNull { item -> item.id == id }
                         fresh.copy(

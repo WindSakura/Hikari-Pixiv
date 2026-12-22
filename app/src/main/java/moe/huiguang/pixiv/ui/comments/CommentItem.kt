@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.comments
 
 import android.icu.text.DateFormat
@@ -10,8 +15,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,9 +41,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -48,7 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.text.CouiTextKind
@@ -69,6 +69,7 @@ import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.artworkSource
 import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.softClickable
 import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.common.InlineTranslationController
@@ -96,6 +97,7 @@ internal fun CommentThread(
     onMore: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    canReply: Boolean = true,
     translation: TranslationService? = null,
     translationConfig: TranslationConfig? = null,
 ) {
@@ -119,6 +121,7 @@ internal fun CommentThread(
             isWorkAuthor = authorId != null && root.user.id == authorId,
             emojiMap = emojiMap,
             onOpenAuthor = onOpenAuthor,
+            canReply = canReply,
             onReply = { onReply(root) },
             canDelete = canDelete(root),
             onDelete = { onDelete(root) },
@@ -165,6 +168,7 @@ internal fun CommentThread(
                                         isWorkAuthor = authorId != null && reply.user.id == authorId,
                                         emojiMap = emojiMap,
                                         onOpenAuthor = onOpenAuthor,
+                                        canReply = canReply,
                                         onReply = { onReply(reply) },
                                         canDelete = canDelete(reply),
                                         onDelete = { onDelete(reply) },
@@ -192,6 +196,7 @@ private fun RootCommentContent(
     isWorkAuthor: Boolean,
     emojiMap: Map<String, String>,
     onOpenAuthor: (String) -> Unit,
+    canReply: Boolean = true,
     onReply: () -> Unit,
     canDelete: Boolean,
     onDelete: () -> Unit,
@@ -201,9 +206,7 @@ private fun RootCommentContent(
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val user = comment.user
-    val haptics = LocalHapticFeedback.current
     val validAuthor = (user.id.toLongOrNull() ?: 0L) > 0
-    val authorInteraction = remember { MutableInteractionSource() }
     val avatarAnchor = rememberArtworkAnchor(
         identity = comment.id to user.avatarUrl,
         radius = 20.dp,
@@ -227,9 +230,7 @@ private fun RootCommentContent(
                 .then(
                     if (validAuthor) {
                         Modifier
-                            .couiButtonFeedback(dark, authorInteraction, list = true)
-                            .clickable(authorInteraction, indication = null) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            .softClickable(dark = dark) {
                                 avatarAnchor.withMotion { onOpenAuthor(user.id) }
                             }
                     } else {
@@ -315,11 +316,13 @@ private fun RootCommentContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ReplyPillButton(
-                containerColor = rootReplyBg,
-                textColor = rootReplyText,
-                onClick = onReply,
-            )
+            if (canReply) {
+                ReplyPillButton(
+                    containerColor = rootReplyBg,
+                    textColor = rootReplyText,
+                    onClick = onReply,
+                )
+            }
             CommentTranslationActionOrNote(
                 controller = translator,
                 containerColor = rootReplyBg,
@@ -341,6 +344,7 @@ private fun NestedReplyCard(
     isWorkAuthor: Boolean,
     emojiMap: Map<String, String>,
     onOpenAuthor: (String) -> Unit,
+    canReply: Boolean = true,
     onReply: () -> Unit,
     canDelete: Boolean,
     onDelete: () -> Unit,
@@ -350,9 +354,7 @@ private fun NestedReplyCard(
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val user = reply.user
-    val haptics = LocalHapticFeedback.current
     val validAuthor = (user.id.toLongOrNull() ?: 0L) > 0
-    val authorInteraction = remember { MutableInteractionSource() }
     val avatarAnchor = rememberArtworkAnchor(
         identity = reply.id to user.avatarUrl,
         radius = 16.dp,
@@ -392,9 +394,7 @@ private fun NestedReplyCard(
                 .then(
                     if (validAuthor) {
                         Modifier
-                            .couiButtonFeedback(dark, authorInteraction)
-                            .clickable(authorInteraction, indication = null) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            .softClickable(dark = dark) {
                                 avatarAnchor.withMotion { onOpenAuthor(user.id) }
                             }
                     } else {
@@ -417,9 +417,7 @@ private fun NestedReplyCard(
                         .then(
                             if (validAuthor) {
                                 Modifier
-                                    .couiButtonFeedback(dark, authorInteraction, list = true)
-                                    .clickable(authorInteraction, indication = null) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    .softClickable(dark = dark) {
                                         avatarAnchor.withMotion { onOpenAuthor(user.id) }
                                     }
                             } else {
@@ -487,11 +485,13 @@ private fun NestedReplyCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ReplyPillButton(
-                    containerColor = nestedReplyPillBg,
-                    textColor = nestedReplyPillText,
-                    onClick = onReply,
-                )
+                if (canReply) {
+                    ReplyPillButton(
+                        containerColor = nestedReplyPillBg,
+                        textColor = nestedReplyPillText,
+                        onClick = onReply,
+                    )
+                }
                 CommentTranslationActionOrNote(
                     controller = translator,
                     containerColor = nestedReplyPillBg,
@@ -556,13 +556,11 @@ private fun ReplyPillButton(
     onClick: () -> Unit,
 ) {
     val dark = CouiTheme.isDark
-    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .clip(CouiCapsuleShape)
             .background(containerColor)
-            .couiButtonFeedback(dark, interaction)
-            .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
+            .softClickable(dark = dark, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -578,12 +576,10 @@ private fun ReplyPillButton(
 private fun DeleteTextAction(onClick: () -> Unit) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
-    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .clip(CouiCapsuleShape)
-            .couiButtonFeedback(dark, interaction)
-            .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
+            .softClickable(dark = dark, role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -693,12 +689,10 @@ private fun ReplyFooter(
                     replies.next == null && replies.items.isNotEmpty() -> replies.items.size
                     else -> replies.total?.takeIf { it > 0 }
                 }
-                val interaction = remember { MutableInteractionSource() }
                 Row(
                     modifier = Modifier
                         .clip(CouiCapsuleShape)
-                        .couiButtonFeedback(dark, interaction)
-                        .clickable(interaction, indication = null, role = Role.Button, onClick = onExpand)
+                        .softClickable(dark = dark, role = Role.Button, onClick = onExpand)
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -713,12 +707,10 @@ private fun ReplyFooter(
                 }
             }
             replies?.next != null -> {
-                val interaction = remember { MutableInteractionSource() }
                 Row(
                     modifier = Modifier
                         .clip(CouiCapsuleShape)
-                        .couiButtonFeedback(dark, interaction)
-                        .clickable(interaction, indication = null, role = Role.Button, onClick = onMore)
+                        .softClickable(dark = dark, role = Role.Button, onClick = onMore)
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -733,12 +725,10 @@ private fun ReplyFooter(
             }
         }
         if (expanded && replies != null && !replies.loading && replies.error == null && replies.items.isNotEmpty()) {
-            val interaction = remember { MutableInteractionSource() }
             Row(
                 modifier = Modifier
                     .clip(CouiCapsuleShape)
-                    .couiButtonFeedback(dark, interaction)
-                    .clickable(interaction, indication = null, role = Role.Button, onClick = onExpand)
+                    .softClickable(dark = dark, role = Role.Button, onClick = onExpand)
                     .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.notifications
 
 import android.content.Context
@@ -45,6 +50,10 @@ internal object NotificationPollPolicy {
         if (lastForegroundAtMs <= 0L || nowMs < lastForegroundAtMs) return false
         return (nowMs - lastForegroundAtMs) < TimeUnit.MINUTES.toMillis(pollIntervalMinutes.toLong())
     }
+
+    /** Strips notification thumbnails completely for R-18 and R-18G works (`xRestrict > 0`). */
+    fun sanitizeWorkNotificationThumbUrl(xRestrict: Int, thumbUrl: String): String =
+        if (xRestrict > 0) "" else thumbUrl
 }
 
 /**
@@ -165,7 +174,7 @@ class PixivNotificationPollWorker(
                 val filter = state.contentFilter
                 val visibleNewWorks = latestWorks
                     .filter { "${it.category.name}_${it.id}" in unseenIds }
-                    .filterNot { filter.shouldHide(it.xRestrict, it.aiType) }
+                    .filterNot { filter.shouldHide(it.xRestrict, it.aiType, it.tags) }
                     .take(MAX_NOTICES_PER_POLL)
                 visibleNewWorks.forEachIndexed { idx, item ->
                     val kind = when (item.category) {
@@ -187,7 +196,10 @@ class PixivNotificationPollWorker(
                             workKind = kind,
                             workTitle = item.title,
                             summaryText = sub,
-                            workThumbUrl = item.thumbUrl,
+                            workThumbUrl = NotificationPollPolicy.sanitizeWorkNotificationThumbUrl(
+                                item.xRestrict,
+                                item.thumbUrl,
+                            ),
                             groupAlertBehavior = if (idx == 0 && visibleNewWorks.size == 1) {
                                 NotificationCompat.GROUP_ALERT_ALL
                             } else {
@@ -234,7 +246,10 @@ class PixivNotificationPollWorker(
                             workKind = routeKind,
                             workTitle = update.seriesTitle.ifBlank { epTitle },
                             summaryText = summaryText,
-                            workThumbUrl = update.coverUrl,
+                            workThumbUrl = NotificationPollPolicy.sanitizeWorkNotificationThumbUrl(
+                                update.xRestrict,
+                                update.coverUrl,
+                            ),
                             groupAlertBehavior = if (idx == 0 && visibleSeriesUpdates.size == 1) {
                                 NotificationCompat.GROUP_ALERT_ALL
                             } else {

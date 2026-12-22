@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.net
 
 import kotlinx.coroutines.CancellationException
@@ -809,6 +814,67 @@ class PixivApi(
         parseIllust(payload)
     }
 
+    /** Lightweight single-request artwork preview for numeric ID direct-jump suggestions. */
+    suspend fun illustPreview(id: String): SearchItem? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
+        if (useAppApi()) return@withContext appApi.illustPreview(id)
+        val (code, body) = getJson("$baseUrl/ajax/illust/$id")
+        if (code == 404) return@withContext null
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val json = JSONObject(body)
+        if (json.optBoolean("error")) return@withContext null
+        val payload = json.optJSONObject("body") ?: return@withContext null
+        val d = parseIllust(payload)
+        SearchItem(
+            id = d.id,
+            category = if (d.illustType == 1) SearchCategory.MANGA else SearchCategory.ILLUST,
+            title = d.title,
+            thumbUrl = d.thumbUrl.ifBlank { d.smallUrl.ifBlank { d.previewUrl } },
+            fullUrl = d.originalUrl.ifBlank { d.previewUrl },
+            userId = d.userId,
+            userName = d.userName,
+            xRestrict = d.xRestrict,
+            width = d.width,
+            height = d.height,
+            pageCount = d.pageCount,
+            textCount = 0,
+            tags = d.tags,
+            seriesTitle = d.series?.title,
+            userAvatarUrl = d.userAvatarUrl,
+            aiType = d.aiType,
+        )
+    }
+
+    /** Lightweight single-request novel preview for numeric ID direct-jump suggestions. */
+    suspend fun novelPreview(id: String): SearchItem? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(id)) return@withContext null
+        if (useAppApi()) return@withContext appApi.novelPreview(id)
+        val (code, body) = getJson("$baseUrl/ajax/novel/$id")
+        if (code == 404) return@withContext null
+        if (code != 200) throw PixivException("HTTP $code", code)
+        val json = JSONObject(body)
+        if (json.optBoolean("error")) return@withContext null
+        val payload = json.optJSONObject("body") ?: return@withContext null
+        val d = parseNovel(payload)
+        SearchItem(
+            id = d.id,
+            category = SearchCategory.NOVEL,
+            title = d.title,
+            thumbUrl = d.coverUrl,
+            fullUrl = d.coverUrl,
+            userId = d.userId,
+            userName = d.userName,
+            xRestrict = d.xRestrict,
+            width = 0,
+            height = 0,
+            pageCount = 1,
+            textCount = d.characterCount,
+            tags = d.tags,
+            seriesTitle = d.series?.title,
+            aiType = d.aiType,
+        )
+    }
+
     /** Per-page URLs: the ~1200px render plus the full-resolution original. */
     suspend fun illustPages(id: String): List<IllustPage> = withContext(Dispatchers.IO) {
         if (!isValidPathId(id)) return@withContext emptyList()
@@ -1006,10 +1072,28 @@ class PixivApi(
             language = b.optString("language"),
             isBookmarkPrivate = b.optJSONObject("bookmarkData")?.takeIf { it.has("private") }?.optBoolean("private"),
             tagTranslations = tagTranslations,
+            commentsDisabled = b.isWebCommentOff() || b.isCommentAccessDisabled(),
+            commentCount = b.optInt("commentCount", b.optInt("total_comments", -1)).takeIf { it >= 0 },
         )
     }
 
     // -------------------------------------------------------------- comments
+
+    /** Fetches the authoritative total comment count (including replies) from the detail endpoint. */
+    suspend fun commentTotalCount(
+        workId: String,
+        novel: Boolean = false,
+    ): Int? = withContext(Dispatchers.IO) {
+        if (!isValidPathId(workId)) return@withContext null
+        if (useAppApi()) return@withContext appApi.commentTotalCount(workId, novel)
+        val path = if (novel) "$baseUrl/ajax/novel/$workId" else "$baseUrl/ajax/illust/$workId"
+        val (code, body) = getJson(path)
+        if (code != 200) return@withContext null
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext null
+        if (json.optBoolean("error")) return@withContext null
+        val payload = json.optJSONObject("body") ?: return@withContext null
+        payload.optInt("commentCount", payload.optInt("total_comments", -1)).takeIf { it >= 0 }
+    }
 
     /** Pass [parentCommentId] to load a thread instead of the work's main list. */
     suspend fun comments(
@@ -1884,9 +1968,9 @@ class PixivApi(
 
     /**
      * Loads an expandable window of works by [userId] centered around [currentId]
-     * (newest first). Prefers `/ajax/user/{uid}/profile/all` + batch hydration for
-     * bidirectional scrolling across the author's full catalog, and falls back to
-     * App API cursor paging when the public Web endpoint is unavailable.
+     * (newest first). When signed in via OAuth2, prefers authenticated App API
+     * (`type=illust` + `type=manga`) so R-18/login-only works are not omitted by
+     * unauthenticated Web Ajax; falls back to `/ajax/user/{uid}/profile/all` otherwise.
      */
     suspend fun authorWorksWindowInit(
         userId: String,
@@ -1895,14 +1979,19 @@ class PixivApi(
     ): AuthorWorksWindow = withContext(Dispatchers.IO) {
         if (!isValidPathId(userId) || !isValidPathId(currentId)) return@withContext AuthorWorksWindow()
         val safeRadius = radius.coerceAtLeast(3)
+        if (useAppApi()) {
+            val appWindow = runCatching { fetchAppAuthorWorksWindowInit(userId, currentId) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+            if (appWindow != null && appWindow.items.isNotEmpty()) {
+                return@withContext appWindow
+            }
+        }
         val webWindow = runCatching { fetchWebAuthorWorksWindowInit(userId, currentId, safeRadius) }
             .onFailure { if (it is CancellationException) throw it }
             .getOrNull()
         if (webWindow != null && webWindow.allIds.isNotEmpty()) {
             return@withContext webWindow
-        }
-        if (useAppApi()) {
-            return@withContext fetchAppAuthorWorksWindowInit(userId, currentId)
         }
         AuthorWorksWindow()
     }
@@ -1920,21 +2009,54 @@ class PixivApi(
         val size = batchSize.coerceIn(6, 30)
         if (window.usesAppPaging) {
             if (!older || !window.hasOlder) return@withContext window
-            val cursorPage = appApi.userIllustsCursorPage(
-                userId = userId,
-                nextUrl = window.nextOlderUrl,
-                offset = window.nextOlderOffset,
-            )
+            val (illustPage, mangaPage) = coroutineScope {
+                val illustDeferred = if (!window.nextOlderUrl.isNullOrBlank()) {
+                    async {
+                        runCatching {
+                            appApi.userIllustsCursorPage(
+                                userId = userId,
+                                nextUrl = window.nextOlderUrl,
+                                offset = window.nextOlderOffset,
+                                type = "illust",
+                            )
+                        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                    }
+                } else {
+                    null
+                }
+                val mangaDeferred = if (!window.nextOlderMangaUrl.isNullOrBlank()) {
+                    async {
+                        runCatching {
+                            appApi.userIllustsCursorPage(
+                                userId = userId,
+                                nextUrl = window.nextOlderMangaUrl,
+                                offset = window.nextOlderMangaOffset,
+                                type = "manga",
+                            )
+                        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                    }
+                } else {
+                    null
+                }
+                illustDeferred?.await() to mangaDeferred?.await()
+            }
             val known = window.items.mapTo(HashSet(window.items.size)) { it.id }
-            val fresh = cursorPage.items.filter { known.add(it.id) }
-            val nextUrl = cursorPage.nextUrl
-            val nextOffset = window.nextOlderOffset + cursorPage.items.size
-            val hasMore = !nextUrl.isNullOrBlank() && fresh.isNotEmpty()
+            val fresh = buildList {
+                illustPage?.items?.forEach { if (known.add(it.id)) add(it) }
+                mangaPage?.items?.forEach { if (known.add(it.id)) add(it) }
+            }.sortedByDescending { it.id.toLongOrNull() ?: 0L }
+            val nextIllustUrl = illustPage?.nextUrl
+            val nextIllustOffset = window.nextOlderOffset + (illustPage?.items?.size ?: 0)
+            val nextMangaUrl = mangaPage?.nextUrl
+            val nextMangaOffset = window.nextOlderMangaOffset + (mangaPage?.items?.size ?: 0)
+            val hasMore = (!nextIllustUrl.isNullOrBlank() || !nextMangaUrl.isNullOrBlank()) && fresh.isNotEmpty()
             return@withContext window.copy(
                 items = window.items + fresh,
                 hasOlder = hasMore,
-                nextOlderUrl = nextUrl,
-                nextOlderOffset = nextOffset,
+                nextOlderUrl = nextIllustUrl,
+                nextOlderOffset = nextIllustOffset,
+                nextOlderMangaUrl = nextMangaUrl,
+                nextOlderMangaOffset = nextMangaOffset,
             )
         }
         val allIds = window.allIds
@@ -2010,29 +2132,73 @@ class PixivApi(
         )
     }
 
-    private suspend fun fetchAppAuthorWorksWindowInit(
+    private data class AppWorksStreamState(
+        val items: List<SearchItem>,
+        val nextUrl: String?,
+        val offset: Int,
+    )
+
+    private suspend fun fetchAppAuthorWorksStream(
         userId: String,
         currentId: String,
-    ): AuthorWorksWindow {
+        type: String,
+    ): AppWorksStreamState {
         val collected = ArrayList<SearchItem>()
         val known = HashSet<String>()
         var nextUrl: String? = null
         var offset = 0
         var pagesFetched = 0
         while (pagesFetched < 3) {
-            val page = appApi.userIllustsCursorPage(userId, nextUrl = nextUrl, offset = offset)
+            val page = appApi.userIllustsCursorPage(
+                userId = userId,
+                nextUrl = nextUrl,
+                offset = offset,
+                type = type,
+            )
             pagesFetched++
             page.items.forEach { if (known.add(it.id)) collected += it }
             offset += page.items.size
             nextUrl = page.nextUrl
             if (currentId in known || nextUrl.isNullOrBlank() || page.items.isEmpty()) break
         }
+        return AppWorksStreamState(items = collected, nextUrl = nextUrl, offset = offset)
+    }
+
+    private suspend fun fetchAppAuthorWorksWindowInit(
+        userId: String,
+        currentId: String,
+    ): AuthorWorksWindow {
+        val (illustResult, mangaResult) = coroutineScope {
+            val illustDeferred = async {
+                runCatching { fetchAppAuthorWorksStream(userId, currentId, "illust") }
+                    .onFailure { if (it is CancellationException) throw it }
+            }
+            val mangaDeferred = async {
+                runCatching { fetchAppAuthorWorksStream(userId, currentId, "manga") }
+                    .onFailure { if (it is CancellationException) throw it }
+            }
+            illustDeferred.await() to mangaDeferred.await()
+        }
+        val illustFailure = illustResult.exceptionOrNull()
+        val mangaFailure = mangaResult.exceptionOrNull()
+        if (illustFailure != null && mangaFailure != null) {
+            throw illustFailure
+        }
+        val illustStream = illustResult.getOrNull()
+        val mangaStream = mangaResult.getOrNull()
+        val merged = buildList {
+            illustStream?.items?.let(::addAll)
+            mangaStream?.items?.let(::addAll)
+        }.distinctBy { it.id }
+            .sortedByDescending { it.id.toLongOrNull() ?: 0L }
         return AuthorWorksWindow(
-            items = collected,
+            items = merged,
             hasNewer = false,
-            hasOlder = !nextUrl.isNullOrBlank(),
-            nextOlderUrl = nextUrl,
-            nextOlderOffset = offset,
+            hasOlder = !illustStream?.nextUrl.isNullOrBlank() || !mangaStream?.nextUrl.isNullOrBlank(),
+            nextOlderUrl = illustStream?.nextUrl,
+            nextOlderOffset = illustStream?.offset ?: 0,
+            nextOlderMangaUrl = mangaStream?.nextUrl,
+            nextOlderMangaOffset = mangaStream?.offset ?: 0,
             usesAppPaging = true,
         )
     }
@@ -2223,6 +2389,8 @@ class PixivApi(
             aiType = b.optInt("aiType", b.optInt("illust_ai_type", 0)),
             isBookmarkPrivate = b.optJSONObject("bookmarkData")?.takeIf { it.has("private") }?.optBoolean("private"),
             tagTranslations = tagTranslations,
+            commentsDisabled = b.isWebCommentOff() || b.isCommentAccessDisabled(),
+            commentCount = b.optInt("commentCount", b.optInt("total_comments", -1)).takeIf { it >= 0 },
         )
     }
 

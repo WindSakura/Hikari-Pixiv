@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.model
 
 import org.json.JSONObject
@@ -293,6 +298,8 @@ data class AuthorWorksWindow(
     val endIndex: Int = 0,
     val nextOlderUrl: String? = null,
     val nextOlderOffset: Int = 0,
+    val nextOlderMangaUrl: String? = null,
+    val nextOlderMangaOffset: Int = 0,
     val usesAppPaging: Boolean = false,
 )
 

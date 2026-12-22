@@ -1,9 +1,13 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.common
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -36,6 +41,8 @@ import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.design.icons.LucideThin
 
 internal const val MENU_VISIBILITY_PUBLIC = 101
@@ -110,20 +117,20 @@ fun VisibilityChoiceDialog(
         confirmAction = if (isActive) {
             CouiDialogAction(
                 text = removeLabel,
-                onClick = onRemove,
+                onClick = touchAction(action = onRemove),
                 style = CouiDialogActionStyle.Primary,
                 colors = CouiDialogDefaults.primaryActionColors(CouiDialogDefaults.colors(dark).destructive),
             )
         } else {
             CouiDialogAction(
                 text = cancelLabel,
-                onClick = onDismiss,
+                onClick = touchAction(action = onDismiss),
             )
         },
         dismissAction = if (isActive) {
             CouiDialogAction(
                 text = cancelLabel,
-                onClick = onDismiss,
+                onClick = touchAction(action = onDismiss),
             )
         } else {
             null
@@ -180,7 +187,7 @@ private fun VisibilityOptionRow(
             .clip(OptionCardShape)
             .background(bg, OptionCardShape)
             .border(0.75.dp, border, OptionCardShape)
-            .clickable(onClick = onClick)
+            .softClickable(haptic = HapticFeedbackType.SegmentTick, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),

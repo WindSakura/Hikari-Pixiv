@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui
 
 import moe.huiguang.pixiv.design.components.placeChrome
@@ -325,7 +330,7 @@ fun AppRoot(container: AppContainer) {
                         scrollToTopTick = scrollToTopTicks[0],
                         onScrollToTopFinished = { homeAutoScrollingToTop = false },
                         onOpenWork = { item ->
-                            open(workOpenRoute(item, container.settings.current.immersiveViewing))
+                            open(workOpenRoute(item, container.settings.current.immersiveViewingMask))
                         },
                         onOpenPixivision = { articleId -> open(Route.Pixivision(articleId)) },
                         onLogin = { open(Route.Login) },
@@ -341,7 +346,7 @@ fun AppRoot(container: AppContainer) {
                         onScrollToTopFinished = { searchAutoScrollingToTop = false },
                         onSubmitSearch = ::submitSearch,
                         onOpenWork = { kind, id ->
-                            open(workOpenRoute(kind, id, container.settings.current.immersiveViewing))
+                            open(workOpenRoute(kind, id, container.settings.current.immersiveViewingMask))
                         },
                         onOpenAuthor = { uid -> open(Route.Author(uid)) },
                         onLogin = { open(Route.Login) },
@@ -352,6 +357,7 @@ fun AppRoot(container: AppContainer) {
                         settings = container.settings,
                         api = container.api,
                         profileCache = container.selfProfileCache,
+                        coverCache = container.accountCoverCache,
                         scroll = profileScrollState,
                         staticBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[2],
@@ -364,6 +370,7 @@ fun AppRoot(container: AppContainer) {
                         onOpenContentFilter = { open(Route.ContentFilter) },
                         onOpenProfileList = { uid, kind -> open(Route.ProfileList(uid, kind)) },
                         onOpenImagePreview = { url, tag -> open(Route.MediaPreview(url, tag)) },
+                        onRefreshCover = { container.refreshActiveAccountCover(forceDownload = true) },
                     )
                 }
             }
@@ -435,10 +442,12 @@ fun AppRoot(container: AppContainer) {
                     backdrop = bodyBackdrop,
                     items = items,
                     selectedIndex = page,
+                    hapticFeedbackEnabled = settingsState.touchHaptics,
                     leftAction = if (settingsState.leftHanded) scrollTopAction else null,
                     rightAction = if (!settingsState.leftHanded) scrollTopAction else null,
                     onSelection = { index ->
                         if (away) return@NavigationBar
+                        if (page != index) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                         val navigation = (context as? moe.huiguang.pixiv.HikariActivity)?.artworkMotion
                         if (navigation == null) page = index else navigation.selectTab { page = index }
                     },

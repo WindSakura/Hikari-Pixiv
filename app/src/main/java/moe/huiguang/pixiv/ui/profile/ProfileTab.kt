@@ -1,5 +1,11 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.profile
 
+import android.graphics.BlendMode
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,12 +52,18 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode as ComposeBlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -62,7 +74,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.backdrop.CouiBackdrop
-import com.itos.coui.effect.couiButtonFeedback
+import com.itos.coui.effect.SpotlightPreset
+import com.itos.coui.effect.couiNavigationFeedback
+import com.itos.coui.effect.rememberCouiSpotlight
 import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
@@ -73,6 +87,8 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.ui.settings.SettingsEntry
 import moe.huiguang.pixiv.data.model.UserProfile
 import moe.huiguang.pixiv.data.net.PixivApi
@@ -118,6 +134,7 @@ fun ProfileTab(
     settings: SettingsStore,
     api: PixivApi,
     profileCache: SelfProfileCache,
+    coverCache: AccountCoverCache? = null,
     scroll: ScrollState = rememberScrollState(),
     staticBackdrop: CouiBackdrop,
     scrollToTopTick: Int = 0,
@@ -130,10 +147,15 @@ fun ProfileTab(
     onOpenContentFilter: () -> Unit = {},
     onOpenProfileList: (uid: String, kind: String) -> Unit = { _, _ -> },
     onOpenImagePreview: (imageUrl: String, tag: String) -> Unit = { _, _ -> },
+    onRefreshCover: () -> Unit = {},
 ) {
     val colors = CouiPageDefaults.themeColors()
     val state by settings.state.collectAsState()
     val session = state.session
+    val coverRevision = if (coverCache != null) {
+        val rev by coverCache.revision.collectAsState()
+        rev
+    } else 0
 
     var profile by remember(session?.userId) { mutableStateOf<UserProfile?>(null) }
     var worksCount by remember(session?.userId) { mutableStateOf(0) }
@@ -163,7 +185,9 @@ fun ProfileTab(
             userId = uid,
             name = loaded.name,
             avatarUrl = loaded.avatarUrl,
+            backgroundUrl = loaded.backgroundUrl,
         )
+        coverCache?.syncIfNeeded(uid, loaded.backgroundUrl, forceRefresh = false)
     }
 
     @Suppress("UNUSED_VARIABLE")
@@ -210,7 +234,7 @@ fun ProfileTab(
                         )
                     },
                     trailing = { NextChevron() },
-                    onClick = { login.withMotion(onLogin) },
+                    onClick = touchAction { login.withMotion(onLogin) },
                 ) {
                     Text(
                         text = stringResource(R.string.login_title),
@@ -221,7 +245,16 @@ fun ProfileTab(
             }
         } else {
             val activeAccount = state.activeAccount
-            val coverUrl = profile?.backgroundUrl.orEmpty()
+            val remoteCoverUrl = profile?.backgroundUrl ?: activeAccount?.backgroundUrl.orEmpty()
+            val localCoverUri = remember(session.userId, coverRevision, coverCache) {
+                coverCache?.cachedFileUri(session.userId)
+            }
+            val coverUrl = when {
+                remoteCoverUrl.isBlank() && profile != null -> ""
+                !localCoverUri.isNullOrBlank() -> localCoverUri
+                else -> remoteCoverUrl
+            }
+            val previewCoverUrl = remoteCoverUrl.ifBlank { coverCache?.cachedRemoteUrl(session.userId).orEmpty() }
             val stats = listOf(
                 StatValue("${profile?.following ?: 0}", stringResource(R.string.profile_following)) {
                     onOpenProfileList(session.userId, "following")
@@ -236,6 +269,7 @@ fun ProfileTab(
             if (coverUrl.isNotBlank()) {
                 AccountCoverCard(
                     coverUrl = coverUrl,
+                    previewCoverUrl = previewCoverUrl,
                     profile = profile,
                     fallbackName = activeAccount?.name.orEmpty().ifBlank { state.sessionUserName },
                     fallbackAvatarUrl = activeAccount?.avatarUrl.orEmpty(),
@@ -246,7 +280,10 @@ fun ProfileTab(
                     dark = CouiTheme.isDark,
                     colors = colors,
                     onClick = onOpenAccountManagement,
-                    onOpenImagePreview = onOpenImagePreview,
+                    onOpenImagePreview = { url, tag ->
+                        if (tag.startsWith("user_cover_")) onRefreshCover()
+                        onOpenImagePreview(url, tag)
+                    },
                 )
             } else {
                 Group {
@@ -262,7 +299,7 @@ fun ProfileTab(
                         onClick = onOpenAccountManagement,
                         onOpenImagePreview = onOpenImagePreview,
                     )
-                    AccountStatsRow(stats = stats, colors = colors)
+                    AccountStatsRow(stats = stats, colors = colors, dark = CouiTheme.isDark)
                 }
             }
         }
@@ -271,7 +308,7 @@ fun ProfileTab(
             val history = rememberControlAnchor(R.string.profile_history, 0.dp)
             Item(
                 modifier = Modifier.controlSource(history, colors.card),
-                onClick = { history.withMotion(onOpenHistory) },
+                onClick = touchAction { history.withMotion(onOpenHistory) },
                 trailing = { NextChevron() },
             ) {
                 Text(
@@ -284,7 +321,7 @@ fun ProfileTab(
             val bookmarks = rememberControlAnchor(R.string.profile_bookmarks, 0.dp)
             Item(
                 modifier = Modifier.controlSource(bookmarks, colors.card),
-                onClick = { bookmarks.withMotion(onOpenBookmarks) },
+                onClick = touchAction { bookmarks.withMotion(onOpenBookmarks) },
                 trailing = { NextChevron() },
             ) {
                 Text(
@@ -297,7 +334,7 @@ fun ProfileTab(
             val tags = rememberControlAnchor(R.string.tag_manager_tab_favorite, 0.dp)
             Item(
                 modifier = Modifier.controlSource(tags, colors.card),
-                onClick = { tags.withMotion(onOpenTagBookmarks) },
+                onClick = touchAction { tags.withMotion(onOpenTagBookmarks) },
                 trailing = { NextChevron() },
             ) {
                 Text(
@@ -324,6 +361,7 @@ private val AccountCoverCardShape = RoundedCornerShape(20.dp)
 @Composable
 private fun AccountCoverCard(
     coverUrl: String,
+    previewCoverUrl: String = coverUrl,
     profile: UserProfile?,
     fallbackName: String,
     fallbackAvatarUrl: String,
@@ -338,9 +376,6 @@ private fun AccountCoverCard(
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val haptics = LocalHapticFeedback.current
-    val source = remember { MutableInteractionSource() }
-    val pillSource = remember { MutableInteractionSource() }
     val avatarUrl = profile?.avatarUrl?.takeIf { it.isNotBlank() } ?: fallbackAvatarUrl
     val displayName = profile?.name?.takeIf { it.isNotBlank() }
         ?: fallbackName.takeIf { it.isNotBlank() }
@@ -364,10 +399,8 @@ private fun AccountCoverCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .couiButtonFeedback(dark, source, enabled = true, list = true)
-                .clickable(
-                    interactionSource = source,
-                    indication = null,
+                .softClickable(
+                    dark = dark,
                     role = Role.Button,
                     onClick = manage,
                 )
@@ -383,22 +416,32 @@ private fun AccountCoverCard(
                     // corners while bottom edge stays flat (0.dp) so card background flows cleanly.
                     val coverHeight = (maxWidth / 2.35f).coerceIn(124.dp, 168.dp)
                     // The card already clips the upper corners; the lower corners stay square.
-                    val coverAnchor = rememberArtworkAnchor(uid to coverUrl, 0.dp, coverUrl.isNotBlank())
+                    val canPreviewCover = coverUrl.isNotBlank() && previewCoverUrl.isNotBlank()
+                    // Key strictly by uid so background cover refreshes never dispose the active
+                    // return-transition ArtworkAnchor while the fullscreen viewer is open.
+                    val coverAnchor = rememberArtworkAnchor("user_cover_$uid", 0.dp, canPreviewCover)
                     Box(
                         Modifier
                             .fillMaxWidth()
                             .height(coverHeight)
-                            .clickable(role = Role.Image) {
-                                coverAnchor.withMotion { onOpenImagePreview(coverUrl, "user_cover_$uid") }
-                            },
+                            .then(
+                                if (canPreviewCover) {
+                                    Modifier.softClickable(role = Role.Image) {
+                                        coverAnchor.withMotion { onOpenImagePreview(previewCoverUrl, "user_cover_$uid") }
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         RetryableImage(
                             url = coverUrl,
                             contentDescription = displayName,
                             contentScale = ContentScale.Crop,
-                            onReadyChanged = coverAnchor?.let { a -> { a.ready = it } },
+                            onReadyChanged = coverAnchor?.let { a -> { ready -> if (ready || !a.ready) a.ready = ready } },
                             modifier = Modifier.fillMaxSize().artworkSource(coverAnchor),
                         )
+                        val cardSurface = colors.card.compositeOver(colors.background)
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -406,7 +449,7 @@ private fun AccountCoverCard(
                                 .align(Alignment.BottomCenter)
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Transparent, colors.card.copy(alpha = 0.22f)),
+                                        listOf(Color.Transparent, cardSurface.copy(alpha = 0.22f)),
                                     ),
                                 ),
                         )
@@ -428,7 +471,7 @@ private fun AccountCoverCard(
                             if (avatarUrl.isNotBlank()) {
                                 Modifier
                                     .clip(CircleShape)
-                                    .clickable(role = Role.Image) {
+                                    .softClickable(role = Role.Image) {
                                         avatarAnchor.withMotion { onOpenImagePreview(avatarUrl, "user_avatar_$uid") }
                                     }
                             } else {
@@ -477,7 +520,6 @@ private fun AccountCoverCard(
                             uid = uid,
                             summaryColor = colors.summary,
                             onCopy = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 copyPlainText(context, "uid", uid, resources.getString(R.string.author_uid_copied))
                             },
                         )
@@ -488,10 +530,8 @@ private fun AccountCoverCard(
                     modifier = Modifier
                         .clip(CouiCapsuleShape)
                         .background(pillBg, CouiCapsuleShape)
-                        .couiButtonFeedback(dark, pillSource, enabled = true)
-                        .clickable(
-                            interactionSource = pillSource,
-                            indication = null,
+                        .softClickable(
+                            dark = dark,
                             role = Role.Button,
                             onClick = manage,
                         )
@@ -510,36 +550,79 @@ private fun AccountCoverCard(
                 }
             }
         }
-        AccountStatsRow(stats = stats, colors = colors)
+        AccountStatsRow(stats = stats, colors = colors, dark = dark)
     }
 }
+
+private val StatsTopFeather = Brush.verticalGradient(
+    0.0f to Color.Transparent,
+    0.14f to Color.Black.copy(alpha = 0.45f),
+    0.36f to Color.Black,
+    1.0f to Color.Black,
+)
 
 @Composable
 private fun AccountStatsRow(
     stats: List<StatValue>,
     colors: CouiPageColors,
+    dark: Boolean,
 ) {
     if (stats.isEmpty()) return
+    val hasAction = stats.any { it.onClick != null }
+    val layerPaint = remember { Paint() }
+    val (spotlightInput, drawSpotlight) = rememberCouiSpotlight(
+        interactive = hasAction,
+        preset = SpotlightPreset.OpaqueSmall2,
+        dark = dark,
+        blendMode = BlendMode.SRC_OVER,
+        intensity = if (dark) null else 0.10f,
+        color = Color.White,
+        cancelOnConsumedMove = true,
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(64.dp)
+            .then(spotlightInput)
+            .clipToBounds()
+            .drawBehind {
+                val draw = drawSpotlight ?: return@drawBehind
+                drawIntoCanvas { canvas ->
+                    canvas.saveLayer(Rect(Offset.Zero, size), layerPaint)
+                    draw()
+                    if (!dark) {
+                        drawRect(Color.Black, blendMode = ComposeBlendMode.SrcIn)
+                    }
+                    drawRect(StatsTopFeather, blendMode = ComposeBlendMode.DstIn)
+                    canvas.restore()
+                }
+            }
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         stats.forEach { stat ->
             val tile = rememberControlAnchor(stat.label, 14.dp)
+            val action = stat.onClick
+            val interaction = if (action != null) {
+                val source = remember { MutableInteractionSource() }
+                Modifier
+                    .couiNavigationFeedback(dark, source)
+                    .clickable(
+                        source,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = touchAction { tile.withMotion(action) },
+                    )
+            } else {
+                Modifier
+            }
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .controlSource(tile, colors.card)
                     .clip(RoundedCornerShape(14.dp))
-                    .then(
-                        if (stat.onClick != null) Modifier.clickable(role = Role.Button) {
-                            tile.withMotion(stat.onClick)
-                        } else Modifier,
-                    )
+                    .then(interaction)
                     .padding(horizontal = 6.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -580,7 +663,6 @@ private fun AccountHeader(
     onClick: () -> Unit,
     onOpenImagePreview: (imageUrl: String, tag: String) -> Unit,
 ) {
-    val source = remember { MutableInteractionSource() }
     val avatarUrl = profile?.avatarUrl?.takeIf { it.isNotBlank() } ?: fallbackAvatarUrl
     val displayName = profile?.name?.takeIf { it.isNotBlank() }
         ?: fallbackName.takeIf { it.isNotBlank() }
@@ -595,10 +677,8 @@ private fun AccountHeader(
     Row(
         Modifier
             .fillMaxWidth()
-            .couiButtonFeedback(dark, source, enabled = true, list = true)
-            .clickable(
-                interactionSource = source,
-                indication = null,
+            .softClickable(
+                dark = dark,
                 role = Role.Button,
                 onClick = { account.withMotion(onClick) },
             )
@@ -618,7 +698,7 @@ private fun AccountHeader(
                     .clip(CircleShape)
                     .artworkSource(avatarAnchor)
                     .background(colors.background)
-                    .clickable(role = Role.Image) {
+                    .softClickable(role = Role.Image) {
                         avatarAnchor.withMotion { onOpenImagePreview(avatarUrl, "user_avatar_$uid") }
                     },
             )

@@ -120,4 +120,105 @@ class CommentsViewModelTest {
         vm.submit()
         assertEquals(listOf("11", "20", "30", "40"), vm.uiState.value.list("10").items.map { it.id })
     }
+
+    @Test fun `disabled comments from init suppress compose and block replies while allowing read`() {
+        val vm = CommentsViewModel(
+            accounts = accounts,
+            fetch = { _, _ -> CommentPage(listOf(row("10")), commentsDisabled = true) },
+            scopeOverride = scope,
+            initialReplyId = "10",
+            initialCompose = true,
+            initialCommentsDisabled = true,
+        )
+        assertTrue(vm.uiState.value.commentsDisabled)
+        assertFalse(vm.uiState.value.canWrite)
+        assertFalse(vm.uiState.value.focusComposer)
+        assertNull(vm.uiState.value.replyTo)
+        assertEquals(listOf("10"), vm.uiState.value.main.items.map { it.id })
+        vm.reply(rootId = "10", id = "10")
+        assertNull(vm.uiState.value.replyTo)
+    }
+
+    @Test fun `disabled result on page load or write disables composer and clears reply target`() {
+        var pageDisabled = false
+        val vm = CommentsViewModel(
+            accounts = accounts,
+            fetch = { _, _ -> CommentPage(listOf(row("10")), commentsDisabled = pageDisabled) },
+            scopeOverride = scope,
+            post = { _, _, _, _ -> moe.huiguang.pixiv.data.model.CommentWriteResult.Disabled },
+        )
+        assertTrue(vm.uiState.value.canWrite)
+        vm.reply(rootId = "10", id = "10")
+        vm.uiState.value.draft.edit { replace(0, length, "hello") }
+        vm.submit()
+        assertTrue(vm.uiState.value.commentsDisabled)
+        assertFalse(vm.uiState.value.canWrite)
+        assertNull(vm.uiState.value.replyTo)
+        assertEquals(moe.huiguang.pixiv.R.string.comments_disabled, vm.uiState.value.notice?.label)
+
+        pageDisabled = true
+        val vmFromPage = CommentsViewModel(
+            accounts = accounts,
+            fetch = { _, _ -> CommentPage(listOf(row("10")), commentsDisabled = pageDisabled) },
+            scopeOverride = scope,
+        )
+        assertTrue(vmFromPage.uiState.value.commentsDisabled)
+        assertFalse(vmFromPage.uiState.value.canWrite)
+    }
+
+    @Test fun `total count includes replies via initialTotalComments fetchTotalCount and root deletion`() {
+        val rootWithReplies = row("1").copy(hasReplies = true)
+        val rootPlain = row("2")
+        var detailCalls = 0
+        val vm = CommentsViewModel(
+            accounts = accounts,
+            fetch = { _, parent ->
+                if (parent == null) {
+                    CommentPage(listOf(rootWithReplies, rootPlain), total = 2)
+                } else {
+                    CommentPage(
+                        listOf(
+                            row("101").copy(parentCommentId = "1"),
+                            row("102").copy(parentCommentId = "1"),
+                        ),
+                    )
+                }
+            },
+            scopeOverride = scope,
+            initialTotalComments = 4,
+            fetchTotalCount = { detailCalls++; 4 },
+            delete = { _, _ -> moe.huiguang.pixiv.data.model.CommentWriteResult.Success() },
+        )
+        // Server reported root-only 2 (< 3 implied), so initialTotalComments = 4 wins with 0 extra fetches.
+        assertEquals(4, vm.uiState.value.displayTotal)
+        assertEquals(0, detailCalls)
+
+        // Expanding replies confirms 2 roots + 2 replies = 4; even if server had given 3, displayTotal lifts to 4.
+        vm.toggleReplies("1")
+        assertEquals(4, vm.uiState.value.displayTotal)
+
+        // Deleting root "1" subtracts root + 2 loaded replies (= 3).
+        val ownRoot = row("1").copy(hasReplies = true, isOwn = true, user = CommentUser("1", "Me"))
+        val vmDelete = CommentsViewModel(
+            accounts = accounts,
+            fetch = { _, parent ->
+                if (parent == null) {
+                    CommentPage(listOf(ownRoot, rootPlain), total = 4)
+                } else {
+                    CommentPage(
+                        listOf(
+                            row("101").copy(parentCommentId = "1"),
+                            row("102").copy(parentCommentId = "1"),
+                        ),
+                    )
+                }
+            },
+            scopeOverride = scope,
+            delete = { _, _ -> moe.huiguang.pixiv.data.model.CommentWriteResult.Success() },
+        )
+        vmDelete.toggleReplies("1")
+        vmDelete.requestDelete(rootId = "1", id = "1")
+        vmDelete.confirm()
+        assertEquals(1, vmDelete.uiState.value.displayTotal)
+    }
 }

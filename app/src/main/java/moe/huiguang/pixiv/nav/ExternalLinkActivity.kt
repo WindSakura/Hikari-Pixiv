@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.nav
 
 import android.content.Intent
@@ -156,7 +161,7 @@ open class ExternalLinkActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-            HikariTheme(darkTheme = dark, contourGlow = state.contourGlow) {
+            HikariTheme(darkTheme = dark, contourGlow = state.contourGlow, touchHaptics = state.touchHaptics) {
                 LoadingDialog(
                     visible = resolving,
                     message = stringResource(R.string.external_link_resolving),
