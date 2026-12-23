@@ -1394,6 +1394,7 @@ internal class PixivAppApi(
             dateRange = dateRange,
             aiFilter = aiFilter,
             minBookmarks = minBookmarks,
+            novel = true,
         ) ?: return@withContext SearchStreamPage(emptyList(), hasMore = false, nextPage = page + 1)
         val (json, isPreview) = result
         val rawArr = json.optJSONArray("novels")
@@ -1492,12 +1493,14 @@ internal class PixivAppApi(
         dateRange: SearchDateRange,
         aiFilter: SearchAiFilter,
         minBookmarks: Int,
+        novel: Boolean = false,
     ): Pair<JSONObject, Boolean>? {
         fun parsePage(body: String): JSONObject = parseSearchResponse(body).also {
             if (it.optJSONArray(arrayKey) == null) throw PixivException("network")
         }
         val popular = order == SearchSortOrder.POPULAR
-        if (!popular || popularSortSupported != false) {
+        // Novel search has no popular_desc sort; its popular preview endpoint is the only valid source.
+        if ((!popular || popularSortSupported != false) && !(popular && novel)) {
             val tryMinimum = minBookmarks > 0 && !bookmarkMinUnavailable
             var serverMin = if (tryMinimum) minBookmarks else 0
             while (true) {
@@ -1509,6 +1512,7 @@ internal class PixivAppApi(
                     dateRange = dateRange,
                     aiFilter = aiFilter,
                     minBookmarks = serverMin,
+                    novel = novel,
                 )
                 val (code, body) = getAppJson("$searchPath?$query")
                 if (code == 200) {
@@ -1542,6 +1546,7 @@ internal class PixivAppApi(
             aiFilter = aiFilter,
             minBookmarks = 0,
             includeSortAndOffset = false,
+            novel = novel,
         )
         val (pCode, pBody) = getAppJson("$previewPath?$previewQuery")
         if (pCode == 429) throw PixivException("HTTP 429", 429)
@@ -1558,6 +1563,7 @@ internal class PixivAppApi(
         aiFilter: SearchAiFilter = SearchAiFilter.ALL,
         minBookmarks: Int = 0,
         includeSortAndOffset: Boolean = true,
+        novel: Boolean = false,
     ): String {
         val enc = URLEncoder.encode(MultiTagQuery.toPixivQuery(word), "UTF-8")
         val target = mode.appTarget
@@ -1576,7 +1582,9 @@ internal class PixivAppApi(
         val aiSuffix = if (aiFilter == SearchAiFilter.HIDE_AI) "&search_ai_type=0" else ""
         val bmkSuffix = if (minBookmarks > 0) "&bookmark_num_min=$minBookmarks" else ""
         val sortOffsetPart = if (includeSortAndOffset) "&sort=$sort&offset=$offset" else ""
-        return "word=$enc&search_target=$target$sortOffsetPart&filter=for_android$dateSuffix$aiSuffix$bmkSuffix"
+        val filterSuffix = if (novel) "" else "&filter=for_android"
+        val implicitSuffix = "&include_translated_tag_results=true&merge_plain_keyword_results=true"
+        return "word=$enc&search_target=$target$sortOffsetPart$filterSuffix$dateSuffix$aiSuffix$bmkSuffix$implicitSuffix"
     }
 
     private fun arrayHasItemBelowMinBookmarks(array: JSONArray?, minBookmarks: Int): Boolean {

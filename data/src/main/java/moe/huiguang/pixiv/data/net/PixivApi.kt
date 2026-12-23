@@ -3004,17 +3004,26 @@ class PixivApi(
             )
         }
         if (mode != SearchMode.ALL && useAppApi()) {
-            return@withContext appApi.searchNovelsPage(
-                word = word,
-                mode = mode,
-                page = page,
-                limit = limit,
-                order = order,
-                rating = rating,
-                dateRange = dateRange,
-                aiFilter = aiFilter,
-                minBookmarks = minBookmarks,
-            )
+            val appResult = runCatching {
+                appApi.searchNovelsPage(
+                    word = word,
+                    mode = mode,
+                    page = page,
+                    limit = limit,
+                    order = order,
+                    rating = rating,
+                    dateRange = dateRange,
+                    aiFilter = aiFilter,
+                    minBookmarks = minBookmarks,
+                )
+            }
+            val appError = appResult.exceptionOrNull()
+            if (appError is CancellationException) throw appError
+            if (appError is PixivException && appError.code == 429) throw appError
+            if (appError != null && !(appError is PixivException && (appError.code == 400 || appError.code == 403))) {
+                throw appError
+            }
+            if (appResult.isSuccess) return@withContext appResult.getOrThrow()
         }
         val (code, body) = getJson(
             url = buildWebSearchUrl(

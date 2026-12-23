@@ -831,4 +831,92 @@ class SearchApiHttpTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `novel app search omits illust filter and uses popular preview for popular order`() = runBlocking {
+        val novelQueries = mutableListOf<String>()
+        val previewQueries = mutableListOf<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/search/novel") { ex ->
+                novelQueries += ex.requestURI.rawQuery.orEmpty()
+                val body = """{"novels":[{"id":"7","title":"Zombie"}],"next_url":"next"}""".toByteArray()
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            createContext("/v1/search/popular-preview/novel") { ex ->
+                previewQueries += ex.requestURI.rawQuery.orEmpty()
+                val body = """{"novels":[{"id":"8","title":"Popular Zombie"}]}""".toByteArray()
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val url = "http://127.0.0.1:${server.address.port}"
+            val api = PixivApi(
+                baseUrl = url, appApiBaseUrl = url,
+                oauthTokenProvider = { "oauth-token" }, oauthRefreshTokenProvider = { "refresh-token" },
+                oauthExpiresAtProvider = { Long.MAX_VALUE }, oauthUserIdProvider = { "1001" },
+            )
+            val newest = api.searchNovelsPage("丧尸", SearchMode.TAG, order = SearchSortOrder.NEWEST)
+            assertEquals(listOf("7"), newest.items.map { it.id })
+            val query = novelQueries.single()
+            assertTrue(query.contains("search_target=partial_match_for_tags"))
+            assertTrue(query.contains("sort=date_desc"))
+            assertTrue(query.contains("include_translated_tag_results=true"))
+            assertTrue(query.contains("merge_plain_keyword_results=true"))
+            assertFalse(query.contains("filter=for_android"))
+
+            val popular = api.searchNovelsPage("丧尸", SearchMode.TAG, order = SearchSortOrder.POPULAR)
+            assertEquals(listOf("8"), popular.items.map { it.id })
+            assertEquals(1, novelQueries.size)
+            val previewQuery = previewQueries.single()
+            assertTrue(previewQuery.contains("search_target=partial_match_for_tags"))
+            assertFalse(previewQuery.contains("sort="))
+            assertFalse(previewQuery.contains("filter=for_android"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `novel search falls back to web results when app api returns HTTP 400`() = runBlocking {
+        val appCalls = AtomicInteger()
+        val webCalls = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/search/novel") { ex ->
+                appCalls.incrementAndGet()
+                val body = """{"error":{"message":"bad request"}}""".toByteArray()
+                ex.sendResponseHeaders(400, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            createContext("/ajax/search/novels/") { ex ->
+                webCalls.incrementAndGet()
+                val body = """
+                    {"error":false,"body":{"novel":{"total":1,"data":[
+                      {"id":"301","title":"Web Zombie","bookmarkCount":1000,"xRestrict":0,
+                       "url":"https://i.pximg.net/c/240x480/novel/301.jpg","userId":"20",
+                       "userName":"B","textCount":3200,"readingTime":400,"tags":["丧尸"]}
+                    ]}}}
+                """.trimIndent().toByteArray()
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val url = "http://127.0.0.1:${server.address.port}"
+            val api = PixivApi(
+                baseUrl = url, appApiBaseUrl = url,
+                oauthTokenProvider = { "oauth-token" }, oauthRefreshTokenProvider = { "refresh-token" },
+                oauthExpiresAtProvider = { Long.MAX_VALUE }, oauthUserIdProvider = { "1001" },
+            )
+            val result = api.searchNovelsPage("丧尸", SearchMode.TAG)
+            assertEquals(1, appCalls.get())
+            assertEquals(1, webCalls.get())
+            assertEquals(listOf("301"), result.items.map { it.id })
+        } finally {
+            server.stop(0)
+        }
+    }
 }
