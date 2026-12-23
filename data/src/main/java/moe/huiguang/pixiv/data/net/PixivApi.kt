@@ -4110,7 +4110,6 @@ class PixivApi(
                         seriesTitle = o.optString("seriesTitle").takeIf { it.isNotEmpty() },
                         description = plainSnippet(o.optString("description")),
                         readingTime = o.optInt("readingTime"),
-                        bookmarkCount = o.optInt("bookmarkCount", -1),
                         aiType = o.optInt("aiType", 0),
                         bookmarkCount = when {
                             o.has("bookmarkCount") -> o.optInt("bookmarkCount", 0)

@@ -283,7 +283,7 @@ internal class PixivAppApi(
         val mangaRec = mangaPair?.takeIf { it.first == 200 }?.let { (_, raw) ->
             runCatching {
                 val j = JSONObject(raw)
-                rememberNextUrl("home_rec_manga", j)
+                paging.rememberNextUrl("home_rec_manga", j)
                 mangaRanking = parseIllustList(j.optJSONArray("ranking_illusts"), forcedCategory = SearchCategory.MANGA)
                 parseIllustList(j.optJSONArray("illusts"), forcedCategory = SearchCategory.MANGA)
             }.getOrDefault(emptyList())
