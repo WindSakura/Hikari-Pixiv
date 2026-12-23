@@ -39,8 +39,8 @@ val signingValues = if (hasSigningEnvironment || signingPropertiesFile.isFile) {
     emptyMap()
 }
 
-val baseVersionCode = 29
-val baseVersionName = "0.3.3"
+val baseVersionCode = 37
+val baseVersionName = "0.3.9"
 val resolvedVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
     ?: providers.environmentVariable("CI_VERSION_CODE").orNull?.toIntOrNull()
     ?: baseVersionCode
