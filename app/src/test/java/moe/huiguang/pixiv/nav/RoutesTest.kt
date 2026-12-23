@@ -13,7 +13,7 @@ class RouteCodecTest {
         val routes = listOf(
             Route.Home, Route.Search, Route.Profile, Route.Login,
             Route.AccountManagement, Route.AccountInfo, Route.Settings,
-            Route.LanguageSettings, Route.AutomationSettings,
+            Route.LanguageSettings, Route.TranslationSettings, Route.AutomationSettings,
             Route.NotificationSettings,
             Route.ContentFilter, Route.QualitySettings, Route.HomeLayoutSettings, Route.ShareFormat,
             Route.History, Route.Bookmarks, Route.TagBookmarks(0), Route.TagBookmarks(1),
@@ -22,10 +22,20 @@ class RouteCodecTest {
             Route.DeveloperOptions, Route.DevMockPage("home"),
             Route.Detail("illust", "150930584"),
             Route.Detail("novel", "29404946"),
+            Route.Comments("illust", "42"),
+            Route.Comments("manga", "42"),
+            Route.Comments("novel", "42"),
+            Route.Comments("illust", "42", replyId = "97"),
+            Route.Comments("novel", "42", compose = true),
+            Route.Comments("illust", "42", authorId = "3215185"),
+            Route.Comments("manga", "42", replyId = "97", authorId = "3215185"),
+            Route.Comments("novel", "42", compose = true, authorId = "3215185"),
             Route.Author("3215185"),
             Route.Series("illust", "900", "776"),
             Route.Reader("29404946"),
             Route.Viewer("150930584", 3),
+            Route.Viewer("150930584", 0, immersive = true, kind = "illust"),
+            Route.Viewer("150930584", 2, immersive = true, kind = "manga"),
             Route.MediaPreview("https://i.pximg.net/user-profile/img/avatar.jpg", "user_avatar_1001"),
             Route.UserBookmarks("92806916"),
         )
@@ -46,9 +56,22 @@ class RouteCodecTest {
         assertNull(RouteCodec.decode(""))
         assertNull(RouteCodec.decode("detail|illust"))
         assertNull(RouteCodec.decode("detail|illust|777/../../etc"))
+        assertNull(RouteCodec.decode("comments|author|42"))
+        assertNull(RouteCodec.decode("comments|novel|"))
+        assertNull(RouteCodec.decode("comments|manga|42%2F3"))
+        assertNull(RouteCodec.decode("comments|illust|42|extra"))
+        assertNull(RouteCodec.decode("comments|illust|42|reply|0"))
+        assertNull(RouteCodec.decode("comments|illust|42|reply|bad"))
+        assertNull(RouteCodec.decode("comments|illust|42|reply|12|extra"))
+        assertNull(RouteCodec.decode("comments|illust|42|author|bad"))
+        assertNull(RouteCodec.decode("comments|illust|42|author|12|extra"))
+        assertNull(RouteCodec.decode("detail|illust|42|write"))
         assertNull(RouteCodec.decode("author|12|34"))
         assertNull(RouteCodec.decode("aboutdoc|../secret"))
         assertNull(RouteCodec.decode("viewer|150930584|-1"))
+        assertNull(RouteCodec.decode("viewer|150930584|0|immersive|novel"))
+        assertNull(RouteCodec.decode("viewer|150930584|0|other|illust"))
+        assertNull(RouteCodec.decode("viewer|150930584|0|immersive"))
         assertNull(RouteCodec.decode("mediapreview|onlyone"))
         assertNull(RouteCodec.decode("mediapreview|ftp://example.com/a.jpg|tag"))
         assertNull(RouteCodec.decode("mediapreview|https://example.com/a.jpg|bad/tag"))
@@ -70,7 +93,7 @@ class RouteTest {
     @Test
     fun `secondary routes are pages`() {
         val pages = listOf(
-            Route.Login, Route.AccountManagement, Route.AccountInfo, Route.Settings, Route.LanguageSettings, Route.AutomationSettings,
+            Route.Login, Route.AccountManagement, Route.AccountInfo, Route.Settings, Route.LanguageSettings, Route.TranslationSettings, Route.AutomationSettings,
             Route.NotificationSettings,
             Route.ContentFilter, Route.QualitySettings, Route.HomeLayoutSettings, Route.ShareFormat,
             Route.History, Route.Bookmarks, Route.TagBookmarks(0), Route.About, Route.AboutDoc("ack"),

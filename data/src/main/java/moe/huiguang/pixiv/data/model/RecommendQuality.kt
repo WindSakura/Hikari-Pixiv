@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.model
 
 import kotlin.math.ln
@@ -35,6 +40,22 @@ data class RecommendFilterConfig(
  * stronger engagement within the batch, and limit same-author clustering.
  */
 object RecommendQualityEngine {
+    // Public service accounts, pixiv Help Center article 55002843574681.
+    private val officialAccounts = setOf(
+        "11", "24376417", "864183", "13821998", "37488740", "1085317", "1618189", "14932357",
+        "9949830", "18731837", "20390859", "74349833", "12848282", "17391869", "15241365",
+        "14792128", "14866870", "27430688", "32305467", "33110622", "33364938", "38199193",
+        "38939620", "43826688", "44443656", "45278640", "46805975", "49371271", "57088713",
+        "58652724", "36144806", "61314921", "62519792", "70", "57403875", "91548341",
+        "66947123", "70287125", "82842236", "86987809", "97994218", "99181670", "102628594",
+        "98534192", "106210252", "110797511", "88185251", "116401667", "120857198", "118464898",
+        "78662890", "123368116", "123368083", "123368052", "123367981", "123367924", "123367650",
+        "125760031", "129416492",
+    )
+    private val notice = Regex(
+        """^[\s【\[「]*pixiv(?:事務局|事务局|官方|公式|運営| staff)?[\s】\]」:：]*(?:からの)?(?:お知らせ|公告|通知|announcement\b|notice\b)""",
+        RegexOption.IGNORE_CASE,
+    )
 
     /**
      * Curates a single recommendation batch according to [config].
@@ -47,6 +68,7 @@ object RecommendQualityEngine {
     fun curateBatch(
         items: List<SearchItem>,
         config: RecommendFilterConfig = RecommendFilterConfig(),
+        previous: List<SearchItem> = emptyList(),
     ): List<SearchItem> {
         if (items.isEmpty()) return emptyList()
         val eligible = items.filter { isEligible(it, config) }
@@ -70,7 +92,20 @@ object RecommendQualityEngine {
         }
 
         val maxPerAuthor = if (config.level == RecommendQualityLevel.STRICT) 1 else 2
-        return diversifyByAuthor(ordered, maxPerAuthor = maxPerAuthor)
+        val diverse = diversifyByAuthor(ordered, maxPerAuthor = maxPerAuthor)
+        if (previous.isEmpty()) return diverse
+        val window = if (config.level == RecommendQualityLevel.STRICT) 5 else 3
+        val recent = ArrayDeque(previous.takeLast(window).map { it.userId })
+        val pending = diverse.toMutableList()
+        return buildList {
+            while (pending.isNotEmpty()) {
+                val index = pending.indexOfFirst { it.userId.isBlank() || it.userId !in recent }
+                val item = pending.removeAt(index.coerceAtLeast(0))
+                add(item)
+                recent.addLast(item.userId)
+                if (recent.size > window) recent.removeFirst()
+            }
+        }
     }
 
     /** Returns `true` if [item] passes hygiene and engagement quality checks for [config]. */
@@ -78,7 +113,7 @@ object RecommendQualityEngine {
         item: SearchItem,
         config: RecommendFilterConfig = RecommendFilterConfig(),
     ): Boolean {
-        if (item.id.isBlank() || item.isMuted) return false
+        if (item.id.isBlank() || item.isMuted || item.userId in officialAccounts || notice.containsMatchIn(item.title)) return false
         if (item.category != SearchCategory.NOVEL &&
             item.thumbUrl.isBlank() &&
             item.fullUrl.isBlank()

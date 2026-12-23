@@ -1,9 +1,16 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import moe.huiguang.pixiv.AppContainer
 import moe.huiguang.pixiv.R
@@ -12,6 +19,8 @@ import moe.huiguang.pixiv.data.model.IllustPage
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.SearchMode
+import moe.huiguang.pixiv.data.store.ImmersiveViewingMask
+import moe.huiguang.pixiv.nav.PageActivity
 import moe.huiguang.pixiv.nav.Route
 import moe.huiguang.pixiv.ui.about.AboutDocScreen
 import moe.huiguang.pixiv.ui.about.AboutScreen
@@ -19,6 +28,7 @@ import moe.huiguang.pixiv.ui.account.AccountInfoScreen
 import moe.huiguang.pixiv.ui.account.AccountManagementScreen
 import moe.huiguang.pixiv.ui.author.AuthorScreen
 import moe.huiguang.pixiv.ui.bookmarks.BookmarksScreen
+import moe.huiguang.pixiv.ui.comments.CommentsScreen
 import moe.huiguang.pixiv.ui.dev.DevMockPageScreen
 import moe.huiguang.pixiv.ui.dev.DeveloperOptionsScreen
 import moe.huiguang.pixiv.ui.common.PlaceholderScreen
@@ -37,6 +47,7 @@ import moe.huiguang.pixiv.ui.profile.ProfileListScreen
 import moe.huiguang.pixiv.ui.reader.ReaderScreen
 import moe.huiguang.pixiv.ui.search.SearchResultsScreen
 import moe.huiguang.pixiv.ui.series.SeriesScreen
+import moe.huiguang.pixiv.ui.settings.AppearanceSettingsScreen
 import moe.huiguang.pixiv.ui.settings.AutomationSettingsScreen
 import moe.huiguang.pixiv.ui.settings.ContentFilterScreen
 import moe.huiguang.pixiv.ui.settings.HomeLayoutSettingsScreen
@@ -45,6 +56,9 @@ import moe.huiguang.pixiv.ui.settings.NotificationSettingsScreen
 import moe.huiguang.pixiv.ui.settings.QualitySettingsScreen
 import moe.huiguang.pixiv.ui.settings.SettingsScreen
 import moe.huiguang.pixiv.ui.settings.ShareFormatScreen
+import moe.huiguang.pixiv.ui.settings.StorageManagementScreen
+import moe.huiguang.pixiv.ui.settings.TranslationSettingsScreen
+import moe.huiguang.pixiv.ui.settings.WebDavSyncScreen
 import moe.huiguang.pixiv.ui.tags.TagManagerScreen
 import moe.huiguang.pixiv.ui.viewer.ImageViewerContent
 import moe.huiguang.pixiv.ui.viewer.ViewerScreen
@@ -60,20 +74,45 @@ fun PageContent(
     onOpen: (Route) -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val hostPage = remember(context) { context as? PageActivity }
     Box(Modifier.fillMaxSize()) {
         when (route) {
             is Route.SearchResults -> SearchResultsScreen(
                 query = route.query,
-                mode = if (route.mode == "tag") SearchMode.TAG else SearchMode.KEYWORD,
+                mode = SearchMode.fromKey(route.mode),
                 api = container.api,
                 cache = container.searchCache,
                 settings = container.settings,
                 engagement = container.engagement,
+                translation = container.translation,
                 onBack = onBack,
-                onOpenWork = { item -> onOpen(Route.Detail(kindOf(item), item.id)) },
+                onOpenWork = { item ->
+                    onOpen(workOpenRoute(item, container.settings.current.immersiveViewingMask))
+                },
                 onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
                 onOpenRoute = onOpen,
                 onLogin = { onOpen(Route.Login) },
+            )
+
+            is Route.Comments -> CommentsScreen(
+                workId = route.id,
+                novel = route.kind == "novel",
+                initialReplyId = route.replyId,
+                initialCompose = route.compose,
+                api = container.api,
+                settings = container.settings,
+                onBack = onBack,
+                onLogin = { onOpen(Route.Login) },
+                onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
+                authorId = route.authorId,
+                initialCommentsDisabled = route.commentsDisabled,
+                initialTotalComments = if (route.kind == "novel") {
+                    container.novelCache.get(route.id)?.commentCount
+                } else {
+                    container.artworkCache.get(route.id)?.detail?.commentCount
+                },
+                translation = container.translation,
             )
 
             is Route.Detail -> when (route.kind) {
@@ -86,6 +125,18 @@ fun PageContent(
                     engagement = container.engagement,
                     onBack = onBack,
                     onStartReading = { onOpen(Route.Reader(route.id)) },
+                    onOpenComments = { id, focus, authorId, commentsDisabled ->
+                        onOpen(
+                            Route.Comments(
+                                kind = route.kind,
+                                id = route.id,
+                                replyId = if (commentsDisabled) null else id,
+                                compose = !commentsDisabled && focus && id == null,
+                                authorId = authorId,
+                                commentsDisabled = commentsDisabled,
+                            ),
+                        )
+                    },
                     onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
                     onOpenSeries = { seriesId, startId ->
                         onOpen(Route.Series("novel", seriesId, startId))
@@ -94,6 +145,7 @@ fun PageContent(
                     onSearchTag = { tag -> onOpen(Route.SearchResults(tag, "tag")) },
                     onOpenAsIllust = { id -> onOpen(Route.Detail("illust", id)) },
                     settings = container.settings,
+                    translation = container.translation,
                 )
 
                 "manga" -> MangaDetailScreen(
@@ -106,6 +158,18 @@ fun PageContent(
                     settings = container.settings,
                     onBack = onBack,
                     onOpenViewer = { page -> onOpen(Route.Viewer(route.id, page)) },
+                    onOpenComments = { id, focus, authorId, commentsDisabled ->
+                        onOpen(
+                            Route.Comments(
+                                kind = route.kind,
+                                id = route.id,
+                                replyId = if (commentsDisabled) null else id,
+                                compose = !commentsDisabled && focus && id == null,
+                                authorId = authorId,
+                                commentsDisabled = commentsDisabled,
+                            ),
+                        )
+                    },
                     onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
                     onOpenSeries = { seriesId, startId ->
                         onOpen(Route.Series("manga", seriesId, startId))
@@ -113,6 +177,7 @@ fun PageContent(
                     onOpenLinked = { kind, id -> onOpen(Route.Detail(kind, id)) },
                     onSearchTag = { tag -> onOpen(Route.SearchResults(tag, "tag")) },
                     onOpenAsNovel = { id -> onOpen(Route.Detail("novel", id)) },
+                    translation = container.translation,
                 )
 
                 else -> IllustDetailScreen(
@@ -125,6 +190,18 @@ fun PageContent(
                     settings = container.settings,
                     onBack = onBack,
                     onOpenViewer = { page -> onOpen(Route.Viewer(route.id, page)) },
+                    onOpenComments = { id, focus, authorId, commentsDisabled ->
+                        onOpen(
+                            Route.Comments(
+                                kind = route.kind,
+                                id = route.id,
+                                replyId = if (commentsDisabled) null else id,
+                                compose = !commentsDisabled && focus && id == null,
+                                authorId = authorId,
+                                commentsDisabled = commentsDisabled,
+                            ),
+                        )
+                    },
                     onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
                     onOpenSeries = { seriesKind, seriesId, startId ->
                         onOpen(Route.Series(seriesKind, seriesId, startId))
@@ -132,6 +209,7 @@ fun PageContent(
                     onOpenLinked = { kind, id -> onOpen(Route.Detail(kind, id)) },
                     onSearchTag = { tag -> onOpen(Route.SearchResults(tag, "tag")) },
                     onOpenAsNovel = { id -> onOpen(Route.Detail("novel", id)) },
+                    translation = container.translation,
                 )
             }
 
@@ -143,18 +221,48 @@ fun PageContent(
                 downloads = container.downloads,
                 downloadManager = container.downloadManager,
                 settings = container.settings,
+                immersive = route.immersive,
+                workKind = route.kind,
+                onOpenDetail = { resolvedKind ->
+                    val previewKey = hostPage?.coverPreviewKey
+                    if (previewKey != null) {
+                        container.pendingCover.offer(
+                            id = route.illustId,
+                            novel = false,
+                            key = previewKey,
+                            masked = false,
+                            now = android.os.SystemClock.elapsedRealtime(),
+                        )
+                    }
+                    onOpen(Route.Detail(resolvedKind, route.illustId))
+                },
                 onBack = onBack,
             )
 
-            is Route.MediaPreview -> ImageViewerContent(
-                pages = listOf(IllustPage(route.imageUrl, route.imageUrl, 0, 0)),
-                initialPage = 0,
-                loading = false,
-                workId = route.tag,
-                downloads = container.downloads,
-                settings = container.settings,
-                onBack = onBack,
-            )
+            is Route.MediaPreview -> {
+                val localCover = if (route.tag.startsWith("user_cover_")) {
+                    container.accountCoverCache.cachedFileUri(route.tag.removePrefix("user_cover_"))
+                } else {
+                    null
+                }
+                ImageViewerContent(
+                    pages = listOf(
+                        IllustPage(
+                            regularUrl = localCover ?: route.imageUrl,
+                            originalUrl = route.imageUrl,
+                            width = 0,
+                            height = 0,
+                            smallUrl = localCover ?: route.imageUrl,
+                        ),
+                    ),
+                    initialPage = 0,
+                    loading = false,
+                    workId = route.tag,
+                    downloads = container.downloads,
+                    settings = container.settings,
+                    onBack = onBack,
+                )
+            }
 
             is Route.Reader -> ReaderScreen(
                 novelId = route.novelId,
@@ -166,6 +274,7 @@ fun PageContent(
                 downloadManager = container.downloadManager,
                 engagement = container.engagement,
                 favorites = container.favorites,
+                translation = container.translation,
                 onBack = onBack,
                 onOpenEpisode = { id -> onOpen(Route.Reader(id)) },
                 onOpenSeries = { seriesId, startId ->
@@ -180,12 +289,22 @@ fun PageContent(
                 seriesId = route.seriesId,
                 startId = route.startId,
                 api = container.api,
+                settings = container.settings,
+                translation = container.translation,
                 onBack = onBack,
                 onOpen = { link ->
                     if (route.kind == "novel") {
                         onOpen(Route.Reader(link.id))
                     } else {
-                        onOpen(Route.Detail(if (route.kind == "manga") "manga" else "illust", link.id))
+                        val targetKind = if (route.kind == "manga") "manga" else "illust"
+                        onOpen(
+                            workOpenRoute(
+                                kind = targetKind,
+                                id = link.id,
+                                immersiveMask = container.settings.current.immersiveViewingMask,
+                                illustType = link.illustType,
+                            ),
+                        )
                     }
                 },
             )
@@ -195,12 +314,15 @@ fun PageContent(
                 api = container.api,
                 engagement = container.engagement,
                 onBack = onBack,
-                onOpenWork = { kind, id -> onOpen(Route.Detail(kind, id)) },
+                onOpenWork = { kind, id ->
+                    onOpen(workOpenRoute(kind, id, container.settings.current.immersiveViewingMask))
+                },
                 onOpenProfileList = { uid, kind -> onOpen(Route.ProfileList(uid, kind)) },
                 onOpenBookmarks = { uid -> onOpen(Route.UserBookmarks(uid)) },
                 onOpenImagePreview = { imageUrl, tag -> onOpen(Route.MediaPreview(imageUrl, tag)) },
                 settings = container.settings,
                 onLogin = { onOpen(Route.Login) },
+                translation = container.translation,
             )
 
             is Route.Pixivision -> PixivisionScreen(
@@ -209,7 +331,9 @@ fun PageContent(
                 engagement = container.engagement,
                 settings = container.settings,
                 onBack = onBack,
-                onOpenWork = { kind, id -> onOpen(Route.Detail(kind, id)) },
+                onOpenWork = { kind, id ->
+                    onOpen(workOpenRoute(kind, id, container.settings.current.immersiveViewingMask))
+                },
                 onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
                 onSearchTag = { tag -> onOpen(Route.SearchResults(tag, "tag")) },
                 onOpenPixivision = { relatedId -> onOpen(Route.Pixivision(relatedId)) },
@@ -222,7 +346,9 @@ fun PageContent(
                 settings = container.settings,
                 onBack = onBack,
                 onOpenAuthor = { uid -> onOpen(Route.Author(uid)) },
-                onOpenWork = { kind, id -> onOpen(Route.Detail(kind, id)) },
+                onOpenWork = { kind, id ->
+                    onOpen(workOpenRoute(kind, id, container.settings.current.immersiveViewingMask))
+                },
             )
 
             Route.Login -> LoginScreen(
@@ -244,12 +370,14 @@ fun PageContent(
                 onSwitchAccount = { uid -> container.switchAccount(uid) },
                 onRemoveAccount = { uid -> container.removeAccount(uid) },
                 onLogoutAll = { container.logout() },
+                onRefreshActiveCover = { container.refreshActiveAccountCover(forceDownload = true) },
             )
 
             Route.AccountInfo -> AccountInfoScreen(
                 settings = container.settings,
                 api = container.api,
                 profileCache = container.selfProfileCache,
+                coverCache = container.accountCoverCache,
                 onBack = onBack,
                 onOpenLogin = { onOpen(Route.Login) },
             )
@@ -257,9 +385,12 @@ fun PageContent(
             Route.Settings -> SettingsScreen(
                 settings = container.settings,
                 downloadManager = container.downloadManager,
+                storageInspector = container.storageInspector,
                 onBack = onBack,
                 onOpenAbout = { onOpen(Route.About) },
                 onClearCaches = { container.clearCaches() },
+                onOpenStorageManagement = { onOpen(Route.StorageManagement) },
+                onOpenWebDavSync = { onOpen(Route.WebDavSync) },
                 onOpenLogin = { onOpen(Route.Login) },
                 onOpenAccountManagement = { onOpen(Route.AccountManagement) },
                 onOpenAccountInfo = { onOpen(Route.AccountInfo) },
@@ -271,11 +402,24 @@ fun PageContent(
                 onOpenDownloadSettings = { onOpen(Route.DownloadSettings) },
                 onOpenNotificationSettings = { onOpen(Route.NotificationSettings) },
                 onOpenLanguageSettings = { onOpen(Route.LanguageSettings) },
+                onOpenTranslationSettings = { onOpen(Route.TranslationSettings) },
+                onOpenAppearanceSettings = { onOpen(Route.AppearanceSettings) },
                 onOpenAutomationSettings = { onOpen(Route.AutomationSettings) },
+            )
+
+            Route.AppearanceSettings -> AppearanceSettingsScreen(
+                settings = container.settings,
+                onBack = onBack,
             )
 
             Route.LanguageSettings -> LanguageSettingsScreen(
                 settings = container.settings,
+                onBack = onBack,
+            )
+
+            Route.TranslationSettings -> TranslationSettingsScreen(
+                settings = container.settings,
+                translation = container.translation,
                 onBack = onBack,
             )
 
@@ -287,6 +431,17 @@ fun PageContent(
             Route.NotificationSettings -> NotificationSettingsScreen(
                 settings = container.settings,
                 notifications = container.notifications,
+                onBack = onBack,
+            )
+
+            Route.StorageManagement -> StorageManagementScreen(
+                inspector = container.storageInspector,
+                onBack = onBack,
+            )
+
+            Route.WebDavSync -> WebDavSyncScreen(
+                settings = container.settings,
+                syncEngine = container.webDavSyncEngine,
                 onBack = onBack,
             )
 
@@ -321,8 +476,12 @@ fun PageContent(
 
             Route.DownloadHistory -> DownloadHistoryScreen(
                 settings = container.settings,
+                downloadManager = container.downloadManager,
+                api = container.api,
                 onBack = onBack,
-                onOpenWork = { kind, id -> onOpen(Route.Detail(kind, id)) },
+                onOpenWork = { kind, id ->
+                    onOpen(workOpenRoute(kind, id, container.settings.current.immersiveViewingMask))
+                },
             )
 
             Route.DownloadNameFormat -> DownloadNameFormatScreen(
@@ -336,9 +495,10 @@ fun PageContent(
             )
 
             Route.History -> HistoryScreen(
+                api = container.api,
                 settings = container.settings,
                 onBack = onBack,
-                onOpen = { entry -> onOpen(entry.toRoute()) },
+                onOpen = { entry -> onOpen(entry.toRoute(container.settings.current.immersiveViewingMask)) },
                 favorites = container.favorites,
                 engagement = container.engagement,
             )
@@ -349,7 +509,17 @@ fun PageContent(
                 favorites = container.favorites,
                 onBack = onBack,
                 onOpen = { kind, id ->
-                    onOpen(Route.Detail(if (kind == HistoryEntry.KIND_NOVEL) "novel" else "illust", id))
+                    onOpen(
+                        workOpenRoute(
+                            kind = when (kind) {
+                                HistoryEntry.KIND_NOVEL -> "novel"
+                                "manga" -> "manga"
+                                else -> "illust"
+                            },
+                            id = id,
+                            immersiveMask = container.settings.current.immersiveViewingMask,
+                        ),
+                    )
                 },
                 bookmarksCache = container.bookmarksCache,
                 engagement = container.engagement,
@@ -370,7 +540,17 @@ fun PageContent(
                 favorites = container.favorites,
                 onBack = onBack,
                 onOpen = { kind, id ->
-                    onOpen(Route.Detail(if (kind == HistoryEntry.KIND_NOVEL) "novel" else "illust", id))
+                    onOpen(
+                        workOpenRoute(
+                            kind = when (kind) {
+                                HistoryEntry.KIND_NOVEL -> "novel"
+                                "manga" -> "manga"
+                                else -> "illust"
+                            },
+                            id = id,
+                            immersiveMask = container.settings.current.immersiveViewingMask,
+                        ),
+                    )
                 },
                 targetUserId = route.uid,
                 bookmarksCache = container.bookmarksCache,
@@ -420,10 +600,44 @@ internal fun kindOf(item: SearchItem): String = when (item.category) {
     else -> "illust"
 }
 
+/** Resolves the route to open when tapping a work card, honoring per-type immersive viewing mode. */
+internal fun workOpenRoute(
+    kind: String,
+    id: String,
+    immersiveMask: Int,
+    illustType: Int = 0,
+): Route {
+    val normalizedKind = when {
+        kind == "novel" -> "novel"
+        kind == "manga" || illustType == 1 -> "manga"
+        else -> "illust"
+    }
+    val enabled = when (normalizedKind) {
+        "novel" -> (immersiveMask and ImmersiveViewingMask.NOVEL) != 0
+        "manga" -> (immersiveMask and ImmersiveViewingMask.MANGA) != 0
+        else -> (immersiveMask and ImmersiveViewingMask.ILLUST) != 0
+    }
+    if (!enabled) return Route.Detail(normalizedKind, id)
+    return when {
+        normalizedKind == "novel" -> Route.Reader(id)
+        illustType == 2 -> Route.Detail(normalizedKind, id)
+        else -> Route.Viewer(illustId = id, page = 0, immersive = true, kind = normalizedKind)
+    }
+}
+
+internal fun workOpenRoute(item: SearchItem, immersiveMask: Int): Route =
+    workOpenRoute(kindOf(item), item.id, immersiveMask)
+
 /** Opens a history row on the page that produced it. */
-internal fun HistoryEntry.toRoute(): Route = when (kind) {
+internal fun HistoryEntry.toRoute(immersiveMask: Int = 0): Route = when (kind) {
+    HistoryEntry.KIND_TAG -> Route.SearchResults(title, if (exactTag) SearchMode.EXACT.key else SearchMode.TAG.key)
     HistoryEntry.KIND_AUTHOR -> Route.Author(pid)
     HistoryEntry.KIND_PIXIVISION -> Route.Pixivision(pid)
-    HistoryEntry.KIND_NOVEL -> Route.Detail("novel", pid)
-    else -> Route.Detail(if (illustType == 1) "manga" else "illust", pid)
+    HistoryEntry.KIND_NOVEL -> workOpenRoute("novel", pid, immersiveMask)
+    else -> workOpenRoute(
+        kind = if (illustType == 1) "manga" else "illust",
+        id = pid,
+        immersiveMask = immersiveMask,
+        illustType = illustType,
+    )
 }

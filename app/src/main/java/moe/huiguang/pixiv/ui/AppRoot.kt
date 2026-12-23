@@ -1,5 +1,11 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui
 
+import moe.huiguang.pixiv.design.components.placeChrome
 import android.app.Activity
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
@@ -72,6 +78,8 @@ import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.store.HomeDisplayLayout
 import moe.huiguang.pixiv.data.search.SearchIntentParser
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.components.BarRole
+import moe.huiguang.pixiv.design.components.motionBar
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
@@ -238,6 +246,7 @@ fun AppRoot(container: AppContainer) {
 
     var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var navCapsuleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val avoidance = (context as? moe.huiguang.pixiv.HikariActivity)?.avoidance
 
     // Single bodyBackdrop sibling for TopChrome and NavigationBar relying on COUI's
     // native in-window RenderNode dependency tracking, paired with a static flat
@@ -257,6 +266,7 @@ fun AppRoot(container: AppContainer) {
                 val maxDoubleTapMs = 400L
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (avoidance?.displaced == true) return@awaitEachGesture
                     val root = rootCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
                     val capsule = navCapsuleCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
                     val rect = root.localBoundingBoxOf(capsule, clipBounds = false)
@@ -328,7 +338,9 @@ fun AppRoot(container: AppContainer) {
                         refreshBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[0],
                         onScrollToTopFinished = { homeAutoScrollingToTop = false },
-                        onOpenWork = { item -> open(Route.Detail(kindOf(item), item.id)) },
+                        onOpenWork = { item ->
+                            open(workOpenRoute(item, container.settings.current.immersiveViewingMask))
+                        },
                         onOpenPixivision = { articleId -> open(Route.Pixivision(articleId)) },
                         onLogin = { open(Route.Login) },
                     )
@@ -342,7 +354,9 @@ fun AppRoot(container: AppContainer) {
                         scrollToTopTick = scrollToTopTicks[1],
                         onScrollToTopFinished = { searchAutoScrollingToTop = false },
                         onSubmitSearch = ::submitSearch,
-                        onOpenWork = { kind, id -> open(Route.Detail(kind, id)) },
+                        onOpenWork = { kind, id ->
+                            open(workOpenRoute(kind, id, container.settings.current.immersiveViewingMask))
+                        },
                         onOpenAuthor = { uid -> open(Route.Author(uid)) },
                         onLogin = { open(Route.Login) },
                     )
@@ -352,6 +366,7 @@ fun AppRoot(container: AppContainer) {
                         settings = container.settings,
                         api = container.api,
                         profileCache = container.selfProfileCache,
+                        coverCache = container.accountCoverCache,
                         scroll = profileScrollState,
                         staticBackdrop = staticBackdrop,
                         scrollToTopTick = scrollToTopTicks[2],
@@ -364,35 +379,37 @@ fun AppRoot(container: AppContainer) {
                         onOpenContentFilter = { open(Route.ContentFilter) },
                         onOpenProfileList = { uid, kind -> open(Route.ProfileList(uid, kind)) },
                         onOpenImagePreview = { url, tag -> open(Route.MediaPreview(url, tag)) },
+                        onRefreshCover = { container.refreshActiveAccountCover(forceDownload = true) },
                     )
                 }
             }
         }
 
-        when (page) {
-            0 -> HomeTopBar(
-                tabState = homeTabState,
-                backdrop = bodyBackdrop,
-                staticBackdrop = staticBackdrop,
-                statusTop = statusTop,
-                leftHanded = settingsState.leftHanded,
-                settings = container.settings,
-            )
-
-            1 -> SearchTopBar(
-                tabState = searchTabState,
-                hasSearchHistory = settingsState.searchHistory.isNotEmpty(),
-                backdrop = bodyBackdrop,
-                staticBackdrop = staticBackdrop,
-                statusTop = statusTop,
-                onSubmit = ::submitSearch,
-            )
-
-            else -> ProfileTopBar(
-                scroll = profileScrollState,
-                backdrop = bodyBackdrop,
-                statusTop = statusTop,
-            )
+        val away = avoidance?.displaced == true
+        Box(Modifier.placeChrome(top = true)) {
+            when (page) {
+                0 -> HomeTopBar(
+                    tabState = homeTabState,
+                    backdrop = bodyBackdrop,
+                    staticBackdrop = staticBackdrop,
+                    statusTop = statusTop,
+                    leftHanded = settingsState.leftHanded,
+                    settings = container.settings,
+                )
+                1 -> SearchTopBar(
+                    tabState = searchTabState,
+                    hasSearchHistory = settingsState.searchHistory.isNotEmpty(),
+                    backdrop = bodyBackdrop,
+                    staticBackdrop = staticBackdrop,
+                    statusTop = statusTop,
+                    onSubmit = ::submitSearch,
+                )
+                else -> ProfileTopBar(
+                    scroll = profileScrollState,
+                    backdrop = bodyBackdrop,
+                    statusTop = statusTop,
+                )
+            }
         }
 
         val isLandscapeSplit = rememberIsLandscapeSplit()
@@ -430,12 +447,19 @@ fun AppRoot(container: AppContainer) {
                     .padding(bottom = 8.dp),
             ) {
                 NavigationBar(
+                    modifier = Modifier.placeChrome(top = false),
                     backdrop = bodyBackdrop,
                     items = items,
                     selectedIndex = page,
+                    hapticFeedbackEnabled = settingsState.touchHaptics,
                     leftAction = if (settingsState.leftHanded) scrollTopAction else null,
                     rightAction = if (!settingsState.leftHanded) scrollTopAction else null,
-                    onSelection = { page = it },
+                    onSelection = { index ->
+                        if (away) return@NavigationBar
+                        if (page != index) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        val navigation = (context as? moe.huiguang.pixiv.HikariActivity)?.artworkMotion
+                        if (navigation == null) page = index else navigation.selectTab { page = index }
+                    },
                 )
                 // Layout-only bounds tracker aligned over the center capsule (no pointerInput)
                 // so neither left/right side margins nor NavigationBar itself are intercepted.
@@ -457,8 +481,16 @@ fun AppRoot(container: AppContainer) {
                             Modifier
                                 .width(menuWidth)
                                 .height(56.dp)
+                                .motionBar(top = false, role = BarRole.Capsule)
                                 .onGloballyPositioned { navCapsuleCoords = it },
                         )
+                        if (scrollTopAction?.visible == true) {
+                            Box(
+                                Modifier.align(if (settingsState.leftHanded) Alignment.CenterStart else Alignment.CenterEnd)
+                                    .width(56.dp).height(56.dp)
+                                    .motionBar(top = false, role = BarRole.Capsule),
+                            )
+                        }
                     }
                 }
             }

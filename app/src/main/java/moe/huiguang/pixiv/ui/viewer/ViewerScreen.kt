@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.viewer
 
 import android.app.Activity
@@ -22,7 +27,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -82,6 +86,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -124,11 +129,12 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiPresets
 import com.itos.coui.theme.CouiTheme
-import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
 import com.itos.coui.topappbar.TopAppBarSurface
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.data.media.DownloadManager
 import moe.huiguang.pixiv.data.media.DownloadPageTarget
@@ -141,7 +147,9 @@ import moe.huiguang.pixiv.data.model.IllustPage
 import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.net.isTimeoutThrowable
+import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
+import moe.huiguang.pixiv.design.components.resolveDetailImageUrl
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.FloatingArcLoadingSpinner
 import moe.huiguang.pixiv.design.components.computeArcSpinnerAngles
@@ -151,6 +159,7 @@ import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
+import moe.huiguang.pixiv.nav.rememberDetailPreview
 import moe.huiguang.pixiv.ui.common.openExternalUrl
 import moe.huiguang.pixiv.ui.detail.ArtworkCache
 import kotlin.math.abs
@@ -186,9 +195,13 @@ fun ViewerScreen(
     downloads: ImageDownloader,
     downloadManager: DownloadManager? = null,
     settings: SettingsStore? = null,
+    immersive: Boolean = false,
+    workKind: String = "illust",
+    onOpenDetail: ((resolvedKind: String) -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val resources = LocalResources.current
+    val coverPreview = rememberDetailPreview()
     val cached = remember(workId) { cache.get(workId) }
     var detail by remember(workId) { mutableStateOf(cached?.detail) }
     var pages by remember(workId) { mutableStateOf(cached?.pages ?: emptyList()) }
@@ -302,6 +315,14 @@ fun ViewerScreen(
         detail = detail,
         settings = settings,
         shareText = shareText,
+        coverPreview = coverPreview,
+        showDetailButton = immersive,
+        onOpenDetail = onOpenDetail?.let { openDetail ->
+            {
+                val resolvedKind = detail?.let { if (it.illustType == 1) "manga" else "illust" } ?: workKind
+                openDetail(resolvedKind)
+            }
+        },
         onBack = onBack,
     )
 }
@@ -325,6 +346,9 @@ fun ImageViewerContent(
     error: String? = null,
     onRetry: (() -> Unit)? = null,
     shareText: String? = null,
+    coverPreview: Painter? = null,
+    showDetailButton: Boolean = false,
+    onOpenDetail: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -332,7 +356,6 @@ fun ImageViewerContent(
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val density = LocalDensity.current
-    val haptics = LocalHapticFeedback.current
     val dark = CouiTheme.isDark
     val accent = CouiTheme.colorScheme.controlAccent
     val canvasBg = if (dark) Color.Black else Color.White
@@ -389,11 +412,19 @@ fun ImageViewerContent(
 
     var focusedSinglePage by rememberSaveable(workId) { mutableStateOf<Int?>(null) }
     val localPageUris = offlineRecord?.localPageUris.orEmpty()
-    val effectivePages = remember(pages, localPageUris) {
-        if (localPageUris.isEmpty()) pages
-        else pages.mapIndexed { idx, p ->
+    // Keep downloads on the source pages. Display and adjacent prefetch share one quality policy.
+    val quality = settingsState?.viewerQuality ?: ImageQuality.ORIGINAL
+    val effectivePages = remember(pages, localPageUris, quality) {
+        pages.mapIndexed { idx, page ->
             val local = localPageUris[idx]
-            if (local != null) p.copy(originalUrl = local, regularUrl = local, smallUrl = local) else p
+            when {
+                local != null -> page.copy(originalUrl = local, regularUrl = local, smallUrl = local)
+                quality == ImageQuality.ORIGINAL -> page
+                else -> {
+                    val url = resolveDetailImageUrl(page.smallUrl, page.regularUrl, page.originalUrl, quality)
+                    page.copy(originalUrl = url, regularUrl = url)
+                }
+            }
         }
     }
     val activeSinglePage = focusedSinglePage?.takeIf { it in effectivePages.indices }
@@ -401,6 +432,12 @@ fun ImageViewerContent(
         activeSinglePage != null -> activeSinglePage
         pages.size > 1 && vertical -> verticalIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
         else -> pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+    }
+    val pageHost = remember(context) { context.findActivity() as? moe.huiguang.pixiv.nav.PageActivity }
+    if (currentPage in pages.indices) {
+        val settled = activeSinglePage != null ||
+            (if (vertical) !listState.isScrollInProgress else !pagerState.isScrollInProgress)
+        SideEffect { pageHost?.reportViewerPage(workId, currentPage, settled) }
     }
 
     LaunchedEffect(currentPage, pages.size, activeSinglePage) {
@@ -483,7 +520,6 @@ fun ImageViewerContent(
         val page = currentPage
         val nextVertical = !vertical
         zoomed = false
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         if (settings != null) {
             settings.setViewerVertical(nextVertical)
         } else {
@@ -496,7 +532,6 @@ fun ImageViewerContent(
 
     fun saveCurrent() {
         val page = pages.getOrNull(currentPage) ?: return
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         if (downloadManager != null) {
             val typeLabel = resources.getString(
                 when (detail?.illustType ?: 0) {
@@ -544,7 +579,6 @@ fun ImageViewerContent(
 
     fun saveAll() {
         if (pages.isEmpty()) return
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         if (downloadManager != null) {
             val typeLabel = resources.getString(
                 when (detail?.illustType ?: 0) {
@@ -638,11 +672,20 @@ fun ImageViewerContent(
             )
 
             if (!offlineChecked || (effectivePages.isEmpty() && loading)) {
-                ViewerLoadingSpinner(
-                    backdrop = staticBackdrop,
-                    dark = dark,
-                    modifier = Modifier.align(Alignment.Center),
-                )
+                if (coverPreview != null) {
+                    Image(
+                        painter = coverPreview,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    ViewerLoadingSpinner(
+                        backdrop = staticBackdrop,
+                        dark = dark,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
             } else if (effectivePages.isEmpty() && error != null && onRetry != null) {
                 RetryErrorState(
                     error = error,
@@ -650,11 +693,20 @@ fun ImageViewerContent(
                     backdrop = staticBackdrop,
                 )
             } else if (effectivePages.isEmpty()) {
-                ViewerLoadingSpinner(
-                    backdrop = staticBackdrop,
-                    dark = dark,
-                    modifier = Modifier.align(Alignment.Center),
-                )
+                if (coverPreview != null) {
+                    Image(
+                        painter = coverPreview,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    ViewerLoadingSpinner(
+                        backdrop = staticBackdrop,
+                        dark = dark,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
             } else if (activeSinglePage != null) {
                 ZoomableImage(
                     page = effectivePages[activeSinglePage],
@@ -663,6 +715,7 @@ fun ImageViewerContent(
                     onZoomChanged = { zoomed = it },
                     onToggleChrome = { showChrome = !showChrome },
                     onIntrinsicSize = { size -> decodedSizes[activeSinglePage] = size },
+                    fallbackPainter = if (activeSinglePage == 0) coverPreview else null,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else if (effectivePages.size == 1) {
@@ -673,6 +726,7 @@ fun ImageViewerContent(
                     onZoomChanged = { zoomed = it },
                     onToggleChrome = { showChrome = !showChrome },
                     onIntrinsicSize = { size -> decodedSizes[0] = size },
+                    fallbackPainter = coverPreview,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else if (vertical) {
@@ -693,6 +747,7 @@ fun ImageViewerContent(
                             page = effectivePages[index],
                             dark = dark,
                             decodedSize = decodedSizes[index],
+                            fallbackPainter = if (index == 0) coverPreview else null,
                             onOpenSinglePage = {
                                 zoomed = false
                                 focusedSinglePage = index
@@ -714,6 +769,7 @@ fun ImageViewerContent(
                         onZoomChanged = { zoomed = it },
                         onToggleChrome = { showChrome = !showChrome },
                         onIntrinsicSize = { size -> decodedSizes[index] = size },
+                        fallbackPainter = if (index == 0) coverPreview else null,
                     )
                 }
             }
@@ -780,6 +836,20 @@ fun ImageViewerContent(
                         }
                     }
                     Spacer(Modifier.weight(1f))
+                    if (showDetailButton && isNumericArtworkId && onOpenDetail != null) {
+                        CircleTopBarButton(
+                            icon = CouiIcons.Outlined.Info,
+                            contentDescription = stringResource(R.string.viewer_open_detail),
+                            onClick = onOpenDetail,
+                            backdrop = backdrop,
+                            dark = dark,
+                            blurRadius = 20f,
+                            whiteMaterial = !dark,
+                            toolbarMaterial = dark,
+                            iconTint = inkColor,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
                     CircleTopBarButton(
                         icon = if (currentPageDownloaded) LucideThin.Check else LucideThin.Download,
                         contentDescription = stringResource(
@@ -891,7 +961,7 @@ fun ImageViewerContent(
                                 offset = DpOffset(0.dp, 8.dp),
                                 style = CouiMenuDefaults.style(dark = dark),
                                 items = menuItems,
-                                onItemClick = { item ->
+                                onItemClick = touchSelection { item ->
                                     menuExpanded = false
                                     when (item.value) {
                                         0 -> saveCurrent()
@@ -973,8 +1043,7 @@ fun ImageViewerContent(
                                     if (selected) Modifier.border(2.dp, accent, ThumbnailShape)
                                     else Modifier,
                                 )
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                .softClickable(haptic = HapticFeedbackType.SegmentTick) {
                                     jumpToPage(index)
                                 },
                         ) {
@@ -1003,7 +1072,9 @@ private fun SeamlessPage(
     decodedSize: IntSize?,
     onOpenSinglePage: () -> Unit,
     onIntrinsicSize: (IntSize) -> Unit,
+    fallbackPainter: Painter? = null,
 ) {
+    val feedback = LocalHapticFeedback.current
     val effectiveSize = decodedSize ?: IntSize(page.width, page.height)
     val ratio = if (effectiveSize.width > 0 && effectiveSize.height > 0) {
         (effectiveSize.width.toFloat() / effectiveSize.height.toFloat()).coerceIn(0.18f, 3.5f)
@@ -1016,11 +1087,15 @@ private fun SeamlessPage(
         originalUrl = page.originalUrl,
         darkPlaceholder = dark,
         onIntrinsicSize = onIntrinsicSize,
+        fallbackPainter = fallbackPainter,
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(ratio)
             .pointerInput(page.originalUrl) {
-                detectTapGestures(onTap = { onOpenSinglePage() })
+                detectTapGestures(onTap = {
+                    feedback.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                    onOpenSinglePage()
+                })
             },
     )
 }
@@ -1033,8 +1108,10 @@ private fun ZoomableImage(
     onZoomChanged: (Boolean) -> Unit,
     onToggleChrome: () -> Unit,
     onIntrinsicSize: (IntSize) -> Unit,
+    fallbackPainter: Painter? = null,
     modifier: Modifier = Modifier,
 ) {
+    val feedback = LocalHapticFeedback.current
     var targetScale by remember(page.originalUrl) { mutableFloatStateOf(1f) }
     var targetOffset by remember(page.originalUrl) { mutableStateOf(Offset.Zero) }
     var gestureActive by remember(page.originalUrl) { mutableStateOf(false) }
@@ -1136,8 +1213,12 @@ private fun ZoomableImage(
             }
             .pointerInput(page.originalUrl) {
                 detectTapGestures(
-                    onTap = { latestToggleChrome() },
+                    onTap = {
+                        feedback.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                        latestToggleChrome()
+                    },
                     onDoubleTap = { tapPos ->
+                        feedback.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                         gestureActive = false
                         val nextScale = nextDoubleTapZoomScale(targetScale)
                         if (nextScale <= MICRO_ZOOM_RESET_THRESHOLD) {
@@ -1163,6 +1244,7 @@ private fun ZoomableImage(
             previewUrl = page.regularUrl,
             originalUrl = page.originalUrl,
             darkPlaceholder = dark,
+            fallbackPainter = fallbackPainter,
             onIntrinsicSize = { size ->
                 if (intrinsicImageSize.width <= 0 || intrinsicImageSize.height <= 0) {
                     intrinsicImageSize = size
@@ -1188,6 +1270,7 @@ private fun ViewerImage(
     originalUrl: String,
     darkPlaceholder: Boolean,
     onIntrinsicSize: (IntSize) -> Unit,
+    fallbackPainter: Painter? = null,
     modifier: Modifier = Modifier,
     imageModifier: Modifier = Modifier.fillMaxSize(),
 ) {
@@ -1235,6 +1318,15 @@ private fun ViewerImage(
                 .then(imageModifier),
             contentAlignment = Alignment.Center,
         ) {
+            if (!isSuccess && !isError && fallbackPainter != null) {
+                Image(
+                    painter = fallbackPainter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
             if (!isSuccess && !isError && previewUrl.isNotBlank() && previewUrl != originalUrl) {
                 val previewRequest = remember(context, previewUrl) {
                     ImageRequest.Builder(context)

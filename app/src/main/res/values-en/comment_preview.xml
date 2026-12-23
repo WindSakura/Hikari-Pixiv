@@ -1,0 +1,14 @@
+<resources>
+    <string name="preview_title">Comments</string>
+    <string name="preview_latest">Latest comment</string>
+    <string name="preview_latest_count">Latest comment (%1$d)</string>
+    <string name="preview_empty">No comments yet. Be the first!</string>
+    <string name="preview_unavailable">Comment preview unavailable</string>
+    <string name="preview_comments_disabled">Comments are turned off</string>
+    <string name="preview_write">Write the first comment…</string>
+    <string name="preview_view">View all comments</string>
+    <plurals name="preview_view_count">
+        <item quantity="one">View %1$d comment</item>
+        <item quantity="other">View all %1$d comments</item>
+    </plurals>
+</resources>

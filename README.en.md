@@ -5,7 +5,7 @@
 # Hikari · 绘光
 
 **A Pure, Tactile Third-Party Pixiv Client for Android**  
-Built natively with Jetpack Compose & [COUI-Kit](https://github.com/ItosEO/COUI-Kit) (`17.0.1`) · Pure COUI visual language without Material 3
+Built natively with Jetpack Compose & [COUI-Kit](https://github.com/ItosEO/COUI-Kit) (`17.0.2-alpha2`) · Pure COUI visual language without Material 3
 
 <p>
   <a href="README.md">简体中文</a> ·
@@ -18,12 +18,13 @@ Built natively with Jetpack Compose & [COUI-Kit](https://github.com/ItosEO/COUI-
   <a href="https://github.com/silorny/Hikari-Pixiv/releases"><img src="https://img.shields.io/github/v/release/silorny/Hikari-Pixiv?style=flat-square&label=Release&color=007AFF" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-orange?style=flat-square" alt="MPL-2.0 License" /></a>
   <img src="https://img.shields.io/badge/Android-14%2B%20(API%2034%2B)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 14+" />
-  <img src="https://img.shields.io/badge/COUI--Kit-17.0.1-5E5CE6?style=flat-square" alt="COUI-Kit 17.0.1" />
+  <img src="https://img.shields.io/badge/COUI--Kit-17.0.2--alpha2-5E5CE6?style=flat-square" alt="COUI-Kit 17.0.2-alpha2" />
   <img src="https://img.shields.io/badge/Kotlin-2.4.20-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4.20" />
   <a href="https://github.com/silorny/Hikari-Pixiv"><img src="https://img.shields.io/github/stars/silorny/Hikari-Pixiv?style=flat-square" alt="GitHub Stars" /></a>
 </p>
 
 <p>
+  <a href="https://hikari-pixiv-site.pages.dev/"><strong>Visit the Hikari website</strong></a> ·
   <a href="https://github.com/silorny/Hikari-Pixiv/releases"><strong>Download APK</strong></a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#highlights">Highlights</a> ·
@@ -101,7 +102,7 @@ Built natively with Jetpack Compose & [COUI-Kit](https://github.com/ItosEO/COUI-
 
 | Area | Capabilities |
 | :--- | :--- |
-| **🎨 Pure COUI Aesthetics** | Built without Material 3, adhering strictly to the `COUI-Kit 17.0.1` design contract with System / Light / Dark appearance, an independent edge-glow toggle, and left-handed floating action bar adaptation. |
+| **🎨 Pure COUI Aesthetics** | Built without Material 3, adhering strictly to the `COUI-Kit 17.0.2-alpha2` design contract with System / Light / Dark appearance, an independent edge-glow toggle, and left-handed floating action bar adaptation. |
 | **🏠 Home Feed & Offline Cache** | Four-section feed (For You, Ranking, Following, Bookmarks) with horizontal Pixivision spotlights, curated tag fallback when signed out, per-account isolated `HomeFeedCache`, tiered image quality, and R-18 / R-18G / AI filters. |
 | **🔎 Tokenized Search & Deep Links** | Four-category search (Illust, Manga, Novel, Authors) with multi-tag bubble input and include/exclude (`-`) toggling, autocomplete, popularity sorting, bookmark-count (`100+`–`10000+`), AI, and date-range filters; supports text-selection "Open with Hikari" and Pixiv / Pixivision / `pixiv.me` link handling. |
 | **🖼️ Viewer & Download Manager** | Full-screen viewer with vertical continuous scroll and horizontal paging, multi-step double-tap and pinch zoom, plus full-screen avatar/banner previews; download queue supports live speed, pause/resume/retry, custom naming templates, auto-folder rules, concurrency control, and offline playback. |
@@ -114,7 +115,7 @@ Built natively with Jetpack Compose & [COUI-Kit](https://github.com/ItosEO/COUI-
 
 - **Requirements**: Android 14+ (`minSdk = 34`, `targetSdk = 37`)
 - **Application ID**: `moe.huiguang.pixiv`
-- **Current Version**: `0.3.3`
+- **Current Version**: `0.3.9`
 
 1. Download the signed `app-release.apk` from [GitHub Releases](https://github.com/silorny/Hikari-Pixiv/releases) and install it on your device.
 2. On first launch, review and accept the User Agreement & Privacy Notice to enable network access and optional background notification polling.
@@ -238,7 +239,7 @@ Hikari-Pixiv/
 - **Telegram Group**: [Join Chat](https://t.me/+PYSc-rhPaWs4Mjhl)
 - **Telegram Channel**: [@Hikari_Pixiv](https://t.me/Hikari_Pixiv)
 - **Discord Community**: [Join Server](https://discord.gg/KM2HwUMbNP)
-- **Credits**: UI built on [COUI-Kit](https://github.com/ItosEO/COUI-Kit) (`17.0.1` · MPL-2.0); powered by `Lucide Icons`, `Coil 3`, `OkHttp`, and `JetBrains Compose`.
+- **Credits**: UI built on [COUI-Kit](https://github.com/ItosEO/COUI-Kit) (`17.0.2-alpha2` · MPL-2.0); powered by `Lucide Icons`, `Coil 3`, `OkHttp`, and `JetBrains Compose`.
 
 ---
 

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.manga
 
 import androidx.compose.runtime.Composable
@@ -7,6 +12,7 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.media.DownloadManager
 import moe.huiguang.pixiv.data.media.ImageDownloader
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.repo.EngagementRepository
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.icons.LucideThin
@@ -31,11 +37,13 @@ fun MangaDetailScreen(
     settings: SettingsStore,
     onBack: () -> Unit,
     onOpenViewer: (Int) -> Unit,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?, commentsDisabled: Boolean) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
     onSearchTag: (String) -> Unit,
     onOpenAsNovel: (String) -> Unit,
+    translation: TranslationService? = null,
 ) {
     val controller = rememberArtworkDetailController(
         workId = workId,
@@ -51,11 +59,13 @@ fun MangaDetailScreen(
         api = api,
         onBack = onBack,
         onOpenViewer = onOpenViewer,
+        onOpenComments = onOpenComments,
         onOpenAuthor = onOpenAuthor,
         onOpenSeries = onOpenSeries,
         onOpenLinked = onOpenLinked,
         onSearchTag = onSearchTag,
         onOpenAsNovel = onOpenAsNovel,
+        translation = translation,
     )
 }
 
@@ -69,11 +79,13 @@ fun MangaDetailContent(
     api: PixivApi,
     onBack: () -> Unit,
     onOpenViewer: (Int) -> Unit,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?, commentsDisabled: Boolean) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
     onSearchTag: (String) -> Unit,
     onOpenAsNovel: (String) -> Unit,
+    translation: TranslationService? = null,
 ) {
     ArtworkDetailScaffold(
         controller = controller,
@@ -81,6 +93,7 @@ fun MangaDetailContent(
         api = api,
         onBack = onBack,
         onOpenViewer = onOpenViewer,
+        onOpenComments = onOpenComments,
         onOpenAuthor = onOpenAuthor,
         onOpenSeries = onOpenSeries,
         onOpenLinked = onOpenLinked,
@@ -96,5 +109,6 @@ fun MangaDetailContent(
                 if (multiPage) R.string.detail_action_read_manga else R.string.detail_action_view_image,
             )
         },
+        translation = translation,
     )
 }

@@ -1,5 +1,11 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv
 
+import moe.huiguang.pixiv.design.components.ProvideMotionPlacement
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.KeyEvent
@@ -39,6 +45,16 @@ internal val LocalVolumeKeyHandler = staticCompositionLocalOf<MutableState<((Key
  */
 abstract class HikariActivity : ComponentActivity() {
 
+    // Keep each bar legible until the theme reveal reaches its background.
+    internal var themeWaveStatusDark by mutableStateOf<Boolean?>(null)
+    internal var themeWaveNavigationDark by mutableStateOf<Boolean?>(null)
+
+    internal val artworkMotion by lazy { moe.huiguang.pixiv.nav.ArtworkWindowTransition() }
+    internal val motionBars by lazy { mutableMapOf<Any, moe.huiguang.pixiv.design.components.MotionBar>() }
+    internal val avoidance by lazy { moe.huiguang.pixiv.nav.MotionAvoidance() }
+    internal val motionEnabled get() = (application as App).container.settings.state.value.let {
+        it.welcomeAccepted && it.sharedViewEnabled
+    }
     private var configRevision by mutableIntStateOf(0)
     private val volumeKeyHandlerState = mutableStateOf<((KeyEvent) -> Boolean)?>(null)
 
@@ -81,25 +97,38 @@ abstract class HikariActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
             }
+            val statusDark = themeWaveStatusDark ?: dark
+            val navigationDark = themeWaveNavigationDark ?: dark
             SideEffect {
                 currentRevision
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !dark
-                    isAppearanceLightNavigationBars = !dark
+                    isAppearanceLightStatusBars = !statusDark
+                    isAppearanceLightNavigationBars = !navigationDark
                 }
             }
             HikariTheme(
                 darkTheme = dark,
                 contourGlow = state.contourGlow,
+                touchHaptics = state.touchHaptics,
             ) {
                 ProvideCouiMenuBackdrop(isolateContent = false) { windowSource ->
                     CompositionLocalProvider(LocalVolumeKeyHandler provides volumeKeyHandlerState) {
                         Box(Modifier.fillMaxSize().then(windowSource)) {
-                            Page()
+                            if (artworkMotion.supported) ProvideMotionPlacement(avoidance) { Page() } else Page()
                         }
                     }
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Some ROMs omit the back callback, including after activity recreation.
+        avoidance.currentKey()?.let { key ->
+            window.decorView.postDelayed({ avoidance.recoverMissingReturn(key) }, 160L)
+            // Keep ownership until a normal BACK end can report its duration.
+            window.decorView.postDelayed({ avoidance.finish(key) }, 1200L)
         }
     }
 

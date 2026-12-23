@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.model
 
 import org.json.JSONObject
@@ -32,15 +37,30 @@ data class SeriesNav(
  * Pixiv distinguishes "title & caption" (`s_tc`) from an exact tag match
  * (`s_tag`); both are plain GETs against the same endpoint.
  */
-enum class SearchMode(val sMode: String) {
-    KEYWORD("s_tc"),
-    TAG("s_tag"),
+enum class SearchMode(val sMode: String, val appTarget: String) {
+    KEYWORD("s_tc", "title_and_caption"),
+    TAG("s_tag", "partial_match_for_tags"),
+    EXACT("s_tag_full", "exact_match_for_tags"),
+    TITLE("s_tc", "title_and_caption"),
+    ALL("s_tag_tc", "keyword");
+
+    val tagScope get() = this == TAG || this == EXACT
+    val key get() = name.lowercase()
+    fun webTarget(novel: Boolean) = when {
+        novel && this == TAG -> "s_tag_only"
+        novel && this == ALL -> "s_tag"
+        else -> sMode
+    }
+
+    companion object {
+        fun fromKey(key: String) = entries.firstOrNull { it.key == key } ?: KEYWORD
+    }
 }
 
 /** One searched keyword or tag stored independently from work browsing history. */
 data class SearchHistoryEntry(
     val query: String,
-    /** `"keyword"` or `"tag"`. */
+    /** Stable [SearchMode.key]. */
     val mode: String = "keyword",
     val at: Long = 0L,
 )
@@ -302,14 +322,39 @@ enum class SearchDateRange {
     }
 }
 
+/** Remaining candidates from the same Web page. An empty list resumes at the next page. */
+data class BookmarkContinuation(
+    val candidates: List<SearchItem>,
+    val hasMorePages: Boolean,
+)
+
 /** Result of a single independent search stream page (artworks or novels). */
 data class SearchStreamPage(
     val items: List<SearchItem>,
-    /** True when upstream still has more pages regardless of client-side filtering. */
+    /** True when this stream still has candidates or upstream pages to check. */
     val hasMore: Boolean,
     val nextPage: Int,
     /** Raw item count returned by the endpoint before client-side category/rating/AI/bookmark filtering. */
     val rawCount: Int = items.size,
+    val bookmarkContinuation: BookmarkContinuation? = null,
+    /** Excludes works discarded solely because they belong to another tab. */
+    val filteredByConditions: Boolean = rawCount > items.size,
+)
+
+data class AuthorWorksWindow(
+    val items: List<SearchItem> = emptyList(),
+    val hasNewer: Boolean = false,
+    val hasOlder: Boolean = false,
+    val allIds: List<String> = emptyList(),
+    val illustIds: Set<String> = emptySet(),
+    val mangaIds: Set<String> = emptySet(),
+    val startIndex: Int = 0,
+    val endIndex: Int = 0,
+    val nextOlderUrl: String? = null,
+    val nextOlderOffset: Int = 0,
+    val nextOlderMangaUrl: String? = null,
+    val nextOlderMangaOffset: Int = 0,
+    val usesAppPaging: Boolean = false,
 )
 
 /** Autocomplete tag candidate returned by Pixiv search suggestions. */
@@ -318,6 +363,13 @@ data class TagSuggestion(
     val translatedName: String = "",
 )
 
+/** Classification of a Pixiv tag's Pixpedia encyclopedia entry. */
+enum class TagEncyclopediaKind {
+    NORMAL,
+    REDIRECT,
+    DISAMBIGUATION,
+}
+
 /** Aggregated metadata for a tag search query, extracted alongside page 1 results. */
 data class TagMetadata(
     val tag: String,
@@ -325,6 +377,17 @@ data class TagMetadata(
     val illustTotal: Int = 0,
     val novelTotal: Int = 0,
     val officialCoverUrl: String? = null,
+    val translatedName: String? = null,
+    val romaji: String? = null,
+    val pixpediaTag: String? = null,
+    val pixpediaAbstract: String? = null,
+    val pixpediaParentTag: String? = null,
+    val pixpediaRelatedTags: List<String> = emptyList(),
+    val pixpediaDisambiguationTags: List<String> = emptyList(),
+    val pixpediaKind: TagEncyclopediaKind = TagEncyclopediaKind.NORMAL,
+    val pixpediaRedirectTarget: String? = null,
+    val pixpediaUrl: String? = null,
+    val localizedNames: Map<String, String> = emptyMap(),
 ) {
     val totalWorks: Int get() = illustTotal + novelTotal
 }

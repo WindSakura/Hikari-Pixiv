@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.common
 
 import android.content.ClipData
@@ -6,7 +11,6 @@ import android.content.Context
 import android.content.res.Resources
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -21,7 +25,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -34,6 +37,7 @@ import com.itos.coui.text.Text
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.store.SettingsStore
+import moe.huiguang.pixiv.design.components.softClickable
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -103,7 +107,6 @@ fun WorkMetaHeader(
     val colors = CouiPageDefaults.themeColors()
     val context = LocalContext.current
     val resources = LocalResources.current
-    val haptics = LocalHapticFeedback.current
     val formattedDate = remember(createDate) { formatWorkDate(createDate) }
 
     Row(
@@ -122,8 +125,7 @@ fun WorkMetaHeader(
                 color = colors.summary,
                 modifier = Modifier
                     .clip(PidChipShape)
-                    .clickable {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    .softClickable(haptic = HapticFeedbackType.Confirm) {
                         val cm = context.getSystemService(ClipboardManager::class.java)
                         cm?.setPrimaryClip(ClipData.newPlainText("pid", id))
                         Toast.makeText(

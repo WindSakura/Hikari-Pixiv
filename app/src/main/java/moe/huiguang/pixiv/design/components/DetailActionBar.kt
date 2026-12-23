@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.design.components
 
 import android.graphics.BlendMode
@@ -769,6 +774,7 @@ private fun PairedActionBarShell(
 
     Box(
         modifier = modifier
+            .placeChrome(top = false)
             .fillMaxWidth()
             .windowInsetsPadding(
                 WindowInsets.tappableElement.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
@@ -1047,6 +1053,7 @@ private fun ActionFloatingNode(
                     scaleX = (motion.scaleX.value + press.scale.value - 1f) * scaleMult
                     scaleY = (motion.scaleY.value + press.scale.value - 1f) * scaleMult
                 }
+                .motionBar(top = false, role = BarRole.Capsule) { present }
                 .then(
                     if (interactive) {
                         Modifier

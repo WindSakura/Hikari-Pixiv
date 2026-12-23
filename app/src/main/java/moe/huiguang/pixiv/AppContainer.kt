@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv
 
 import android.content.Context
@@ -14,6 +19,7 @@ import coil3.request.crossfade
 import coil3.size.Precision
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +35,9 @@ import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.NovelBlocks
 import moe.huiguang.pixiv.data.net.PixivApi
 import moe.huiguang.pixiv.data.net.PixivOAuthClient
+import moe.huiguang.pixiv.data.net.TranslationService
+import moe.huiguang.pixiv.data.net.WebDavClient
+import moe.huiguang.pixiv.data.sync.WebDavSyncEngine
 import moe.huiguang.pixiv.data.repo.EngagementEvent
 import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
@@ -39,13 +48,17 @@ import moe.huiguang.pixiv.data.store.HomeFeedCache
 import moe.huiguang.pixiv.data.store.ReadingStore
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.data.store.SharedPreferencesStore
+import moe.huiguang.pixiv.data.store.TagNameEdits
 import java.util.concurrent.ConcurrentHashMap
+import moe.huiguang.pixiv.nav.PendingCover
 import moe.huiguang.pixiv.notifications.DownloadForegroundWorker
 import moe.huiguang.pixiv.notifications.HikariNotificationManager
 import moe.huiguang.pixiv.notifications.PixivNotificationPollWorker
+import moe.huiguang.pixiv.storage.StorageUsageInspector
 import moe.huiguang.pixiv.ui.bookmarks.BookmarksCache
 import moe.huiguang.pixiv.ui.detail.ArtworkCache
 import moe.huiguang.pixiv.ui.novel.NovelCache
+import moe.huiguang.pixiv.ui.profile.AccountCoverCache
 import moe.huiguang.pixiv.ui.profile.SelfProfileCache
 import moe.huiguang.pixiv.ui.search.SearchResultsCache
 
@@ -69,6 +82,11 @@ class AppContainer(context: Context) {
 
     val oauthClient: PixivOAuthClient = PixivOAuthClient()
     val api: PixivApi = PixivApi(debugLogging = BuildConfig.DEBUG, oauthClient = oauthClient)
+    val translation: TranslationService = TranslationService(
+        tagEdits = TagNameEdits(SharedPreferencesStore(app.getSharedPreferences("tag_name_edits", Context.MODE_PRIVATE))),
+        cacheFile = app.filesDir.resolve("translation_cache/entries.json"),
+        legacyCacheFile = app.cacheDir.resolve("translation_cache.json"),
+    )
     private val mainHandler = Handler(Looper.getMainLooper())
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -76,8 +94,7 @@ class AppContainer(context: Context) {
         client = api.client,
         downloadTreeUriProvider = { settings.current.downloadTreeUri },
     )
-    lateinit var downloadManager: DownloadManager
-        private set
+    val downloadManager: DownloadManager
 
     /** Keeps the last few search result pages so rotation never refetches them. */
     val searchCache: SearchResultsCache = SearchResultsCache()
@@ -87,15 +104,28 @@ class AppContainer(context: Context) {
 
     /** Recently opened works, so detail ↔ viewer transitions never refetch. */
     val artworkCache: ArtworkCache = ArtworkCache()
+    internal val pendingCover = PendingCover<MemoryCache.Key>()
 
     /** Cached profile card for the signed-in account. */
     val selfProfileCache: SelfProfileCache = SelfProfileCache()
+
+    /** Persistent on-device cache for signed-in accounts' header cover images. */
+    val accountCoverCache: AccountCoverCache = AccountCoverCache(app, api.client)
 
     /** Cached cloud bookmark feeds across navigation back/forth. */
     val bookmarksCache: BookmarksCache = BookmarksCache()
 
     /** On-device favourites fallback/cache. */
     val favorites: FavoriteStore = FavoriteStore(SharedPreferencesStore(mainPrefs))
+
+    val webDavClient: WebDavClient = WebDavClient()
+    val webDavSyncEngine: WebDavSyncEngine = WebDavSyncEngine(
+        client = webDavClient,
+        settings = settings,
+        reading = reading,
+        favorites = favorites,
+        onActiveAccountChanged = { withContext(Dispatchers.Main.immediate) { onAccountSessionChanged() } },
+    )
 
     /** Single write gateway for follow/bookmark actions with optimistic UI & rollback. */
     val engagement: EngagementRepository = EngagementRepository(
@@ -140,11 +170,36 @@ class AppContainer(context: Context) {
         imageLoader = imageLoader,
     )
 
+    val storageInspector: StorageUsageInspector = StorageUsageInspector(
+        context = app,
+        translationEntryCountProvider = { translation.cacheStats().entryCount },
+        homeFeedCacheBytesProvider = { homeFeedCache.estimatedSizeBytes() },
+        imageMemoryBytesProvider = { imageLoader.memoryCache?.size ?: 0L },
+        clearImageCaches = {
+            imageLoader.memoryCache?.clear()
+            imageLoader.diskCache?.clear()
+        },
+        clearTranslationCache = { translation.clearCache() },
+        clearFeedAndMemoryCaches = { clearFeedAndMemoryCaches() },
+        clearUpdatePackages = {
+            runCatching { app.cacheDir.resolve("updates").deleteRecursively() }
+        },
+    )
+
     init {
-        settings.onSessionInvalidated = { onAccountSessionChanged() }
+        settings.onSessionInvalidated = { invalidatedUid ->
+            if (!invalidatedUid.isNullOrBlank()) {
+                accountCoverCache.clear(invalidatedUid)
+            }
+            onAccountSessionChanged()
+            if (settings.current.accounts.isEmpty()) {
+                accountCoverCache.clearAll()
+                clearDeviceSessionCaches()
+            }
+        }
         val currentSession = settings.current.session
         val activeAccount = settings.current.activeAccount
-        if (currentSession != null && (settings.current.sessionUserName.isBlank() || activeAccount?.avatarUrl.isNullOrBlank())) {
+        if (currentSession != null && (settings.current.sessionUserName.isBlank() || activeAccount?.avatarUrl.isNullOrBlank() || activeAccount.backgroundUrl.isBlank())) {
             appScope.launch {
                 runCatching { api.user(currentSession.userId) }
                     .getOrNull()
@@ -153,7 +208,9 @@ class AppContainer(context: Context) {
                             userId = currentSession.userId,
                             name = profile.name,
                             avatarUrl = profile.avatarUrl,
+                            backgroundUrl = profile.backgroundUrl,
                         )
+                        accountCoverCache.syncIfNeeded(currentSession.userId, profile.backgroundUrl, forceRefresh = false)
                     }
             }
         }
@@ -299,15 +356,20 @@ class AppContainer(context: Context) {
         }
     }
 
-    /** Drops in-memory/disk caches but keeps session, settings, history and favourites. */
-    fun clearCaches() {
+    private fun clearFeedAndMemoryCaches() {
         api.clearSeriesCache()
         selfProfileCache.clear()
         bookmarksCache.clear()
+        pendingCover.clear()
         artworkCache.clear()
         novelCache.clear()
         searchCache.clear()
         homeFeedCache.clear()
+    }
+
+    /** Drops in-memory/disk caches but keeps session, settings, history and favourites. */
+    fun clearCaches() {
+        clearFeedAndMemoryCaches()
         imageLoader.memoryCache?.clear()
         imageLoader.diskCache?.clear()
         runCatching { app.cacheDir.resolve("updates").deleteRecursively() }
@@ -322,6 +384,7 @@ class AppContainer(context: Context) {
         api.clearPaginationCaches()
         selfProfileCache.clear()
         bookmarksCache.clear()
+        pendingCover.clear()
         artworkCache.clear()
         novelCache.clear()
         searchCache.clear()
@@ -330,19 +393,41 @@ class AppContainer(context: Context) {
         PixivNotificationPollWorker.syncSchedule(app, settings.current)
     }
 
+    /**
+     * Refreshes the active account's profile metadata and persistent cover image cache.
+     * Safe to invoke from cover tap or Account Management entry.
+     */
+    fun refreshActiveAccountCover(forceDownload: Boolean = true) {
+        val uid = settings.current.session?.userId ?: return
+        appScope.launch {
+            val loaded = runCatching { api.user(uid) }.getOrNull() ?: return@launch
+            val existingWorks = selfProfileCache.get(uid)?.worksCount ?: 0
+            selfProfileCache.put(uid, SelfProfileCache.Entry(loaded, existingWorks))
+            settings.updateAccountProfile(
+                userId = uid,
+                name = loaded.name,
+                avatarUrl = loaded.avatarUrl,
+                backgroundUrl = loaded.backgroundUrl,
+            )
+            accountCoverCache.syncIfNeeded(uid, loaded.backgroundUrl, forceRefresh = forceDownload)
+        }
+    }
+
     /** Switches active account to [userId] and resets all account-scoped caches. */
     fun switchAccount(userId: String): Boolean {
         if (!settings.switchAccount(userId)) return false
         onAccountSessionChanged()
         val active = settings.current.activeAccount
-        if (active != null && (active.name.isBlank() || active.avatarUrl.isBlank())) {
+        if (active != null && (active.name.isBlank() || active.avatarUrl.isBlank() || active.backgroundUrl.isBlank())) {
             appScope.launch {
                 runCatching { api.user(userId) }.getOrNull()?.let { profile ->
                     settings.updateAccountProfile(
                         userId = userId,
                         name = profile.name,
                         avatarUrl = profile.avatarUrl,
+                        backgroundUrl = profile.backgroundUrl,
                     )
+                    accountCoverCache.syncIfNeeded(userId, profile.backgroundUrl, forceRefresh = false)
                 }
             }
         }
@@ -353,6 +438,7 @@ class AppContainer(context: Context) {
     fun removeAccount(userId: String): Boolean {
         val wasActive = settings.current.session?.userId == userId
         if (!settings.removeAccount(userId)) return false
+        accountCoverCache.clear(userId)
         if (wasActive) {
             onAccountSessionChanged()
         }
@@ -372,7 +458,9 @@ class AppContainer(context: Context) {
         api.clearSeriesCache()
         api.clearPaginationCaches()
         selfProfileCache.clear()
+        accountCoverCache.clearAll()
         bookmarksCache.clear()
+        pendingCover.clear()
         artworkCache.clear()
         novelCache.clear()
         searchCache.clear()

@@ -5,7 +5,7 @@
 # 絵光 · Hikari
 
 **ピュアで心地よい非公式 Pixiv Android クライアント**  
-ネイティブ Jetpack Compose ＋ [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`17.0.1`）で構築 · Material 3 非依存の純粋な COUI デザイン
+ネイティブ Jetpack Compose ＋ [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`17.0.2-alpha2`）で構築 · Material 3 非依存の純粋な COUI デザイン
 
 <p>
   <a href="README.md">简体中文</a> ·
@@ -18,12 +18,13 @@
   <a href="https://github.com/silorny/Hikari-Pixiv/releases"><img src="https://img.shields.io/github/v/release/silorny/Hikari-Pixiv?style=flat-square&label=Release&color=007AFF" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-orange?style=flat-square" alt="MPL-2.0 License" /></a>
   <img src="https://img.shields.io/badge/Android-14%2B%20(API%2034%2B)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 14+" />
-  <img src="https://img.shields.io/badge/COUI--Kit-17.0.1-5E5CE6?style=flat-square" alt="COUI-Kit 17.0.1" />
+  <img src="https://img.shields.io/badge/COUI--Kit-17.0.2--alpha2-5E5CE6?style=flat-square" alt="COUI-Kit 17.0.2-alpha2" />
   <img src="https://img.shields.io/badge/Kotlin-2.4.20-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4.20" />
   <a href="https://github.com/silorny/Hikari-Pixiv"><img src="https://img.shields.io/github/stars/silorny/Hikari-Pixiv?style=flat-square" alt="GitHub Stars" /></a>
 </p>
 
 <p>
+  <a href="https://hikari-pixiv-site.pages.dev/"><strong>Hikari 公式サイト</strong></a> ·
   <a href="https://github.com/silorny/Hikari-Pixiv/releases"><strong>APK をダウンロード</strong></a> ·
   <a href="#スクリーンショット">スクリーンショット</a> ·
   <a href="#主な特徴">主な特徴</a> ·
@@ -101,7 +102,7 @@
 
 | カテゴリ | 機能概要 |
 | :--- | :--- |
-| **🎨 純粋な COUI デザイン** | Material 3 に依存せず `COUI-Kit 17.0.1` の視覚・モーション設計に完全準拠。ライト/ダーク切替、エッジグロウ効果の独立スイッチ、左利き向けフローティングバー配置に対応。 |
+| **🎨 純粋な COUI デザイン** | Material 3 に依存せず `COUI-Kit 17.0.2-alpha2` の視覚・モーション設計に完全準拠。ライト/ダーク切替、エッジグロウ効果の独立スイッチ、左利き向けフローティングバー配置に対応。 |
 | **🏠 ホームとオフラインキャッシュ** | おすすめ・ランキング・フォロー新着・ブックマークの4セクションに加え Pixivision 特集を統合。未ログイン時のタグ補完、アカウント別のローカルキャッシュ（`HomeFeedCache`）、画質設定、R-18 / R-18G / AI フィルターを搭載。 |
 | **🔎 多タグ検索と外部リンク連携** | イラスト・マンガ・小説・作者の4タブ検索、タグバブル入力と除外（`-`）切替、サジェスト、人気順、ブックマーク数（`100+`〜`10000+`）・AI・期間フィルターに対応。テキスト選択「絵光で開く」や Pixiv / Pixivision / `pixiv.me` リンクを直接ハンドリング。 |
 | **🖼️ ビューアとダウンロード管理** | 全画面ビューアでの縦スクロール/横ページ切替、ダブルタップ多段階ズーム・ピンチズーム、アイコン/背景の全画面プレビューに対応。ダウンロード機能ではリアルタイム速度・一時停止/再開・カスタム命名・自動フォルダ分類・同時実行数制御、オフライン閲覧をサポート。 |
@@ -114,7 +115,7 @@
 
 - **動作環境**：Android 14 以上（`minSdk = 34`、`targetSdk = 37`）
 - **パッケージ名**：`moe.huiguang.pixiv`
-- **現行バージョン**：`0.3.3`
+- **現行バージョン**：`0.3.9`
 
 1. [GitHub Releases](https://github.com/silorny/Hikari-Pixiv/releases) から最新の署名済み `app-release.apk` をダウンロードしてインストールします。
 2. 初回起動時に利用規約およびプライバシーポリシーへ同意すると、通信機能とバックグラウンド通知ポーリングが有効になります。
@@ -238,7 +239,7 @@ Hikari-Pixiv/
 - **Telegram グループ**：[グループに参加](https://t.me/+PYSc-rhPaWs4Mjhl)
 - **Telegram チャンネル**：[@Hikari_Pixiv](https://t.me/Hikari_Pixiv)
 - **Discord サーバー**：[コミュニティに参加](https://discord.gg/KM2HwUMbNP)
-- **謝辞**：UI フレームワークは [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`17.0.1` · MPL-2.0）をベースに構築し、`Lucide Icons`、`Coil 3`、`OkHttp`、`JetBrains Compose` を利用しています。
+- **謝辞**：UI フレームワークは [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（`17.0.2-alpha2` · MPL-2.0）をベースに構築し、`Lucide Icons`、`Coil 3`、`OkHttp`、`JetBrains Compose` を利用しています。
 
 ---
 

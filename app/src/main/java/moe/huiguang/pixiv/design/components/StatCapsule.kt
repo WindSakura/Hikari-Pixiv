@@ -1,6 +1,13 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.design.components
 
+import android.graphics.BlendMode
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -23,6 +31,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.backdrop.CouiBackdrop
+import com.itos.coui.effect.SpotlightPreset
+import com.itos.coui.effect.couiNavigationFeedback
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.text.CouiTextKind
@@ -53,6 +63,7 @@ fun StatCapsule(
 ) {
     if (stats.isEmpty()) return
     val colors = CouiPageDefaults.themeColors()
+    val hasAction = stats.any { it.onClick != null }
     GlowSurface(
         backdrop = backdrop,
         dark = dark,
@@ -61,7 +72,11 @@ fun StatCapsule(
             .height(height),
         shape = CouiCapsuleShape,
         cornerWeight = 1f,
-        interactive = false,
+        preset = SpotlightPreset.OpaqueSmall2,
+        spotlightBlendMode = if (!dark && hasAction) BlendMode.EXCLUSION else null,
+        spotlightIntensity = if (!dark && hasAction) 0.08f else null,
+        interactive = hasAction,
+        cancelSpotlightOnScroll = true,
         foregroundComposition = true,
         whiteMaterial = true,
         staticSurface = true,
@@ -71,12 +86,26 @@ fun StatCapsule(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             stats.forEach { stat ->
+                val action = stat.onClick
+                val interaction = if (action != null) {
+                    val source = remember { MutableInteractionSource() }
+                    Modifier
+                        .couiNavigationFeedback(dark, source)
+                        .clickable(
+                            source,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = touchAction(action = action),
+                        )
+                } else {
+                    Modifier
+                }
                 Column(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(CouiCapsuleShape)
-                        .then(if (stat.onClick != null) Modifier.clickable(role = Role.Button, onClick = stat.onClick) else Modifier)
+                        .then(interaction)
                         .padding(horizontal = 6.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,

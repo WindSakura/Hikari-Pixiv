@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.design.components
 
 import android.graphics.BlendMode
@@ -40,6 +45,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -103,6 +109,8 @@ fun GlowSurface(
     shape: Shape = CouiCapsuleShape,
     cornerWeight: Float = 1f,
     preset: SpotlightPreset = SpotlightPreset.OpaqueSmall2,
+    spotlightBlendMode: BlendMode? = null,
+    spotlightIntensity: Float? = null,
     search: Boolean = false,
     /** Pixel radius for the sampled backdrop; 0 keeps the preset (top-bar) blur. */
     blurRadius: Float = 0f,
@@ -124,6 +132,7 @@ fun GlowSurface(
     cancelSpotlightOnScroll: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    haptic: HapticFeedbackType = HapticFeedbackType.VirtualKey,
     foregroundComposition: Boolean = true,
     /** Set true when [backdrop] is a flat uniform background colour so the chrome base caches cleanly once. */
     staticSurface: Boolean = false,
@@ -235,6 +244,8 @@ fun GlowSurface(
         interactive = interactive,
         preset = preset,
         dark = dark,
+        intensity = spotlightIntensity,
+        blendMode = spotlightBlendMode,
         cancelOnConsumedMove = cancelSpotlightOnScroll,
     )
     val feedback = if (colored != null) {
@@ -271,7 +282,7 @@ fun GlowSurface(
     val clickModifier = glowClickModifier(
         interactive = interactive,
         interaction = interaction,
-        onClick = onClick,
+        onClick = onClick?.let { touchAction(haptic, it) },
         onLongClick = onLongClick,
     )
 

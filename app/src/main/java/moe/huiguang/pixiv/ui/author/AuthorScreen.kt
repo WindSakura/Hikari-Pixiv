@@ -1,5 +1,11 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.author
 
+import moe.huiguang.pixiv.design.components.movingHeader
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
@@ -104,6 +110,7 @@ import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.repo.EngagementEvent
 import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
@@ -111,6 +118,7 @@ import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.computeAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
@@ -156,6 +164,7 @@ fun AuthorScreen(
     onOpenImagePreview: (String, String) -> Unit = { _, _ -> },
     settings: SettingsStore,
     onLogin: () -> Unit = {},
+    translation: TranslationService? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val dark = CouiTheme.isDark
@@ -423,6 +432,8 @@ fun AuthorScreen(
                                 linkDialogVisible = true
                             },
                             onOpenImagePreview = onOpenImagePreview,
+                            translation = translation,
+                            translationConfig = settingsState.translationConfig,
                         )
                     }
                     HorizontalPager(
@@ -535,6 +546,8 @@ fun AuthorScreen(
                                             linkDialogVisible = true
                                         },
                                         onOpenImagePreview = onOpenImagePreview,
+                                        translation = translation,
+                                        translationConfig = settingsState.translationConfig,
                                     )
                                 }
                                 Text(
@@ -946,7 +959,7 @@ private fun AuthorTopBar(
         )
     }
     TopAppBarSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.movingHeader().fillMaxWidth(),
         backdrop = backdrop,
         fadeHeight = 72.dp,
         bottomExtension = 8.dp,
@@ -1052,7 +1065,7 @@ private fun AuthorTopBar(
                         CouiMenuItem(value = 4, text = stringResource(R.string.detail_copy_link)),
                         CouiMenuItem(value = 5, text = stringResource(R.string.detail_action_share)),
                     ),
-                    onItemClick = { item ->
+                    onItemClick = touchSelection { item ->
                         menuExpanded = false
                         when (item.value) {
                             in 0..2 -> onSelectFilter(item.value)

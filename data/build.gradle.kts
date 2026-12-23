@@ -21,6 +21,6 @@ dependencies {
     implementation(libs.okhttp)
 
     testImplementation(libs.junit)
-    testImplementation(libs.org.json)
+    testImplementation(libs.android.json)
     testImplementation(libs.kotlinx.coroutines.android)
 }

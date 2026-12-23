@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.dev
 
 import android.content.Context
@@ -67,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
@@ -85,8 +91,13 @@ import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.itos.coui.topappbar.TopAppBarSurface
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.data.media.DiscoveredExternalFile
+import moe.huiguang.pixiv.data.media.DownloadHistoryRecord
+import moe.huiguang.pixiv.data.media.DownloadSyncReport
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
@@ -119,6 +130,9 @@ import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.author.ProfileHeader
+import moe.huiguang.pixiv.ui.comments.CommentsEntry
+import moe.huiguang.pixiv.ui.comments.CommentsView
+import moe.huiguang.pixiv.ui.comments.CommentsViewModel
 import moe.huiguang.pixiv.ui.common.IntroCard
 import moe.huiguang.pixiv.ui.common.smoothScrollListToTop
 import moe.huiguang.pixiv.ui.common.smoothScrollStaggeredGridToTop
@@ -126,13 +140,14 @@ import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.WelcomeConsentDialog
 import moe.huiguang.pixiv.ui.common.WorkMetaHeader
 import moe.huiguang.pixiv.ui.common.workMeta
+import moe.huiguang.pixiv.ui.download.DownloadHistoryContent
 
 private fun showOfflinePreviewToast(context: Context, message: String) {
     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }
 
 /**
- * Hosts any of the 11 developer-mode simulated screens completely offline,
+ * Hosts any of the 12 developer-mode simulated screens completely offline,
  * rendering procedural vector placeholders and localized mock copy.
  */
 @Composable
@@ -215,6 +230,15 @@ fun DevMockPageScreen(
             onOpenWork = { onOpenMockPage("detail") },
             onOpenAuthor = { onOpenMockPage("author") },
         )
+        "download_history" -> MockDownloadHistoryScreen(
+            appName = appName,
+            contentFilter = contentFilter,
+            listQuality = state.listQuality,
+            leftHanded = state.leftHanded,
+            bottomBarScrollToTop = state.bottomBarScrollToTop,
+            onBack = onBack,
+            onOpenDetail = { onOpenMockPage("detail") },
+        )
         "bookmarks" -> MockTabbedCollectionScreen(
             title = stringResource(R.string.bookmarks_title),
             tabLabels = listOf(
@@ -257,7 +281,14 @@ fun DevMockPageScreen(
             leftHanded = state.leftHanded,
             onBack = onBack,
             onOpenAuthor = { onOpenMockPage("author") },
+            onOpenComments = { onOpenMockPage("comments") },
             onSearchTag = { onOpenMockPage("tag") },
+            onOfflineNotice = { showOfflinePreviewToast(context, offlineHint) },
+        )
+        "comments" -> MockCommentsScreen(
+            appName = appName,
+            onBack = onBack,
+            onOpenAuthor = { onOpenMockPage("author") },
             onOfflineNotice = { showOfflinePreviewToast(context, offlineHint) },
         )
         "search_results" -> MockTabbedCollectionScreen(
@@ -1086,6 +1117,7 @@ private fun MockDetailScreen(
     leftHanded: Boolean,
     onBack: () -> Unit,
     onOpenAuthor: () -> Unit,
+    onOpenComments: () -> Unit,
     onSearchTag: () -> Unit,
     onOfflineNotice: () -> Unit,
 ) {
@@ -1101,6 +1133,7 @@ private fun MockDetailScreen(
     val scope = rememberCoroutineScope()
 
     val (detail, pages) = remember(resources, appName, works) { buildMockDetail(resources, appName, works) }
+    val commentPreview = remember(appName) { MockCommentSession(appName).preview() }
     val gridState = rememberLazyStaggeredGridState()
     val density = LocalDensity.current
     val columns = rememberAdaptiveGridColumns()
@@ -1275,6 +1308,13 @@ private fun MockDetailScreen(
                             }
                         }
                     }
+                }
+                item(span = StaggeredGridItemSpan.FullLine, key = "mock-detail-comments") {
+                    CommentsEntry(
+                        preview = commentPreview,
+                        onOpenComments = { _, _ -> onOpenComments() },
+                        workId = MOCK_UID,
+                    )
                 }
                 item(span = StaggeredGridItemSpan.FullLine, key = "mock-detail-rel-hdr") {
                     Text(
@@ -1541,4 +1581,300 @@ private fun MockTabbedCollectionScreen(
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
+}
+
+@Composable
+private fun MockCommentsScreen(
+    appName: String,
+    onBack: () -> Unit,
+    onOpenAuthor: () -> Unit,
+    onOfflineNotice: () -> Unit,
+) {
+    val vm: CommentsViewModel = viewModel(key = "dev-mock-comments-$appName") {
+        val session = MockCommentSession(appName)
+        CommentsViewModel(
+            accounts = flowOf(MOCK_READER_UID),
+            fetch = { cursor, parent -> session.fetch(cursor, parent) },
+            fetchStamps = { session.stamps() },
+            fetchEmojis = { session.emojis() },
+            post = { text, parent, account, stampId -> session.post(text, parent, account, stampId) },
+            delete = { id, account -> session.delete(id, account) },
+        )
+    }
+    CommentsView(
+        vm = vm,
+        onBack = onBack,
+        onLogin = onOfflineNotice,
+        onOpenAuthor = { onOpenAuthor() },
+        authorId = MOCK_UID,
+    )
+}
+
+@Composable
+private fun MockDownloadHistoryScreen(
+    appName: String,
+    contentFilter: ContentFilter,
+    listQuality: ImageQuality,
+    leftHanded: Boolean,
+    bottomBarScrollToTop: Boolean,
+    onBack: () -> Unit,
+    onOpenDetail: () -> Unit,
+) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    val offlineHint = stringResource(R.string.dev_offline_hint)
+
+    var records by remember(appName) {
+        mutableStateOf(
+            listOf(
+                DownloadHistoryRecord(
+                    id = "mock_dl_verified_illust",
+                    workId = "10010001",
+                    kind = HistoryEntry.KIND_ILLUST,
+                    illustType = 0,
+                    title = "星屑の记忆（已校验插画）",
+                    userName = appName,
+                    userId = MOCK_UID,
+                    thumbUrl = LOCAL_APP_ICON_URI,
+                    completedCount = 1,
+                    totalCount = 1,
+                    status = DownloadHistoryRecord.STATUS_COMPLETED,
+                    savedUris = listOf("content://mock/verified_10010001_p0.jpg"),
+                    createdAt = 1_760_000_600_000L,
+                    integrityState = DownloadHistoryRecord.INTEGRITY_VERIFIED,
+                ),
+                DownloadHistoryRecord(
+                    id = "mock_dl_verified_manga",
+                    workId = "10010002",
+                    kind = HistoryEntry.KIND_ILLUST,
+                    illustType = 1,
+                    title = "夜光漫画合集（R-18 多页已校验）",
+                    userName = appName,
+                    userId = MOCK_UID,
+                    thumbUrl = LOCAL_APP_ICON_URI,
+                    xRestrict = 1,
+                    completedCount = 4,
+                    totalCount = 4,
+                    status = DownloadHistoryRecord.STATUS_COMPLETED,
+                    savedUris = listOf("content://mock/verified_10010002_p0.png"),
+                    createdAt = 1_760_000_500_000L,
+                    integrityState = DownloadHistoryRecord.INTEGRITY_VERIFIED,
+                ),
+                DownloadHistoryRecord(
+                    id = "mock_dl_verified_novel",
+                    workId = "10010003",
+                    kind = HistoryEntry.KIND_NOVEL,
+                    title = "黎明前的来信（已校验小说）",
+                    userName = appName,
+                    userId = MOCK_UID,
+                    thumbUrl = LOCAL_APP_ICON_URI,
+                    completedCount = 1,
+                    totalCount = 1,
+                    status = DownloadHistoryRecord.STATUS_COMPLETED,
+                    savedUris = listOf("content://mock/verified_10010003.txt"),
+                    createdAt = 1_760_000_400_000L,
+                    integrityState = DownloadHistoryRecord.INTEGRITY_VERIFIED,
+                ),
+                DownloadHistoryRecord(
+                    id = "mock_dl_tampered",
+                    workId = "10010004",
+                    kind = HistoryEntry.KIND_ILLUST,
+                    title = "点击预览篡改警告弹窗",
+                    userName = appName,
+                    userId = MOCK_UID,
+                    thumbUrl = LOCAL_APP_ICON_URI,
+                    completedCount = 1,
+                    totalCount = 1,
+                    status = DownloadHistoryRecord.STATUS_COMPLETED,
+                    savedUris = listOf("content://mock/tampered_10010004_p0.jpg"),
+                    createdAt = 1_760_000_300_000L,
+                    integrityState = DownloadHistoryRecord.INTEGRITY_MODIFIED,
+                ),
+                DownloadHistoryRecord(
+                    id = "mock_dl_missing",
+                    workId = "10010005",
+                    kind = HistoryEntry.KIND_ILLUST,
+                    title = "本地文件已被移除（缺失状态）",
+                    userName = appName,
+                    userId = MOCK_UID,
+                    thumbUrl = LOCAL_APP_ICON_URI,
+                    completedCount = 1,
+                    totalCount = 1,
+                    status = DownloadHistoryRecord.STATUS_COMPLETED,
+                    savedUris = listOf("content://mock/missing_10010005_p0.jpg"),
+                    createdAt = 1_760_000_200_000L,
+                    integrityState = DownloadHistoryRecord.INTEGRITY_MISSING,
+                ),
+                DownloadHistoryRecord(
+                    id = "mock_dl_failed",
+                    workId = "10010006",
+                    kind = HistoryEntry.KIND_ILLUST,
+                    title = "网络中断示例（下载失败）",
+                    userName = appName,
+                    userId = MOCK_UID,
+                    thumbUrl = LOCAL_APP_ICON_URI,
+                    completedCount = 1,
+                    totalCount = 3,
+                    status = DownloadHistoryRecord.STATUS_FAILED,
+                    createdAt = 1_760_000_100_000L,
+                ),
+                DownloadHistoryRecord(
+                    id = "mock_dl_cancelled",
+                    workId = "10010007",
+                    kind = HistoryEntry.KIND_NOVEL,
+                    title = "已取消导出示例",
+                    userName = appName,
+                    userId = MOCK_UID,
+                    thumbUrl = LOCAL_APP_ICON_URI,
+                    completedCount = 0,
+                    totalCount = 1,
+                    status = DownloadHistoryRecord.STATUS_CANCELLED,
+                    createdAt = 1_760_000_000_000L,
+                ),
+            ),
+        )
+    }
+    var unverifiedFiles by remember {
+        mutableStateOf(
+            listOf(
+                DiscoveredExternalFile(
+                    uri = "content://mock/ext_98765432.txt",
+                    displayName = "tampered_98765432.txt",
+                    byteSize = 48_120L,
+                    mimeType = "text/plain",
+                    inferredWorkId = "98765432",
+                    inferredKind = HistoryEntry.KIND_NOVEL,
+                ),
+                DiscoveredExternalFile(
+                    uri = "content://mock/ext_12345678_p0.jpg",
+                    displayName = "external_12345678_p0.jpg",
+                    byteSize = 1_842_300L,
+                    mimeType = "image/jpeg",
+                    inferredWorkId = "12345678",
+                    inferredKind = HistoryEntry.KIND_ILLUST,
+                    inferredPageIndex = 0,
+                ),
+            ),
+        )
+    }
+    var syncing by remember { mutableStateOf(false) }
+    var verifyingUri by remember { mutableStateOf<String?>(null) }
+    var mockAuthorized by remember { mutableStateOf(false) }
+    var lastReport by remember {
+        mutableStateOf<DownloadSyncReport?>(
+            DownloadSyncReport(
+                checkedCount = 5,
+                verifiedCount = 3,
+                missingCount = 1,
+                modifiedCount = 1,
+                restoredFromManifestCount = 0,
+                unverifiedFiles = unverifiedFiles,
+                truncated = false,
+                needsDirectoryAccess = true,
+            ),
+        )
+    }
+
+    fun simulateSync(deep: Boolean) {
+        if (syncing) return
+        syncing = true
+        scope.launch {
+            delay(if (deep) 1200L else 650L)
+            val report = DownloadSyncReport(
+                checkedCount = records.count { it.savedUris.isNotEmpty() },
+                verifiedCount = records.count { it.integrityState == DownloadHistoryRecord.INTEGRITY_VERIFIED },
+                missingCount = records.count { it.integrityState == DownloadHistoryRecord.INTEGRITY_MISSING },
+                modifiedCount = records.count { it.integrityState == DownloadHistoryRecord.INTEGRITY_MODIFIED },
+                restoredFromManifestCount = 0,
+                unverifiedFiles = unverifiedFiles,
+                truncated = false,
+            )
+            lastReport = report
+            syncing = false
+            Toast.makeText(
+                context,
+                resources.getString(
+                    R.string.download_sync_done_toast,
+                    report.checkedCount,
+                    report.verifiedCount,
+                    report.modifiedCount + report.missingCount,
+                    report.unverifiedFiles.size,
+                ),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    fun simulateVerify(file: DiscoveredExternalFile) {
+        if (verifyingUri != null) return
+        verifyingUri = file.uri
+        scope.launch {
+            delay(700L)
+            if (file.displayName.endsWith(".txt", ignoreCase = true)) {
+                Toast.makeText(
+                    context,
+                    resources.getString(R.string.download_verify_outcome_mismatch),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                unverifiedFiles = unverifiedFiles.filterNot { it.uri == file.uri }
+                records = listOf(
+                    DownloadHistoryRecord(
+                        id = "mock_imported_${file.inferredWorkId ?: "ext"}",
+                        workId = file.inferredWorkId ?: "12345678",
+                        kind = HistoryEntry.KIND_ILLUST,
+                        title = "${file.displayName}（模拟已导入）",
+                        userName = appName,
+                        userId = MOCK_UID,
+                        thumbUrl = LOCAL_APP_ICON_URI,
+                        completedCount = 1,
+                        totalCount = 1,
+                        status = DownloadHistoryRecord.STATUS_COMPLETED,
+                        savedUris = listOf(file.uri),
+                        createdAt = System.currentTimeMillis(),
+                        integrityState = DownloadHistoryRecord.INTEGRITY_VERIFIED,
+                    ),
+                ) + records
+                Toast.makeText(
+                    context,
+                    resources.getString(R.string.download_verify_outcome_imported),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            verifyingUri = null
+        }
+    }
+
+    DownloadHistoryContent(
+        records = records,
+        listQuality = listQuality,
+        contentFilter = contentFilter,
+        bottomBarScrollToTop = bottomBarScrollToTop,
+        leftHanded = leftHanded,
+        initialFilter = 0,
+        onBack = onBack,
+        onOpenWork = { _, _ -> onOpenDetail() },
+        onDeleteRecord = { id -> records = records.filterNot { it.id == id } },
+        onClearAll = { records = emptyList() },
+        onOpenExternalFile = { showOfflinePreviewToast(context, offlineHint) },
+        syncing = syncing,
+        lastReport = lastReport,
+        unverifiedFiles = unverifiedFiles,
+        verifyingUri = verifyingUri,
+        onSyncIncremental = { simulateSync(deep = false) },
+        onSyncDeep = { simulateSync(deep = true) },
+        needsDirectoryAccess = !mockAuthorized,
+        onAuthorizeScanDirectory = {
+            mockAuthorized = true
+            Toast.makeText(
+                context,
+                resources.getString(R.string.download_scan_auth_granted_toast),
+                Toast.LENGTH_SHORT,
+            ).show()
+            simulateSync(deep = false)
+        },
+        onVerifyExternalFile = ::simulateVerify,
+        onDismissExternalFile = { file -> unverifiedFiles = unverifiedFiles.filterNot { it.uri == file.uri } },
+    )
 }

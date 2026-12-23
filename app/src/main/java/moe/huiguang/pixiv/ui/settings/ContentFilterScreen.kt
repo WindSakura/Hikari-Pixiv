@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package moe.huiguang.pixiv.ui.settings
@@ -24,7 +29,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.itos.coui.dialog.CouiDialogDefaults
+import com.itos.coui.theme.CouiTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -49,6 +60,20 @@ import moe.huiguang.pixiv.design.components.SwitchSettingItem
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 
+// The page owns its ViewModelStore. A rotation or going into the background keeps
+// this draft alive. Finishing the page (including system back) commits it once.
+internal class PendingUnblocks(private val commit: (Set<String>) -> Unit) : ViewModel() {
+    val tags = mutableStateListOf<String>()
+
+    fun toggle(tag: String) {
+        if (!tags.remove(tag)) tags.add(tag)
+    }
+
+    override fun onCleared() {
+        if (tags.isNotEmpty()) commit(tags.toSet())
+    }
+}
+
 /** Secondary settings page for per-category R-18, R-18G, AI, and recommendation filtering. */
 @Composable
 fun ContentFilterScreen(
@@ -56,6 +81,7 @@ fun ContentFilterScreen(
     onBack: () -> Unit,
 ) {
     val state by settings.state.collectAsState()
+    val pending = viewModel { PendingUnblocks(settings::removeBlockedTags) }
     val policyOptions = listOf(
         ContentFilterPolicy.FILTER to stringResource(R.string.content_filter_mode_filter),
         ContentFilterPolicy.SHOW to stringResource(R.string.content_filter_mode_show),
@@ -117,9 +143,13 @@ fun ContentFilterScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     state.blockedTags.forEach { tag ->
+                        val marked = tag in pending.tags
                         TagButton(
                             text = tag,
-                            onClick = { settings.toggleBlockedTag(tag) },
+                            onClick = { pending.toggle(tag) },
+                            colored = if (marked) CouiDialogDefaults.colors(CouiTheme.isDark).destructive else null,
+                            textColor = if (marked) Color.White else null,
+                            selected = marked,
                             backdrop = tagBackdrop,
                         )
                     }
@@ -143,6 +173,7 @@ internal fun SettingsSubpageScaffold(
 ) {
     val colors = CouiPageDefaults.themeColors()
     val backdrop = rememberCouiBackdrop()
+    val staticBackdrop = rememberCouiBackdrop()
     val overscroll = rememberCouiOverscrollEffect()
     val scroll = rememberScrollState()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -153,6 +184,12 @@ internal fun SettingsSubpageScaffold(
             .fillMaxSize()
             .background(colors.background),
     ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .couiBackdrop(staticBackdrop)
+                .background(colors.background),
+        )
         Box(
             Modifier
                 .fillMaxSize()
@@ -171,7 +208,7 @@ internal fun SettingsSubpageScaffold(
                         .widthIn(max = AdaptiveTokens.ReadableMaxWidth)
                         .fillMaxWidth(),
                 ) {
-                    CompositionLocalProvider(LocalSettingsBackdrop provides backdrop) {
+                    CompositionLocalProvider(LocalSettingsBackdrop provides staticBackdrop) {
                         content()
                     }
                     Spacer(Modifier.height(24.dp))

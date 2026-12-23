@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.profile
 
 import android.widget.Toast
@@ -85,6 +90,7 @@ import moe.huiguang.pixiv.design.components.UserCardBody
 import moe.huiguang.pixiv.design.components.WorkRow
 import moe.huiguang.pixiv.design.components.dismissSwipeOnOutsideTap
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
@@ -348,7 +354,11 @@ fun ProfileListScreen(
                                     author = item.author,
                                     meta = workMeta(item.kind, item.illustType, item.id),
                                     onClick = {
-                                        val routeKind = if (item.kind == HistoryEntry.KIND_NOVEL) "novel" else "illust"
+                                        val routeKind = when {
+                                            item.kind == HistoryEntry.KIND_NOVEL -> "novel"
+                                            item.illustType == 1 -> "manga"
+                                            else -> "illust"
+                                        }
                                         onOpenWork(routeKind, item.id)
                                     },
                                 )
@@ -750,7 +760,7 @@ private fun FollowingProfileListScreen(
                         modifier = Modifier.widthIn(min = 180.dp),
                         offset = DpOffset(0.dp, 8.dp),
                         items = menuItems,
-                        onItemClick = { item ->
+                        onItemClick = touchSelection { item ->
                             menuExpanded = false
                             when (item.value) {
                                 MENU_VISIBILITY_PUBLIC -> scope.launch { visibilityPager.animateScrollToPage(0) }
@@ -874,7 +884,11 @@ private fun FollowingTabPage(
                                     listQuality = listQuality,
                                     showWorks = showAuthorWorks,
                                     onOpenWork = { work ->
-                                        val routeKind = if (work.category == SearchCategory.NOVEL) "novel" else "illust"
+                                        val routeKind = when (work.category) {
+                                            SearchCategory.NOVEL -> "novel"
+                                            SearchCategory.MANGA -> "manga"
+                                            else -> "illust"
+                                        }
                                         onOpenWork(routeKind, work.id)
                                     },
                                     modifier = Modifier
@@ -890,7 +904,11 @@ private fun FollowingTabPage(
                                 listQuality = listQuality,
                                 showWorks = showAuthorWorks,
                                 onOpenWork = { work ->
-                                    val routeKind = if (work.category == SearchCategory.NOVEL) "novel" else "illust"
+                                    val routeKind = when (work.category) {
+                                        SearchCategory.NOVEL -> "novel"
+                                        SearchCategory.MANGA -> "manga"
+                                        else -> "illust"
+                                    }
                                     onOpenWork(routeKind, work.id)
                                 },
                             )

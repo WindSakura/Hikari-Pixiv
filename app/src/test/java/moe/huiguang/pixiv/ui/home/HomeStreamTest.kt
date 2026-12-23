@@ -137,4 +137,17 @@ class HomeStreamTest {
             preservePixivisionIfEmpty(emptyFresh.copy(pixivision = freshWithItems), existing).pixivision,
         )
     }
+
+    @Test
+    fun `clampRankingDate enforces JST yesterday upper bound and Pixiv launch lower bound`() {
+        val maxDate = java.time.LocalDate.of(2026, 12, 18)
+        assertEquals(java.time.LocalDate.of(2026, 12, 1), clampRankingDate("2026-12-01", maxDate))
+        assertEquals(maxDate, clampRankingDate(null, maxDate))
+        assertEquals(maxDate, clampRankingDate("2099-01-01", maxDate))
+        assertEquals(java.time.LocalDate.of(2007, 9, 13), clampRankingDate("1999-01-01", maxDate))
+        assertEquals(maxDate, clampRankingDate("not-a-date", maxDate))
+        // 2026-12-19 01:00 JST (2026-12-18 16:00 UTC) -> latest ranking date is 2026-12-18.
+        val jstMillis = java.time.Instant.parse("2026-12-18T16:00:00Z").toEpochMilli()
+        assertEquals(java.time.LocalDate.of(2026, 12, 18), latestRankingDateJst(jstMillis))
+    }
 }

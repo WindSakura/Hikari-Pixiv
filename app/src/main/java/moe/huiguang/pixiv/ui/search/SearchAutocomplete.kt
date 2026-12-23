@@ -1,17 +1,21 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package moe.huiguang.pixiv.ui.search
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,11 +25,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,10 +41,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -49,19 +59,23 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.sp
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.button.Button as CouiButton
 import com.itos.coui.button.CouiButtonDefaults
 import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.icons.CouiIcons
+import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.effect.SpotlightPreset
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icon.Icon as CouiIcon
 import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import com.itos.coui.menu.CouiMenuItem
+import com.itos.coui.menu.Menu
 import com.itos.coui.shape.CouiCapsuleShape
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -96,22 +110,49 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.ArcLoadingSpinner
 import moe.huiguang.pixiv.design.components.FloatingArcLoadingSpinner
-import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.UserCard
 import moe.huiguang.pixiv.design.components.WorkRow
 import moe.huiguang.pixiv.design.components.listMaxDecodeSizePx
 import moe.huiguang.pixiv.design.components.resolveListThumbUrl
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 
 private const val AUTOCOMPLETE_DEBOUNCE_MS = 300L
+private const val DIRECT_PREVIEW_DEBOUNCE_MS = 650L
 private const val AUTOCOMPLETE_RATE_LIMIT_COOLDOWN_MS = 60_000L
 private const val MAX_KEYWORD_ENTITY_SUGGESTIONS = 3
 private const val MAX_REMOTE_TAG_COVERS = 4
+private const val MAX_DIRECT_PREVIEW_CACHE = 32
 private val MultiTagHeaderShape = CachedCouiShape(24.dp, 3f)
 private val SuggestionCoverShape = CachedCouiShape(12.dp, 3f)
+
+internal enum class DirectPreviewStatus {
+    IDLE,
+    LOADING,
+    FOUND,
+    NOT_FOUND,
+}
+
+internal data class DirectPreviewInfo(
+    val status: DirectPreviewStatus = DirectPreviewStatus.IDLE,
+    val title: String = "",
+    val subtitle: String = "",
+    val coverUrl: String = "",
+    val isAvatar: Boolean = false,
+    val blurCover: Boolean = false,
+    val hiddenByFilter: Boolean = false,
+    val resolvedCategory: SearchCategory? = null,
+)
+
+private data class DirectProbeRaw(
+    val work: SearchItem? = null,
+    val author: UserSearchItem? = null,
+)
 
 internal enum class SearchSuggestionKind {
     DIRECT,
@@ -129,11 +170,69 @@ internal data class SearchSuggestion(
     val directIntent: SearchIntent? = null,
     val coverUrl: String = "",
     val totalWorks: Int = 0,
+    val directPreview: DirectPreviewInfo? = null,
 )
+
+internal fun buildDirectWorkPreview(
+    item: SearchItem?,
+    contentFilter: ContentFilter,
+): DirectPreviewInfo {
+    if (item == null) return DirectPreviewInfo(status = DirectPreviewStatus.NOT_FOUND)
+    if (contentFilter.shouldHide(item.xRestrict, item.aiType, item.tags)) {
+        return DirectPreviewInfo(
+            status = DirectPreviewStatus.FOUND,
+            hiddenByFilter = true,
+            resolvedCategory = item.category,
+        )
+    }
+    val detailMeta = when {
+        item.category == SearchCategory.NOVEL && item.textCount > 0 ->
+            "${NumberFormat.getIntegerInstance().format(item.textCount)}字"
+        item.category != SearchCategory.NOVEL && item.pageCount > 1 ->
+            "P·${item.pageCount}"
+        else -> ""
+    }
+    val subtitle = listOf(item.userName.trim(), detailMeta)
+        .filter { it.isNotEmpty() }
+        .joinToString(" · ")
+    return DirectPreviewInfo(
+        status = DirectPreviewStatus.FOUND,
+        title = item.title.trim(),
+        subtitle = subtitle,
+        coverUrl = item.thumbUrl,
+        blurCover = contentFilter.shouldBlur(item.xRestrict, item.aiType),
+        resolvedCategory = item.category,
+    )
+}
+
+internal fun buildDirectAuthorPreview(user: UserSearchItem?): DirectPreviewInfo {
+    if (user == null) return DirectPreviewInfo(status = DirectPreviewStatus.NOT_FOUND)
+    val summary = user.comment.replace(Regex("\\s+"), " ").trim()
+    return DirectPreviewInfo(
+        status = DirectPreviewStatus.FOUND,
+        title = user.userName.trim(),
+        subtitle = summary,
+        coverUrl = user.avatarUrl,
+        isAvatar = true,
+    )
+}
+
+internal fun applyDirectPreviews(
+    suggestions: List<SearchSuggestion>,
+    previews: Map<Pair<SearchIntent.Kind, String>, DirectPreviewInfo>,
+): List<SearchSuggestion> {
+    if (previews.isEmpty()) return suggestions
+    return suggestions.map { suggestion ->
+        val direct = suggestion.directIntent as? SearchIntent.Direct ?: return@map suggestion
+        val preview = previews[direct.kind to direct.id] ?: return@map suggestion
+        suggestion.copy(directPreview = preview)
+    }
+}
 
 @Stable
 internal class SearchAutocompleteState(
     val suggestions: List<SearchSuggestion>,
+    val showingRelatedTags: Boolean,
     val remoteLoading: Boolean,
     val resolvingCoverTags: Set<String>,
     val authorSuggestions: List<UserSearchItem>,
@@ -164,6 +263,26 @@ internal fun buildLocalSuggestions(
     if (committedTokens.isEmpty()) {
         val parsed = SearchIntentParser.parse(trimmed)
         if (parsed != null && parsed !is SearchIntent.Text) {
+            val isBareDigits = trimmed.all { it in '0'..'9' } && trimmed.length in 1..12
+            if (isBareDigits && parsed is SearchIntent.Direct && parsed.kind == SearchIntent.Kind.AUTO) {
+                return listOf(
+                    SearchSuggestion(
+                        text = trimmed,
+                        kind = SearchSuggestionKind.DIRECT,
+                        directIntent = SearchIntent.Direct(SearchIntent.Kind.ILLUST, parsed.id),
+                    ),
+                    SearchSuggestion(
+                        text = trimmed,
+                        kind = SearchSuggestionKind.DIRECT,
+                        directIntent = SearchIntent.Direct(SearchIntent.Kind.AUTHOR, parsed.id),
+                    ),
+                    SearchSuggestion(
+                        text = trimmed,
+                        kind = SearchSuggestionKind.DIRECT,
+                        directIntent = SearchIntent.Direct(SearchIntent.Kind.NOVEL, parsed.id),
+                    ),
+                )
+            }
             return listOf(
                 SearchSuggestion(
                     text = trimmed,
@@ -250,7 +369,7 @@ internal fun buildLocalSuggestions(
 
     history.forEach { entry ->
         if (!hasCommitted || !MultiTagQuery.isCompoundTagQuery(entry.query)) {
-            val mode = if (entry.mode == "tag") SearchMode.TAG else SearchMode.KEYWORD
+            val mode = SearchMode.fromKey(entry.mode)
             consider(
                 candidate = entry.query,
                 secondary = "",
@@ -408,8 +527,9 @@ internal fun rememberSearchAutocompleteController(
     api: PixivApi,
     settingsState: SettingsState,
     trendingTags: List<TrendingTagItem> = emptyList(),
+    relatedWorks: List<SearchItem> = emptyList(),
 ): SearchAutocompleteState {
-    val includeTagSuggestions = mode == SearchMode.TAG || committedTokens.isNotEmpty()
+    val includeTagSuggestions = mode.tagScope || committedTokens.isNotEmpty()
     val target = remember(draftInput, committedTokens) {
         if (committedTokens.isEmpty() && SearchIntentParser.parse(draftInput) !is SearchIntent.Text) {
             null
@@ -417,7 +537,15 @@ internal fun rememberSearchAutocompleteController(
             MultiTagQuery.extractAutocompleteTarget(draftInput.trim())
         }
     }
-    val local = remember(
+    val showingRelatedTags = enabled && committedTokens.isNotEmpty() && draftInput.isBlank()
+    val relatedSuggestions = rememberRelatedTagSuggestions(
+        enabled = showingRelatedTags,
+        tokens = committedTokens,
+        settings = settingsState,
+        works = relatedWorks,
+        trending = trendingTags,
+    )
+    val typedSuggestions = remember(
         draftInput,
         committedTokens,
         settingsState.searchHistory,
@@ -436,6 +564,7 @@ internal fun rememberSearchAutocompleteController(
             includeTagSuggestions = includeTagSuggestions,
         )
     }
+    val local = if (showingRelatedTags) relatedSuggestions else typedSuggestions
 
     var remoteTagState by remember { mutableStateOf<Pair<String, List<TagSuggestion>>>("" to emptyList()) }
     var remoteLoading by remember { mutableStateOf(false) }
@@ -447,14 +576,135 @@ internal fun rememberSearchAutocompleteController(
     var rateLimitedUntilMs by remember { mutableLongStateOf(0L) }
     val resolvedMetadata = remember { mutableStateMapOf<String, TagMetadata>() }
     val resolvingCoverState = remember { mutableStateMapOf<String, Boolean>() }
+    val directPreviewCache = remember { LinkedHashMap<String, DirectProbeRaw>() }
+    val directPreviewMap = remember { mutableStateMapOf<Pair<SearchIntent.Kind, String>, DirectPreviewInfo>() }
 
     val tokenKey = if (enabled && includeTagSuggestions) target?.token.orEmpty() else ""
+    val directProbeTarget: Pair<SearchIntent.Kind, String>? = if (enabled && committedTokens.isEmpty()) {
+        val parsed = SearchIntentParser.parse(draftInput.trim())
+        if (parsed is SearchIntent.Direct && (
+                parsed.kind == SearchIntent.Kind.AUTO ||
+                    parsed.kind == SearchIntent.Kind.ILLUST ||
+                    parsed.kind == SearchIntent.Kind.AUTHOR ||
+                    parsed.kind == SearchIntent.Kind.NOVEL
+                )
+        ) {
+            parsed.kind to parsed.id
+        } else {
+            null
+        }
+    } else {
+        null
+    }
     val keywordEntityKey = if (enabled && mode == SearchMode.KEYWORD && committedTokens.isEmpty()) {
         val trimmed = draftInput.trim()
         val parsed = SearchIntentParser.parse(trimmed)
         if (trimmed.isNotEmpty() && parsed is SearchIntent.Text) trimmed else ""
     } else {
         ""
+    }
+
+    // Debounced preview lookup for numeric IDs and explicit work/author/novel links.
+    LaunchedEffect(directProbeTarget, settingsState.session?.userId, settingsState.contentFilter) {
+        val targetPair = directProbeTarget
+        if (targetPair == null) {
+            directPreviewMap.clear()
+            return@LaunchedEffect
+        }
+        val (targetKind, targetId) = targetPair
+        val accountKey = settingsState.session?.userId ?: "guest"
+        val filter = settingsState.contentFilter
+        val kindsToProbe = if (targetKind == SearchIntent.Kind.AUTO) {
+            listOf(SearchIntent.Kind.ILLUST, SearchIntent.Kind.AUTHOR, SearchIntent.Kind.NOVEL)
+        } else {
+            listOf(targetKind)
+        }
+        // Drop stale entries from any previously typed ID.
+        directPreviewMap.keys.filter { it.second != targetId || it.first !in kindsToProbe }
+            .forEach { directPreviewMap.remove(it) }
+
+        fun previewOf(kind: SearchIntent.Kind, raw: DirectProbeRaw): DirectPreviewInfo =
+            if (kind == SearchIntent.Kind.AUTHOR) {
+                buildDirectAuthorPreview(raw.author)
+            } else {
+                buildDirectWorkPreview(raw.work, filter)
+            }
+
+        val uncachedKinds = ArrayList<SearchIntent.Kind>(kindsToProbe.size)
+        for (kind in kindsToProbe) {
+            val cacheKey = "$accountKey:${kind.name}:$targetId"
+            val cached = directPreviewCache[cacheKey]
+            if (cached != null) {
+                directPreviewMap[kind to targetId] = previewOf(kind, cached)
+            } else {
+                uncachedKinds += kind
+                directPreviewMap.putIfAbsent(kind to targetId, DirectPreviewInfo(status = DirectPreviewStatus.IDLE))
+            }
+        }
+        if (uncachedKinds.isEmpty()) return@LaunchedEffect
+
+        // Wait before hitting network so rapid typing never triggers redundant requests.
+        delay(DIRECT_PREVIEW_DEBOUNCE_MS)
+        if (System.currentTimeMillis() < rateLimitedUntilMs) return@LaunchedEffect
+
+        uncachedKinds.forEach { kind ->
+            directPreviewMap[kind to targetId] = DirectPreviewInfo(status = DirectPreviewStatus.LOADING)
+        }
+        val gate = Semaphore(2)
+        try {
+            coroutineScope {
+                uncachedKinds.map { kind ->
+                    async {
+                        gate.withPermit {
+                            if (System.currentTimeMillis() < rateLimitedUntilMs) {
+                                directPreviewMap[kind to targetId] = DirectPreviewInfo(status = DirectPreviewStatus.IDLE)
+                                return@withPermit
+                            }
+                            try {
+                                val raw = when (kind) {
+                                    SearchIntent.Kind.AUTHOR -> {
+                                        val user = api.user(targetId)?.let { u ->
+                                            UserSearchItem(
+                                                userId = u.id,
+                                                userName = u.name,
+                                                avatarUrl = u.avatarUrl,
+                                                comment = u.comment,
+                                            )
+                                        }
+                                        DirectProbeRaw(author = user)
+                                    }
+                                    SearchIntent.Kind.NOVEL -> DirectProbeRaw(work = api.novelPreview(targetId))
+                                    else -> DirectProbeRaw(work = api.illustPreview(targetId))
+                                }
+                                val cacheKey = "$accountKey:${kind.name}:$targetId"
+                                directPreviewCache[cacheKey] = raw
+                                while (directPreviewCache.size > MAX_DIRECT_PREVIEW_CACHE) {
+                                    val eldestKey = directPreviewCache.entries.firstOrNull()?.key ?: break
+                                    directPreviewCache.remove(eldestKey)
+                                }
+                                directPreviewMap[kind to targetId] = previewOf(kind, raw)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: PixivException) {
+                                if (e.code == 429) {
+                                    rateLimitedUntilMs = System.currentTimeMillis() + AUTOCOMPLETE_RATE_LIMIT_COOLDOWN_MS
+                                }
+                                directPreviewMap[kind to targetId] = DirectPreviewInfo(status = DirectPreviewStatus.IDLE)
+                            } catch (_: Exception) {
+                                directPreviewMap[kind to targetId] = DirectPreviewInfo(status = DirectPreviewStatus.IDLE)
+                            }
+                        }
+                    }
+                }.forEach { it.await() }
+            }
+        } catch (e: CancellationException) {
+            uncachedKinds.forEach { kind ->
+                if (directPreviewMap[kind to targetId]?.status == DirectPreviewStatus.LOADING) {
+                    directPreviewMap[kind to targetId] = DirectPreviewInfo(status = DirectPreviewStatus.IDLE)
+                }
+            }
+            throw e
+        }
     }
 
     // Remote tag autocomplete (and cover enrichment for top candidates).
@@ -621,8 +871,17 @@ internal fun rememberSearchAutocompleteController(
         }
     }
 
-    val merged = remember(local, matchingRemote, committedTokens, settingsState.contentFilter, resolvedMetadata.size, includeTagSuggestions) {
-        mergeSuggestions(
+    val directPreviewsSnapshot = directPreviewMap.toMap()
+    val merged = remember(
+        local,
+        matchingRemote,
+        committedTokens,
+        settingsState.contentFilter,
+        resolvedMetadata.size,
+        includeTagSuggestions,
+        directPreviewsSnapshot,
+    ) {
+        val base = mergeSuggestions(
             local = local,
             remote = matchingRemote,
             committedTokens = committedTokens,
@@ -630,6 +889,7 @@ internal fun rememberSearchAutocompleteController(
             resolvedMetadata = resolvedMetadata.toMap(),
             includeTagSuggestions = includeTagSuggestions,
         )
+        applyDirectPreviews(base, directPreviewsSnapshot)
     }
 
     val (activeAuthors, activeAuthorsRequireLogin) = if (
@@ -651,6 +911,7 @@ internal fun rememberSearchAutocompleteController(
 
     return remember(
         merged,
+        showingRelatedTags,
         remoteLoading,
         resolvingTagsSnapshot,
         activeAuthors,
@@ -661,6 +922,7 @@ internal fun rememberSearchAutocompleteController(
     ) {
         SearchAutocompleteState(
             suggestions = merged,
+            showingRelatedTags = showingRelatedTags,
             remoteLoading = remoteLoading,
             resolvingCoverTags = resolvingTagsSnapshot,
             authorSuggestions = activeAuthors,
@@ -746,7 +1008,7 @@ internal fun SearchAutocompleteColumnContent(
                 ) {
                     Item(
                         dark = dark,
-                        onClick = onLogin,
+                        onClick = touchAction(action = onLogin),
                     ) {
                         Text(
                             text = stringResource(R.string.search_author_login_short),
@@ -805,6 +1067,7 @@ internal fun SearchAutocompleteColumnContent(
         }
 
         SearchSuggestionGroup(
+            title = stringResource(if (state.showingRelatedTags) R.string.search_recommended_tags else R.string.search_suggestions_header),
             suggestions = state.suggestions,
             remoteLoading = state.remoteLoading,
             resolvingCoverTags = state.resolvingCoverTags,
@@ -819,6 +1082,7 @@ internal fun SearchAutocompleteColumnContent(
 
 @Composable
 internal fun SearchSuggestionGroup(
+    title: String,
     suggestions: List<SearchSuggestion>,
     remoteLoading: Boolean,
     resolvingCoverTags: Set<String> = emptySet(),
@@ -839,7 +1103,7 @@ internal fun SearchSuggestionGroup(
     }
     CenteredReadableBox {
         Group(
-            title = stringResource(R.string.search_suggestions_header),
+            title = title,
             footer = footer,
             colors = colors,
             modifier = modifier,
@@ -850,14 +1114,49 @@ internal fun SearchSuggestionGroup(
                 val bottomExtra = if (multiCount && index == suggestions.lastIndex) 4.dp else 0.dp
                 val secondaryLine = formatSuggestionSecondaryLine(suggestion)
                 val worksCountLine = formatSuggestionWorksCount(suggestion)
-                val showCover = suggestion.kind != SearchSuggestionKind.DIRECT
+                val directIntent = suggestion.directIntent as? SearchIntent.Direct
+                val directPreview = suggestion.directPreview
+                val showDirectCover = suggestion.kind == SearchSuggestionKind.DIRECT && directIntent != null
+                val showCover = suggestion.kind != SearchSuggestionKind.DIRECT || showDirectCover
                 val coverResolving = suggestion.text.lowercase() in resolvingCoverTags
+                val titleText = when {
+                    suggestion.kind == SearchSuggestionKind.DIRECT -> {
+                        if (directPreview?.status == DirectPreviewStatus.FOUND &&
+                            !directPreview.hiddenByFilter &&
+                            directPreview.title.isNotBlank()
+                        ) {
+                            directPreview.title
+                        } else {
+                            suggestion.text
+                        }
+                    }
+                    suggestion.kind == SearchSuggestionKind.REMOTE ||
+                        suggestion.kind == SearchSuggestionKind.FAVORITE ||
+                        suggestion.kind == SearchSuggestionKind.TRENDING ||
+                        (suggestion.kind == SearchSuggestionKind.HISTORY && suggestion.historyMode?.tagScope == true) -> {
+                        "#${suggestion.text}"
+                    }
+                    else -> suggestion.text
+                }
+                val thirdLine = if (suggestion.kind == SearchSuggestionKind.DIRECT) {
+                    when {
+                        directPreview?.status == DirectPreviewStatus.FOUND && directPreview.hiddenByFilter ->
+                            stringResource(R.string.search_direct_preview_filtered)
+                        directPreview?.status == DirectPreviewStatus.FOUND && directPreview.subtitle.isNotBlank() ->
+                            directPreview.subtitle
+                        directPreview?.status == DirectPreviewStatus.NOT_FOUND ->
+                            stringResource(R.string.search_direct_preview_not_found)
+                        else -> ""
+                    }
+                } else {
+                    worksCountLine
+                }
                 Item(
                     modifier = Modifier.defaultMinSize(
                         minHeight = CouiPageDefaults.rowMinHeight + topExtra + bottomExtra,
                     ),
                     dark = dark,
-                    onClick = { onSelectSuggestion(suggestion) },
+                    onClick = touchAction { onSelectSuggestion(suggestion) },
                     contentPadding = PaddingValues(
                         start = CouiPageDefaults.rowPadding,
                         end = CouiPageDefaults.rowPadding,
@@ -896,7 +1195,16 @@ internal fun SearchSuggestionGroup(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = if (showCover) Alignment.Top else Alignment.CenterVertically,
                     ) {
-                        if (showCover) {
+                        if (showDirectCover) {
+                            DirectSuggestionCover(
+                                intent = directIntent,
+                                preview = directPreview,
+                                listQuality = listQuality,
+                                dark = dark,
+                                colors = colors,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                        } else if (showCover) {
                             TagSuggestionCover(
                                 tag = suggestion.text,
                                 coverUrl = suggestion.coverUrl,
@@ -913,15 +1221,7 @@ internal fun SearchSuggestionGroup(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             BasicText(
-                                text = if (suggestion.kind == SearchSuggestionKind.REMOTE ||
-                                    suggestion.kind == SearchSuggestionKind.FAVORITE ||
-                                    suggestion.kind == SearchSuggestionKind.TRENDING ||
-                                    (suggestion.kind == SearchSuggestionKind.HISTORY && suggestion.historyMode == SearchMode.TAG)
-                                ) {
-                                    "#${suggestion.text}"
-                                } else {
-                                    suggestion.text
-                                },
+                                text = titleText,
                                 style = itemTitleStyle.copy(
                                     color = colors.title,
                                     textAlign = TextAlign.Start,
@@ -943,9 +1243,9 @@ internal fun SearchSuggestionGroup(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (worksCountLine.isNotBlank()) {
+                            if (thirdLine.isNotBlank()) {
                                 Text(
-                                    text = worksCountLine,
+                                    text = thirdLine,
                                     kind = CouiTextKind.ItemSummary,
                                     color = colors.summary,
                                     maxLines = 1,
@@ -956,6 +1256,66 @@ internal fun SearchSuggestionGroup(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DirectSuggestionCover(
+    intent: SearchIntent.Direct,
+    preview: DirectPreviewInfo?,
+    listQuality: ImageQuality,
+    dark: Boolean,
+    colors: CouiPageColors,
+) {
+    val isAuthor = intent.kind == SearchIntent.Kind.AUTHOR || preview?.isAvatar == true
+    val shape = if (isAuthor) CircleShape else SuggestionCoverShape
+    val rawCover = preview?.coverUrl.orEmpty()
+    val showImage = preview?.status == DirectPreviewStatus.FOUND &&
+        !preview.hiddenByFilter &&
+        rawCover.isNotBlank()
+    val resolvedUrl = remember(rawCover, listQuality, showImage) {
+        if (showImage) resolveListThumbUrl(rawCover, listQuality) else ""
+    }
+    Box(
+        modifier = Modifier
+            .size(60.dp)
+            .clip(shape)
+            .background(
+                if (showImage) colors.background else colors.accent.copy(alpha = if (dark) 0.18f else 0.10f),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            showImage -> RetryableImage(
+                url = resolvedUrl,
+                contentDescription = preview.title.ifBlank { intent.id },
+                contentScale = ContentScale.Crop,
+                placeholderColor = colors.background.copy(alpha = 0.5f),
+                allowRgb565 = listQuality != ImageQuality.ORIGINAL,
+                maxDecodeSizePx = listMaxDecodeSizePx(listQuality),
+                showLoadingSpinner = true,
+                spinnerColor = colors.accent.copy(alpha = 0.85f),
+                spinnerSize = 20.dp,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (preview.blurCover) Modifier.blur(10.dp) else Modifier),
+            )
+            preview?.status == DirectPreviewStatus.LOADING -> ArcLoadingSpinner(
+                color = colors.accent.copy(alpha = 0.85f),
+                size = 20.dp,
+                strokeWidth = 2.dp,
+            )
+            else -> CouiIcon(
+                imageVector = when (intent.kind) {
+                    SearchIntent.Kind.AUTHOR -> CouiIcons.Filled.UserCircle
+                    SearchIntent.Kind.NOVEL -> CouiIcons.Filled.BookOpen
+                    else -> CouiIcons.Outlined.Photo
+                },
+                contentDescription = null,
+                tint = colors.accent.copy(alpha = 0.78f),
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }
@@ -1024,7 +1384,7 @@ private fun formatSuggestionSecondaryLine(suggestion: SearchSuggestion): String 
     val badge = when (suggestion.kind) {
         SearchSuggestionKind.DIRECT -> ""
         SearchSuggestionKind.HISTORY -> stringResource(
-            if (suggestion.historyMode == SearchMode.TAG) {
+            if (suggestion.historyMode?.tagScope == true) {
                 R.string.search_suggestion_history_tag
             } else {
                 R.string.search_suggestion_history_keyword
@@ -1066,16 +1426,18 @@ private fun describeDirectIntent(intent: SearchIntent?): String = when (intent) 
  * Interactive multi-tag chip strip shown in headers on multi-tag results pages.
  */
 @Composable
-internal fun MultiTagTokenStrip(
+private fun MultiTagTokenStrip(
     tokens: List<SearchTagToken>,
+    scope: SearchMode,
     backdrop: CouiBackdrop,
     dark: Boolean,
     colors: CouiPageColors,
     onToggleExclude: (String) -> Unit,
     onRemoveToken: (String) -> Unit,
-    onAddTag: (() -> Unit)? = null,
-    onSubmit: (() -> Unit)? = null,
+    onAddTag: () -> Unit,
+    onChangeScope: (SearchMode) -> Unit,
     modifier: Modifier = Modifier,
+    shareTags: Boolean = false,
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),
@@ -1083,67 +1445,132 @@ internal fun MultiTagTokenStrip(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         tokens.forEach { token ->
-            EditableTagTokenChip(
-                token = token,
-                backdrop = backdrop,
-                dark = dark,
-                colors = colors,
-                onToggleExclude = { onToggleExclude(token.tag) },
-                onRemove = { onRemoveToken(token.tag) },
-            )
+            key(token.tag.lowercase()) {
+                EditableTagTokenChip(
+                    token = token,
+                    tagScope = scope.tagScope,
+                    modifier = if (shareTags) Modifier.tagMotion(token.tag, editor = false) else Modifier,
+                    backdrop = backdrop,
+                    dark = dark,
+                    onToggleExclude = { onToggleExclude(token.tag) },
+                    onRemove = { onRemoveToken(token.tag) },
+                )
+            }
         }
-        if (onAddTag != null) {
-            GlowChip(
-                text = stringResource(R.string.search_multitag_add),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SearchPanelButton(
+                modifier = Modifier.height(32.dp),
                 onClick = onAddTag,
-                whiteMaterial = true,
                 backdrop = backdrop,
                 dark = dark,
-                textColor = colors.accent,
-            )
-        }
-        if (onSubmit != null && tokens.isNotEmpty()) {
-            GlowChip(
-                text = stringResource(R.string.search_multitag_search, tokens.size),
-                selected = true,
-                onClick = onSubmit,
-                backdrop = backdrop,
-                dark = dark,
-            )
+            ) {
+                Text(text = stringResource(R.string.search_multitag_add), kind = CouiTextKind.ItemValue, color = colors.accent, maxLines = 1)
+            }
+            Box {
+                var expanded by remember { mutableStateOf(false) }
+                val scopes = remember { listOf(SearchMode.TAG, SearchMode.EXACT, SearchMode.TITLE, SearchMode.ALL) }
+                SearchPanelButton(Modifier.height(32.dp), backdrop, dark, onClick = { expanded = true }) {
+                    Image(CouiIcons.Outlined.ListFilter, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(colors.accent))
+                    Spacer(Modifier.width(5.dp))
+                    Text(text = stringResource(scope.scopeLabel()), kind = CouiTextKind.ItemValue, color = colors.accent, maxLines = 1)
+                }
+                Menu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    showSelectionCheckmark = true,
+                    offset = DpOffset(0.dp, 4.dp),
+                    items = scopes.mapIndexed { index, mode ->
+                        CouiMenuItem(index, stringResource(mode.scopeLabel()), selected = scope == mode)
+                    },
+                    onItemClick = touchSelection {
+                        expanded = false
+                        val target = scopes[it.value]
+                        if (target != scope) onChangeScope(target)
+                    },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun EditableTagTokenChip(
-    token: SearchTagToken,
+internal fun SearchPanelButton(
+    modifier: Modifier,
     backdrop: CouiBackdrop,
     dark: Boolean,
-    colors: CouiPageColors,
+    onClick: () -> Unit,
+    style: CouiButtonStyle = CouiButtonStyle.Secondary,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val neutral = CouiButtonDefaults.secondaryColors(dark)
+    // With a backdrop only the primary material accepts a custom surface colour.
+    val lightNeutral = !dark && style == CouiButtonStyle.Secondary
+    CouiButton(
+        modifier = modifier,
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        backdrop = backdrop,
+        dark = dark,
+        style = if (lightNeutral) CouiButtonStyle.Primary else style,
+        colors = when {
+            lightNeutral -> neutral.copy(surface = neutral.surface.compositeOver(CouiPageDefaults.themeColors().card))
+            style == CouiButtonStyle.Primary -> CouiButtonDefaults.primaryColors(dark)
+            else -> neutral
+        },
+        content = content,
+    )
+}
+
+@Composable
+internal fun EditableTagTokenChip(
+    token: SearchTagToken,
+    tagScope: Boolean,
+    modifier: Modifier,
+    backdrop: CouiBackdrop,
+    dark: Boolean,
+    armed: Boolean = false,
+    enabled: Boolean = true,
     onToggleExclude: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
     val accentColor = CouiTheme.colorSchemeFor(dark).controlAccent
     val excludedTint = if (dark) Color(0xFFE67E22) else Color(0xFFD96B1B)
-    val targetFill = if (token.excluded) excludedTint else accentColor
+    val fill by animateColorAsState(
+        targetValue = when {
+            armed -> CouiDialogDefaults.colors(dark).destructive
+            token.anyOf -> AnyTagColor
+            token.excluded -> excludedTint
+            else -> accentColor
+        },
+        animationSpec = tween(160),
+        label = "resultTagFill",
+    )
     GlowSurface(
         backdrop = backdrop,
         dark = dark,
-        modifier = Modifier.height(32.dp),
+        modifier = modifier.height(32.dp),
         shape = CouiCapsuleShape,
         cornerWeight = 1f,
         preset = SpotlightPreset.ChipTab,
         whiteMaterial = false,
-        colored = targetFill,
+        colored = fill,
         chipTabShadow = false,
         cancelSpotlightOnScroll = true,
+        interactive = enabled,
         onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if (!enabled) return@GlowSurface
             onToggleExclude()
         },
         foregroundComposition = true,
-        staticSurface = true,
+        staticSurface = false,
     ) {
         Row(
             modifier = Modifier.padding(start = 12.dp, end = 6.dp),
@@ -1151,7 +1578,7 @@ private fun EditableTagTokenChip(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             BasicText(
-                text = if (token.excluded) "-#${token.tag}" else "#${token.tag}",
+                text = token.label(tagScope),
                 style = TextStyle(
                     color = Color.White,
                     fontSize = 13.5.sp,
@@ -1160,18 +1587,17 @@ private fun EditableTagTokenChip(
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
-            val removeSource = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
                     .size(22.dp)
                     .clip(CouiCapsuleShape)
-                    .clickable(
-                        interactionSource = removeSource,
-                        indication = null,
+                    .softClickable(
+                        dark = dark,
+                        enabled = enabled,
                         role = Role.Button,
                     ) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onRemove()
                     },
                 contentAlignment = Alignment.Center,
@@ -1194,12 +1620,16 @@ private fun EditableTagTokenChip(
 @Composable
 internal fun MultiTagHeaderCard(
     query: String,
+    scope: SearchMode,
+    warning: Boolean,
+    currentPage: Boolean,
     backdrop: CouiBackdrop,
     dark: Boolean,
     colors: CouiPageColors,
     onToggleExclude: (String) -> Unit,
     onRemoveToken: (String) -> Unit,
     onAddTag: () -> Unit,
+    onChangeScope: (SearchMode) -> Unit,
 ) {
     val tokens = remember(query) { MultiTagQuery.parseTokens(query) }
     if (tokens.isEmpty()) return
@@ -1216,18 +1646,23 @@ internal fun MultiTagHeaderCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = stringResource(R.string.search_multitag_header),
+                text = stringResource(
+                    if (!warning && tokens.all { it.excluded }) R.string.search_excluded_discovery else R.string.search_multitag_header,
+                ),
                 kind = CouiTextKind.ItemSummary,
                 color = colors.summary,
             )
             MultiTagTokenStrip(
                 tokens = tokens,
+                shareTags = currentPage,
                 backdrop = backdrop,
                 dark = dark,
                 colors = colors,
                 onToggleExclude = onToggleExclude,
                 onRemoveToken = onRemoveToken,
                 onAddTag = onAddTag,
+                onChangeScope = onChangeScope,
+                scope = scope,
             )
         }
     }

@@ -1,5 +1,11 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.design.components
 
+import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.background
@@ -8,7 +14,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +26,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +41,8 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.booleanResource
@@ -53,9 +63,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.memory.MemoryCache
 import com.itos.coui.backdrop.CouiBackdrop
 import com.itos.coui.effect.SpotlightPreset
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.layout.CouiPageDefaults
@@ -65,6 +75,7 @@ import com.itos.coui.theme.CouiColor
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
 import kotlin.math.roundToInt
+import moe.huiguang.pixiv.App
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.SearchCategory
@@ -77,7 +88,9 @@ import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 
 internal val ArtworkCardOuterShape = CachedCouiShape(20.dp, 3f)
-private val CardInnerShape = CachedCouiShape(14.dp, 3f)
+private val CardImageRadius = 14.dp
+private val CardInnerShape = CachedCouiShape(CardImageRadius, 3f)
+
 private val BadgeShape = CachedCouiShape(8.dp, 3f)
 private val BadgeTextStyle = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
 private val FavoriteButtonSize = 26.dp // 20.dp card corner minus 7.dp outer inset -> 13.dp concentric radius
@@ -233,6 +246,12 @@ fun ArtworkCard(
     val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType, item.tags, maskBlockedTags)
     val contentBadges = contentFilter.activeBadges(item.xRestrict, item.aiType, item.tags, maskBlockedTags)
     val imageUrl = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, imageQuality)
+    val appContainer = (LocalContext.current.applicationContext as? App)?.container
+    val pendingCover = appContainer?.pendingCover
+    // Only the click reads the key, so loading thumbnails never recompose the grid.
+    val coverKey = remember(item.id, imageUrl) { mutableStateOf<MemoryCache.Key?>(null) }
+    // A covered image must include the blur, mask and badges but exclude the navigation bar.
+    val anchor = rememberArtworkAnchor(item.id to imageUrl, CardImageRadius, imageUrl.isNotBlank())
     val description = remember(item.title, item.userName) {
         when {
             item.title.isNotBlank() && item.userName.isNotBlank() -> "${item.title} · ${item.userName}"
@@ -244,13 +263,15 @@ fun ArtworkCard(
     Column(
         modifier = modifier
             .background(colors.card, ArtworkCardOuterShape)
+            .captureBeforePress(anchor, dwell = true)
             .clickable(
                 interactionSource = interaction,
                 indication = cardIndication,
                 role = Role.Button,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
+                    pendingCover?.offer(item.id, isNovel, coverKey.value, maskBlur, SystemClock.elapsedRealtime())
+                    anchor.withMotion(onClick)
                 },
             )
             .padding(6.dp),
@@ -259,6 +280,7 @@ fun ArtworkCard(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio((1f / ratio).coerceIn(0.45f, 1.8f))
+                .cardCapture(anchor, maskBlur, contentBadges, dark)
                 .clip(CardInnerShape)
                 .background(colors.background),
         ) {
@@ -270,10 +292,13 @@ fun ArtworkCard(
                 allowRgb565 = imageQuality != ImageQuality.ORIGINAL,
                 maxDecodeSizePx = if (maskBlur) 64 else waterfallMaxDecodeSizePx(imageQuality),
                 showLoadingSpinner = !maskBlur,
+                onReadyChanged = anchor?.let { source -> { source.ready = it } },
+                onCacheKey = { coverKey.value = it },
                 spinnerColor = colors.accent.copy(alpha = 0.72f),
                 spinnerSize = 24.dp,
                 modifier = Modifier
                     .fillMaxSize()
+                    .artworkSource(anchor)
                     .then(if (maskBlur) Modifier.blur(8.dp) else Modifier),
             )
             if (maskBlur) {
@@ -320,8 +345,31 @@ fun ArtworkCard(
             }
         }
         Spacer(Modifier.height(7.dp))
-        val titleText = item.title.ifBlank { stringResource(R.string.untitled_work) }
-        val seriesText = if (isNovel && !item.seriesTitle.isNullOrBlank()) item.seriesTitle.orEmpty() else null
+        val rawTitleText = item.title.ifBlank { stringResource(R.string.untitled_work) }
+        val novelTranslationConfig = if (isNovel && appContainer != null) {
+            appContainer.settings.state.collectAsState().value.translationConfig
+        } else {
+            null
+        }
+        val titleText = if (isNovel && item.title.isNotBlank() && appContainer != null && novelTranslationConfig != null) {
+            moe.huiguang.pixiv.ui.common.rememberTranslatedNovelTitle(
+                title = item.title,
+                service = appContainer.translation,
+                config = novelTranslationConfig,
+            ).ifBlank { rawTitleText }
+        } else {
+            rawTitleText
+        }
+        val rawSeriesText = if (isNovel && !item.seriesTitle.isNullOrBlank()) item.seriesTitle.orEmpty() else null
+        val seriesText = if (rawSeriesText != null && appContainer != null && novelTranslationConfig != null) {
+            moe.huiguang.pixiv.ui.common.rememberTranslatedNovelTitle(
+                title = rawSeriesText,
+                service = appContainer.translation,
+                config = novelTranslationConfig,
+            ).ifBlank { rawSeriesText }
+        } else {
+            rawSeriesText
+        }
         val descText = if (isNovel && item.description.isNotBlank()) item.description else null
         val authorText = if (showAuthor && item.userName.isNotBlank()) item.userName else null
         if (!showFavoriteButton) {
@@ -743,7 +791,7 @@ private fun CardFavoriteButton(
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val haptics = LocalHapticFeedback.current
+    val feedback = if (liked) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn
     val favoriteColor = if (dark) CouiColor.Night.RED else CouiColor.Day.RED
     val tint = if (liked) Color.White else colors.summary
     val label = stringResource(if (liked) R.string.detail_favorited_short else R.string.detail_favorite)
@@ -762,12 +810,8 @@ private fun CardFavoriteButton(
             contourColor = null,
             interactive = onClick != null,
             cancelSpotlightOnScroll = true,
-            onClick = onClick?.let {
-                {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    it()
-                }
-            },
+            haptic = feedback,
+            onClick = onClick,
             foregroundComposition = true,
             staticSurface = true,
             fixedSize = FavoriteButtonSize,
@@ -780,7 +824,6 @@ private fun CardFavoriteButton(
             )
         }
     } else {
-        val interaction = remember { MutableInteractionSource() }
         val fallbackBg = when {
             liked -> favoriteColor
             dark -> Color(0xFF2C2C2E)
@@ -798,15 +841,11 @@ private fun CardFavoriteButton(
                 .then(
                     if (onClick != null) {
                         Modifier
-                            .couiButtonFeedback(dark, interaction, enabled = true)
-                            .clickable(
-                                interactionSource = interaction,
-                                indication = null,
+                            .softClickable(
+                                dark = dark,
                                 role = Role.Button,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onClick()
-                                },
+                                haptic = feedback,
+                                onClick = onClick,
                             )
                     } else {
                         Modifier

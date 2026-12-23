@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.settings
 
 import android.content.Intent
@@ -19,16 +24,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -47,6 +54,7 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import moe.huiguang.pixiv.design.components.NavigationItem
 import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
@@ -56,14 +64,19 @@ import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.media.DownloadManager
 import moe.huiguang.pixiv.data.media.DownloadTaskStatus
+import moe.huiguang.pixiv.data.net.TranslationProvider
+import moe.huiguang.pixiv.data.net.TranslationScope
 import moe.huiguang.pixiv.data.store.AppLanguage
 import moe.huiguang.pixiv.data.store.SettingsStore
-import moe.huiguang.pixiv.data.store.ThemeMode
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.NextChevron
-import moe.huiguang.pixiv.design.components.RadioSettingItem
+import kotlinx.coroutines.launch
 import moe.huiguang.pixiv.design.components.SwitchSettingItem
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.nav.ExternalLinkIntegration
+import moe.huiguang.pixiv.storage.StorageUsageInspector
+import moe.huiguang.pixiv.storage.StorageUsageSnapshot
+import moe.huiguang.pixiv.storage.formatStorageBytes
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 
 /** Settings: account summary, content filter, language, appearance, visual effects, interaction, storage and about. */
@@ -71,9 +84,12 @@ import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 fun SettingsScreen(
     settings: SettingsStore,
     downloadManager: DownloadManager? = null,
+    storageInspector: StorageUsageInspector? = null,
     onBack: () -> Unit,
     onOpenAbout: () -> Unit,
     onClearCaches: () -> Unit,
+    onOpenStorageManagement: () -> Unit = {},
+    onOpenWebDavSync: () -> Unit = {},
     onOpenLogin: () -> Unit = {},
     onOpenAccountManagement: () -> Unit = {},
     onOpenAccountInfo: () -> Unit = {},
@@ -85,6 +101,8 @@ fun SettingsScreen(
     onOpenDownloadSettings: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     onOpenLanguageSettings: () -> Unit = {},
+    onOpenTranslationSettings: () -> Unit = {},
+    onOpenAppearanceSettings: () -> Unit = {},
     onOpenAutomationSettings: () -> Unit = {},
 ) {
     val dark = CouiTheme.isDark
@@ -100,6 +118,13 @@ fun SettingsScreen(
     val activeDownload = downloadManager?.currentTask?.collectAsState()?.value
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val scope = rememberCoroutineScope()
+    var storageSnapshot by remember { mutableStateOf<StorageUsageSnapshot?>(null) }
+    LaunchedEffect(storageInspector) {
+        if (storageInspector != null) {
+            storageSnapshot = storageInspector.inspect()
+        }
+    }
     var awaitingOpenByDefaultReturn by remember { mutableStateOf(false) }
     var externalLinksApproved by remember(state.externalAppLinksEnabled) {
         mutableStateOf(
@@ -120,12 +145,17 @@ fun SettingsScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner, state.externalAppLinksEnabled) {
+    DisposableEffect(lifecycleOwner, state.externalAppLinksEnabled, storageInspector) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 val warn = awaitingOpenByDefaultReturn
                 awaitingOpenByDefaultReturn = false
                 refreshExternalLinksApproval(warnIfUnselected = warn)
+                if (storageInspector != null) {
+                    scope.launch {
+                        storageSnapshot = storageInspector.inspect()
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -190,7 +220,9 @@ fun SettingsScreen(
                         )
                         else -> stringResource(R.string.settings_not_logged_in)
                     }
-                    Item(
+                    NavigationItem(
+                        identity = hasAccounts,
+                        radius = if (state.session == null) 24.dp else 0.dp,
                         onClick = if (hasAccounts) onOpenAccountManagement else onOpenLogin,
                         trailing = { NextChevron() },
                         summary = {
@@ -215,7 +247,7 @@ fun SettingsScreen(
                     }
                     if (state.session != null) {
                         Divider()
-                        Item(
+                        NavigationItem(
                             onClick = onOpenAccountInfo,
                             trailing = { NextChevron() },
                             summary = {
@@ -236,7 +268,7 @@ fun SettingsScreen(
                 }
 
                 Group(title = stringResource(R.string.profile_group_content)) {
-                    Item(
+                    NavigationItem(
                         onClick = onOpenContentFilter,
                         trailing = { NextChevron() },
                         summary = {
@@ -254,7 +286,7 @@ fun SettingsScreen(
                         )
                     }
                     Divider()
-                    Item(
+                    NavigationItem(
                         onClick = onOpenBlockedTags,
                         trailing = { NextChevron() },
                         summary = {
@@ -274,7 +306,7 @@ fun SettingsScreen(
                 }
 
                 Group(title = stringResource(R.string.settings_app_language_group)) {
-                    Item(
+                    NavigationItem(
                         onClick = onOpenLanguageSettings,
                         trailing = { NextChevron() },
                         summary = {
@@ -291,26 +323,38 @@ fun SettingsScreen(
                             color = colors.title,
                         )
                     }
-                }
-
-                Group(title = stringResource(R.string.settings_appearance)) {
-                    Column(Modifier.selectableGroup()) {
-                        RadioSettingItem(
-                            title = stringResource(R.string.settings_theme_system),
-                            selected = state.themeMode == ThemeMode.SYSTEM,
-                            onSelect = { settings.setThemeMode(ThemeMode.SYSTEM) },
-                        )
-                        Divider()
-                        RadioSettingItem(
-                            title = stringResource(R.string.settings_theme_light),
-                            selected = state.themeMode == ThemeMode.LIGHT,
-                            onSelect = { settings.setThemeMode(ThemeMode.LIGHT) },
-                        )
-                        Divider()
-                        RadioSettingItem(
-                            title = stringResource(R.string.settings_theme_dark),
-                            selected = state.themeMode == ThemeMode.DARK,
-                            onSelect = { settings.setThemeMode(ThemeMode.DARK) },
+                    Divider()
+                    val translationSummary = if (!state.translationConfig.isEnabled) {
+                        stringResource(R.string.translation_provider_off)
+                    } else {
+                        val config = state.translationConfig
+                        val activeEngines = TranslationScope.entries
+                            .filter { it != TranslationScope.TITLE || state.translateNovelTitle }
+                            .map(config::resolveProvider)
+                            .filter { it != TranslationProvider.OFF }
+                            .toSet()
+                        when {
+                            activeEngines.isEmpty() -> stringResource(R.string.translation_provider_off)
+                            activeEngines.size > 1 -> stringResource(R.string.translation_summary_hybrid)
+                            activeEngines.first() == TranslationProvider.CUSTOM_LLM -> stringResource(R.string.translation_provider_llm)
+                            else -> stringResource(R.string.translation_provider_google)
+                        }
+                    }
+                    NavigationItem(
+                        onClick = onOpenTranslationSettings,
+                        trailing = { NextChevron() },
+                        summary = {
+                            Text(
+                                text = translationSummary,
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_translation_title),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
                         )
                     }
                 }
@@ -335,16 +379,18 @@ fun SettingsScreen(
                     }
                 }
 
-                Group(title = stringResource(R.string.settings_visual_effects)) {
-                    SwitchSettingItem(
-                        title = stringResource(R.string.settings_contour_glow),
-                        summary = stringResource(R.string.settings_contour_glow_summary),
-                        checked = state.contourGlow,
-                        onCheckedChange = { settings.setContourGlow(it) },
-                    )
+                Group(title = stringResource(R.string.settings_interface)) {
+                    SettingsEntry(state.themeMode, onOpenAppearanceSettings)
                 }
 
                 Group(title = stringResource(R.string.settings_interaction)) {
+                    SwitchSettingItem(
+                        title = stringResource(R.string.settings_touch_haptics),
+                        summary = stringResource(R.string.settings_touch_haptics_summary),
+                        checked = state.touchHaptics,
+                        onCheckedChange = settings::setTouchHaptics,
+                    )
+                    Divider()
                     SwitchSettingItem(
                         title = stringResource(R.string.settings_scroll_to_top),
                         summary = stringResource(R.string.settings_scroll_to_top_summary),
@@ -366,7 +412,7 @@ fun SettingsScreen(
                         onCheckedChange = { settings.setShowFollowingAuthorWorks(it) },
                     )
                     Divider()
-                    Item(
+                    NavigationItem(
                         onClick = onOpenAutomationSettings,
                         trailing = { NextChevron() },
                         summary = {
@@ -384,7 +430,7 @@ fun SettingsScreen(
                         )
                     }
                     Divider()
-                    Item(
+                    NavigationItem(
                         onClick = onOpenShareFormat,
                         trailing = { NextChevron() },
                         summary = {
@@ -443,7 +489,7 @@ fun SettingsScreen(
                     if (state.externalAppLinksEnabled) {
                         Divider()
                         Item(
-                            onClick = {
+                            onClick = touchAction {
                                 awaitingOpenByDefaultReturn = true
                                 val pkgUri = Uri.parse("package:${context.packageName}")
                                 val opened = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -488,7 +534,7 @@ fun SettingsScreen(
                 }
 
                 Group(title = stringResource(R.string.settings_storage)) {
-                    Item(
+                    NavigationItem(
                         onClick = onOpenQualitySettings,
                         trailing = { NextChevron() },
                         summary = {
@@ -514,7 +560,7 @@ fun SettingsScreen(
                         )
                         else -> stringResource(R.string.settings_download_feature_summary)
                     }
-                    Item(
+                    NavigationItem(
                         onClick = onOpenDownloadSettings,
                         trailing = { NextChevron() },
                         summary = {
@@ -532,7 +578,7 @@ fun SettingsScreen(
                         )
                     }
                     Divider()
-                    Item(
+                    NavigationItem(
                         onClick = onOpenNotificationSettings,
                         trailing = { NextChevron() },
                         summary = {
@@ -550,21 +596,66 @@ fun SettingsScreen(
                         )
                     }
                     Divider()
-                    Item(
-                        onClick = { confirmClear = true },
+                    val storageEntrySummary = if (storageSnapshot != null) {
+                        stringResource(
+                            R.string.settings_storage_entry_summary,
+                            formatStorageBytes(storageSnapshot!!.totalBytes),
+                            formatStorageBytes(storageSnapshot!!.releasableBytes),
+                        )
+                    } else if (cleared) {
+                        stringResource(R.string.settings_clear_done)
+                    } else {
+                        stringResource(R.string.settings_clear_summary)
+                    }
+                    NavigationItem(
+                        onClick = {
+                            if (storageInspector != null) {
+                                onOpenStorageManagement()
+                            } else {
+                                confirmClear = true
+                            }
+                        },
                         trailing = { NextChevron() },
                         summary = {
                             Text(
-                                text = stringResource(
-                                    if (cleared) R.string.settings_clear_done else R.string.settings_clear_summary,
-                                ),
+                                text = storageEntrySummary,
                                 kind = CouiTextKind.ItemSummary,
                                 color = colors.summary,
                             )
                         },
                     ) {
                         Text(
-                            text = stringResource(R.string.settings_clear_cache),
+                            text = stringResource(R.string.storage_title),
+                            kind = CouiTextKind.ItemTitle,
+                            color = colors.title,
+                        )
+                    }
+                    Divider()
+                    val webdavConfigured = state.webdavServerUrl.isNotBlank() &&
+                        state.webdavUsername.isNotBlank() &&
+                        state.webdavPassword.isNotBlank()
+                    val webdavEntrySummary = when {
+                        !webdavConfigured -> stringResource(R.string.webdav_entry_unconfigured)
+                        state.webdavLastSyncAt > 0L -> remember(resources, state.webdavLastSyncSummary) {
+                            resources.webDavEntrySummary(state.webdavLastSyncSummary)
+                        }
+                        else -> stringResource(R.string.webdav_entry_configured)
+                    }
+                    NavigationItem(
+                        onClick = onOpenWebDavSync,
+                        trailing = { NextChevron() },
+                        summary = {
+                            Text(
+                                text = webdavEntrySummary,
+                                kind = CouiTextKind.ItemSummary,
+                                color = colors.summary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.webdav_title),
                             kind = CouiTextKind.ItemTitle,
                             color = colors.title,
                         )
@@ -572,7 +663,8 @@ fun SettingsScreen(
                 }
 
                 Group {
-                    Item(
+                    NavigationItem(
+                        radius = 24.dp,
                         onClick = onOpenAbout,
                         trailing = { NextChevron() },
                     ) {
@@ -608,7 +700,7 @@ fun SettingsScreen(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.action_confirm),
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 onClearCaches()
                 cleared = true
                 confirmClear = false
@@ -618,7 +710,20 @@ fun SettingsScreen(
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = { confirmClear = false },
+            onClick = touchAction { confirmClear = false },
         ),
     )
+}
+
+// The store also holds restore messages. Only shorten a known sync result, including older saves.
+private fun android.content.res.Resources.webDavEntrySummary(summary: String): String {
+    if (summary.isBlank()) return getString(R.string.webdav_entry_configured)
+    val count = Regex("[0-9]+").find(summary)?.value?.toIntOrNull() ?: return summary
+    return when {
+        count > 0 && summary == getString(R.string.webdav_sync_success_fmt, count, count) ->
+            getString(R.string.webdav_synced_encrypted, count)
+        summary == getString(R.string.webdav_sync_success_fmt, count, 0) ->
+            getString(R.string.webdav_synced_count, count)
+        else -> summary
+    }
 }

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.text
 
 import moe.huiguang.pixiv.data.model.NovelBlock
@@ -243,11 +248,23 @@ object ChineseScriptConverter {
             "額额顏颜願愿顯显風风飛飞食食餐餐飲饮飯饭飽饱養养首首香香馬马驅驱駛驶駐驻驗验" +
             "騎骑高高魚鱼鮮鲜鳥鸟雞鸡鳴鸣鳳凤黃黄黑黑默默齊齐齒齿龍龙龜龟"
 
+    // High-frequency unambiguous Simplified -> Traditional pairs missing or unpaired in SIMPLIFIED/TRADITIONAL.
+    private const val EXTRA_S2T_CHARS =
+        "猫貓够夠没沒剧劇帅帥党黨呜嗚酱醬萝蘿袜襪滤濾樱櫻叶葉兰蘭萤螢昼晝痒癢俩倆卧臥哟喲诶誒哔嗶喂餵恒恆涩澀艳豔绚絢绮綺诡詭屿嶼巅巔岚嵐绯緋绛絳鸾鸞鲨鯊蝎蠍蝉蟬苇葦"
+
+    // Characters present as keys in s2tChar (s != t) that remain valid standalone characters in Traditional prose.
+    private val VALID_IN_TRADITIONAL = setOf(
+        '后', '里', '面', '干', '只', '台', '云', '回', '游', '准', '斗', '松', '系', '谷', '舍',
+        '占', '划', '卷', '伙', '范', '余', '于', '丑', '制', '刮', '吊', '吃', '雇', '着',
+    )
+
     private class ConversionMaps(
         val s2tChar: HashMap<Char, Char>,
         val t2sChar: HashMap<Char, Char>,
         val s2tPhrases: Map<Char, List<Pair<String, String>>>,
         val t2sPhrases: Map<Char, List<Pair<String, String>>>,
+        val strictSimplifiedChars: Set<Char>,
+        val strictTraditionalChars: Set<Char>,
     )
 
     private val maps: ConversionMaps by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -261,6 +278,16 @@ object ChineseScriptConverter {
                 s2t.putIfAbsent(s, t)
                 t2s.putIfAbsent(t, s)
             }
+        }
+        var k = 0
+        while (k + 1 < EXTRA_S2T_CHARS.length) {
+            val s = EXTRA_S2T_CHARS[k]
+            val t = EXTRA_S2T_CHARS[k + 1]
+            if (s != t) {
+                s2t[s] = t
+                t2s.putIfAbsent(t, s)
+            }
+            k += 2
         }
         var j = 0
         while (j + 1 < EXTRA_T2S_CHARS.length) {
@@ -299,12 +326,79 @@ object ChineseScriptConverter {
             .sortedByDescending { it.first.length }
             .groupBy { it.first[0] }
 
+        val strictSimplified = s2t.entries
+            .filter { (s, t) -> s != t && s !in VALID_IN_TRADITIONAL && s !in t2s.keys }
+            .mapTo(HashSet()) { it.key }
+        val strictTraditional = t2s.entries
+            .filter { (t, s) -> s != t && t !in s2t.keys }
+            .mapTo(HashSet()) { it.key }
+
         ConversionMaps(
             s2tChar = s2t,
             t2sChar = t2s,
             s2tPhrases = s2tGroup,
             t2sPhrases = t2sGroup,
+            strictSimplifiedChars = strictSimplified,
+            strictTraditionalChars = strictTraditional,
         )
+    }
+
+    /** Returns `true` if [text] contains unambiguous Simplified-only characters or phrases. */
+    fun needsTraditionalConversion(text: String): Boolean {
+        if (text.isEmpty()) return false
+        val currentMaps = maps
+        val phrases = currentMaps.s2tPhrases
+        val strictChars = currentMaps.strictSimplifiedChars
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            val candidates = phrases[ch]
+            var matched = false
+            if (candidates != null) {
+                for ((src, dst) in candidates) {
+                    if (text.regionMatches(i, src, 0, src.length)) {
+                        if (src != dst) return true
+                        i += src.length
+                        matched = true
+                        break
+                    }
+                }
+            }
+            if (!matched) {
+                if (ch in strictChars) return true
+                i++
+            }
+        }
+        return false
+    }
+
+    /** Returns `true` if [text] contains unambiguous Traditional-only characters or phrases. */
+    fun needsSimplifiedConversion(text: String): Boolean {
+        if (text.isEmpty()) return false
+        val currentMaps = maps
+        val phrases = currentMaps.t2sPhrases
+        val strictChars = currentMaps.strictTraditionalChars
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            val candidates = phrases[ch]
+            var matched = false
+            if (candidates != null) {
+                for ((src, dst) in candidates) {
+                    if (text.regionMatches(i, src, 0, src.length)) {
+                        if (src != dst) return true
+                        i += src.length
+                        matched = true
+                        break
+                    }
+                }
+            }
+            if (!matched) {
+                if (ch in strictChars) return true
+                i++
+            }
+        }
+        return false
     }
 
     /** Converts [text] using pure local tables according to [mode]. */

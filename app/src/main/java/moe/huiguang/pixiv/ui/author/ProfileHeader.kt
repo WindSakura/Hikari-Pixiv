@@ -1,10 +1,14 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.author
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,13 +45,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -68,13 +70,24 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.UserProfile
+import moe.huiguang.pixiv.data.net.TranslationConfig
+import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.design.components.FollowChip
 import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.GlowSurface
+import moe.huiguang.pixiv.design.components.ArtworkAnchor
 import moe.huiguang.pixiv.design.components.RetryableImage
+import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.StatValue
+import moe.huiguang.pixiv.ui.common.TranslatedStatusNote
+import moe.huiguang.pixiv.ui.common.TranslationGlowChip
 import moe.huiguang.pixiv.ui.common.copyPlainText
+import moe.huiguang.pixiv.ui.common.rememberInlineTranslation
 import moe.huiguang.pixiv.ui.common.rememberTextHasOverflow
 
 private val AuthorCoverShape = RoundedCornerShape(20.dp)
@@ -105,11 +118,12 @@ internal fun ProfileHeader(
     onNameRowPositioned: (Float) -> Unit,
     onRequestExternalLink: (AuthorLink) -> Unit,
     onOpenImagePreview: (imageUrl: String, tag: String) -> Unit = { _, _ -> },
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val context = LocalContext.current
     val resources = LocalResources.current
-    val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val nameShiftPx = with(density) { 10.dp.toPx() }
     val displayUid = profile?.id?.takeIf { it.isNotBlank() } ?: userId
@@ -138,21 +152,23 @@ internal fun ProfileHeader(
                         .padding(bottom = 38.dp),
                 ) {
                     val coverHeight = (maxWidth / 1.9f).coerceAtMost(220.dp)
+                    val coverAnchor = rememberArtworkAnchor(displayUid to coverUrl, 20.dp)
                     Box(
                         Modifier
                             .fillMaxWidth()
                             .height(coverHeight)
                             .clip(AuthorCoverShape)
                             .background(colors.card, AuthorCoverShape)
-                            .clickable(role = Role.Image) {
-                                onOpenImagePreview(coverUrl, "user_cover_$displayUid")
+                            .softClickable(role = Role.Image) {
+                                coverAnchor.withMotion { onOpenImagePreview(coverUrl, "user_cover_$displayUid") }
                             },
                     ) {
                         RetryableImage(
                             url = coverUrl,
                             contentDescription = profile?.name,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            onReadyChanged = coverAnchor?.let { a -> { a.ready = it } },
+                            modifier = Modifier.fillMaxSize().artworkSource(coverAnchor),
                         )
                         Box(
                             Modifier
@@ -181,14 +197,15 @@ internal fun ProfileHeader(
                         uid = displayUid,
                         summaryColor = colors.summary,
                         onCopy = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             copyPlainText(context, "uid", displayUid, resources.getString(R.string.author_uid_copied))
                         },
                     )
                 }
 
                 val avatarUrl = profile?.avatarUrl.orEmpty()
+                val avatarAnchor = rememberArtworkAnchor(displayUid to avatarUrl, 32.5.dp, avatarUrl.isNotBlank())
                 AuthorAvatar(
+                    anchor = avatarAnchor,
                     avatarUrl = avatarUrl,
                     size = 72.dp,
                     ringWidth = 3.5.dp,
@@ -201,8 +218,8 @@ internal fun ProfileHeader(
                             if (avatarUrl.isNotBlank()) {
                                 Modifier
                                     .clip(CircleShape)
-                                    .clickable(role = Role.Image) {
-                                        onOpenImagePreview(avatarUrl, "user_avatar_$displayUid")
+                                    .softClickable(role = Role.Image) {
+                                        avatarAnchor.withMotion { onOpenImagePreview(avatarUrl, "user_avatar_$displayUid") }
                                     }
                             } else {
                                 Modifier
@@ -258,7 +275,6 @@ internal fun ProfileHeader(
                     uid = displayUid,
                     summaryColor = colors.summary,
                     onCopy = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         copyPlainText(context, "uid", displayUid, resources.getString(R.string.author_uid_copied))
                     },
                 )
@@ -273,7 +289,9 @@ internal fun ProfileHeader(
                     },
             ) {
                 val avatarUrl = profile?.avatarUrl.orEmpty()
+                val avatarAnchor = rememberArtworkAnchor(displayUid to avatarUrl, 32.dp, avatarUrl.isNotBlank())
                 AuthorAvatar(
+                    anchor = avatarAnchor,
                     avatarUrl = avatarUrl,
                     size = 64.dp,
                     ringWidth = 0.dp,
@@ -282,8 +300,8 @@ internal fun ProfileHeader(
                     modifier = if (avatarUrl.isNotBlank()) {
                         Modifier
                             .clip(CircleShape)
-                            .clickable(role = Role.Image) {
-                                onOpenImagePreview(avatarUrl, "user_avatar_$displayUid")
+                            .softClickable(role = Role.Image) {
+                                avatarAnchor.withMotion { onOpenImagePreview(avatarUrl, "user_avatar_$displayUid") }
                             }
                     } else {
                         Modifier
@@ -329,6 +347,8 @@ internal fun ProfileHeader(
                 backdrop = backdrop,
                 dark = dark,
                 onLinkClick = onRequestExternalLink,
+                translation = translation,
+                translationConfig = translationConfig,
             )
         }
         if (profile != null && profileLinks.isNotEmpty()) {
@@ -374,6 +394,7 @@ internal fun AuthorAvatar(
     ringColor: Color,
     placeholderColor: Color,
     modifier: Modifier = Modifier,
+    anchor: ArtworkAnchor? = null,
 ) {
     Box(
         modifier = modifier
@@ -385,11 +406,13 @@ internal fun AuthorAvatar(
         if (avatarUrl.isNotBlank()) {
             RetryableImage(
                 url = avatarUrl,
+                onReadyChanged = anchor?.let { a -> { a.ready = it } },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
+                    .artworkSource(anchor)
                     .background(placeholderColor),
             )
         } else {
@@ -418,7 +441,7 @@ internal fun UidCopyChip(
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .clip(UidChipShape)
-            .clickable(onClick = onCopy)
+            .softClickable(onClick = onCopy)
             .padding(horizontal = 4.dp, vertical = 2.dp),
     )
 }
@@ -431,16 +454,33 @@ private fun AuthorBioCard(
     backdrop: CouiBackdrop,
     dark: Boolean,
     onLinkClick: (AuthorLink) -> Unit,
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     var expanded by remember(comment) { mutableStateOf(false) }
+    val translator = rememberInlineTranslation(
+        sourceText = comment,
+        service = translation,
+        config = translationConfig,
+        translationScope = TranslationScope.AUTHOR,
+    )
+    val displayText = if (translator.showingTranslated && !translator.translatedText.isNullOrBlank()) {
+        translator.translatedText.orEmpty()
+    } else {
+        comment
+    }
 
-    val annotatedComment = remember(comment, inlineLinks, colors.accent) {
-        buildLinkedBioAnnotatedString(
-            text = comment,
-            inlineLinks = inlineLinks,
-            linkColor = colors.accent,
-            onLinkClick = onLinkClick,
-        )
+    val annotatedComment = remember(displayText, comment, inlineLinks, translator.showingTranslated, colors.accent) {
+        if (translator.showingTranslated) {
+            androidx.compose.ui.text.AnnotatedString(displayText)
+        } else {
+            buildLinkedBioAnnotatedString(
+                text = comment,
+                inlineLinks = inlineLinks,
+                linkColor = colors.accent,
+                onLinkClick = onLinkClick,
+            )
+        }
     }
     val bioTextStyle = remember(colors.title) {
         TextStyle(
@@ -481,22 +521,73 @@ private fun AuthorBioCard(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (canExpand) {
+            translator.errorMessage?.let { err ->
+                Spacer(Modifier.height(6.dp))
+                BasicText(
+                    text = stringResource(R.string.translation_inline_error, err),
+                    style = TextStyle(
+                        color = colors.summary,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                    ),
+                )
+            }
+            if (canExpand || translator.available) {
                 Spacer(Modifier.height(10.dp))
+                val showAutoTranslatedNote =
+                    translator.available &&
+                        translator.isAutoTranslate &&
+                        translator.showingTranslated &&
+                        !translator.translatedText.isNullOrBlank()
+                val showAutoTranslatingNote =
+                    translator.available && translator.isAutoTranslate && translator.loading
+                val showTranslateButton =
+                    translator.available && !showAutoTranslatedNote && !showAutoTranslatingNote
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 2.dp),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(
+                        if (showAutoTranslatedNote || showAutoTranslatingNote) 12.dp else 8.dp,
+                        Alignment.End,
+                    ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GlowChip(
-                        text = stringResource(if (expanded) R.string.detail_collapse else R.string.detail_expand),
-                        selected = true,
-                        onClick = { expanded = !expanded },
-                        backdrop = backdrop,
-                        dark = dark,
-                    )
+                    if (showAutoTranslatedNote) {
+                        TranslatedStatusNote(
+                            controller = translator,
+                            summaryColor = colors.summary,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    } else if (showAutoTranslatingNote) {
+                        Text(
+                            text = stringResource(R.string.translation_loading),
+                            kind = CouiTextKind.GroupFooter,
+                            color = colors.summary,
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                    } else if (showTranslateButton) {
+                        TranslationGlowChip(
+                            controller = translator,
+                            backdrop = backdrop,
+                            dark = dark,
+                        )
+                    }
+                    if (canExpand) {
+                        GlowChip(
+                            text = stringResource(if (expanded) R.string.detail_collapse else R.string.detail_expand),
+                            selected = true,
+                            onClick = { expanded = !expanded },
+                            backdrop = backdrop,
+                            dark = dark,
+                        )
+                    }
                 }
             }
         }
@@ -511,7 +602,6 @@ internal fun AuthorLinkChip(
     accent: Color,
     onClick: () -> Unit,
 ) {
-    val haptics = LocalHapticFeedback.current
     val chipColor = platformChipColor(link.platform, dark = dark, fallbackAccent = accent)
     GlowSurface(
         backdrop = backdrop,
@@ -523,7 +613,6 @@ internal fun AuthorLinkChip(
         colored = chipColor,
         cancelSpotlightOnScroll = true,
         onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onClick()
         },
         foregroundComposition = true,

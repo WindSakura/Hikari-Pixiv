@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.common
 
 import androidx.compose.animation.animateContentSize
@@ -41,10 +46,15 @@ import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.shape.CouiShape
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.CaptionTarget
 import moe.huiguang.pixiv.data.model.parseCaptionContent
+import moe.huiguang.pixiv.data.net.TranslationConfig
+import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.design.components.GlowChip
 
 /**
@@ -60,6 +70,8 @@ fun IntroCard(
     rawHtml: String? = null,
     onInternalLink: ((CaptionTarget) -> Unit)? = null,
     onExternalLink: ((String) -> Unit)? = null,
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     val shape = CouiShape(20.dp, 3f)
     val cardBackdrop = rememberCouiBackdrop()
@@ -87,6 +99,8 @@ fun IntroCard(
             rawHtml = rawHtml,
             onInternalLink = onInternalLink,
             onExternalLink = onExternalLink,
+            translation = translation,
+            translationConfig = translationConfig,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
@@ -111,15 +125,28 @@ fun ExpandableText(
     rawHtml: String? = null,
     onInternalLink: ((CaptionTarget) -> Unit)? = null,
     onExternalLink: ((String) -> Unit)? = null,
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     val linksEnabled = rawHtml != null || onInternalLink != null || onExternalLink != null
     val parsedCaption = remember(text, rawHtml, linksEnabled) {
         if (linksEnabled) parseCaptionContent(rawHtml ?: text) else null
     }
-    val displayText = parsedCaption?.text?.ifBlank { text } ?: text
-    var expanded by remember(displayText) { mutableStateOf(false) }
-    val annotated = remember(displayText, parsedCaption, colors.accent, onInternalLink, onExternalLink) {
-        if (parsedCaption == null || parsedCaption.links.isEmpty()) {
+    val originalText = parsedCaption?.text?.ifBlank { text } ?: text
+    val translator = rememberInlineTranslation(
+        sourceText = originalText,
+        service = translation,
+        config = translationConfig,
+        translationScope = TranslationScope.CAPTION,
+    )
+    val displayText = if (translator.showingTranslated && !translator.translatedText.isNullOrBlank()) {
+        translator.translatedText.orEmpty()
+    } else {
+        originalText
+    }
+    var expanded by remember(originalText) { mutableStateOf(false) }
+    val annotated = remember(displayText, originalText, parsedCaption, translator.showingTranslated, colors.accent, onInternalLink, onExternalLink) {
+        if (translator.showingTranslated || parsedCaption == null || parsedCaption.links.isEmpty()) {
             AnnotatedString(displayText)
         } else {
             buildCaptionAnnotatedString(
@@ -155,22 +182,74 @@ fun ExpandableText(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (canExpand) {
+            translator.errorMessage?.let { err ->
+                Spacer(Modifier.height(6.dp))
+                BasicText(
+                    text = stringResource(R.string.translation_inline_error, err),
+                    style = TextStyle(
+                        color = colors.summary,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                    ),
+                )
+            }
+            if (canExpand || translator.available) {
                 Spacer(Modifier.height(10.dp))
                 val chipBackdrop = backdrop ?: rememberCouiBackdrop()
+                val showAutoTranslatedNote =
+                    translator.available &&
+                        translator.isAutoTranslate &&
+                        translator.showingTranslated &&
+                        !translator.translatedText.isNullOrBlank()
+                val showAutoTranslatingNote =
+                    translator.available && translator.isAutoTranslate && translator.loading
+                val showTranslateButton =
+                    translator.available && !showAutoTranslatedNote && !showAutoTranslatingNote
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 4.dp),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(
+                        if (showAutoTranslatedNote || showAutoTranslatingNote) 12.dp else 8.dp,
+                        Alignment.End,
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GlowChip(
-                        text = if (expanded) collapseLabel else expandLabel,
-                        selected = true,
-                        onClick = { expanded = !expanded },
-                        backdrop = chipBackdrop,
-                        dark = dark,
-                    )
+                    if (showAutoTranslatedNote) {
+                        TranslatedStatusNote(
+                            controller = translator,
+                            summaryColor = colors.summary,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    } else if (showAutoTranslatingNote) {
+                        Text(
+                            text = stringResource(R.string.translation_loading),
+                            kind = CouiTextKind.GroupFooter,
+                            color = colors.summary,
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                    } else if (showTranslateButton) {
+                        TranslationGlowChip(
+                            controller = translator,
+                            backdrop = chipBackdrop,
+                            dark = dark,
+                        )
+                    }
+                    if (canExpand) {
+                        GlowChip(
+                            text = if (expanded) collapseLabel else expandLabel,
+                            selected = true,
+                            onClick = { expanded = !expanded },
+                            backdrop = chipBackdrop,
+                            dark = dark,
+                        )
+                    }
                 }
             }
         }

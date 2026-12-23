@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.detail
 
 import androidx.compose.runtime.Composable
@@ -6,6 +11,7 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.media.DownloadManager
 import moe.huiguang.pixiv.data.media.ImageDownloader
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.repo.EngagementRepository
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.icons.LucideThin
@@ -29,11 +35,13 @@ fun IllustDetailScreen(
     settings: SettingsStore,
     onBack: () -> Unit,
     onOpenViewer: (Int) -> Unit,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?, commentsDisabled: Boolean) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
     onSearchTag: (String) -> Unit,
     onOpenAsNovel: (String) -> Unit,
+    translation: TranslationService? = null,
 ) {
     val controller = rememberArtworkDetailController(
         workId = workId,
@@ -51,11 +59,13 @@ fun IllustDetailScreen(
             api = api,
             onBack = onBack,
             onOpenViewer = onOpenViewer,
+            onOpenComments = onOpenComments,
             onOpenAuthor = onOpenAuthor,
             onOpenSeries = { seriesId, startId -> onOpenSeries("manga", seriesId, startId) },
             onOpenLinked = onOpenLinked,
             onSearchTag = onSearchTag,
             onOpenAsNovel = onOpenAsNovel,
+            translation = translation,
         )
         return
     }
@@ -66,6 +76,7 @@ fun IllustDetailScreen(
         api = api,
         onBack = onBack,
         onOpenViewer = onOpenViewer,
+        onOpenComments = onOpenComments,
         onOpenAuthor = onOpenAuthor,
         onOpenSeries = { seriesId, startId -> onOpenSeries("illust", seriesId, startId) },
         onOpenLinked = onOpenLinked,
@@ -73,5 +84,6 @@ fun IllustDetailScreen(
         onOpenAsNovel = onOpenAsNovel,
         primaryViewIcon = { _, _ -> LucideThin.Maximize2 },
         primaryViewDescription = { _, _ -> stringResource(R.string.detail_action_view_image) },
+        translation = translation,
     )
 }

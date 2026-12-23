@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.store
 
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -6,6 +11,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import moe.huiguang.pixiv.data.media.DownloadFolderRule
 import moe.huiguang.pixiv.data.media.DownloadHistoryRecord
 import moe.huiguang.pixiv.data.model.FollowingRestrict
+import moe.huiguang.pixiv.data.media.TrustedDownloadManifestEntry
+import moe.huiguang.pixiv.data.media.VerifiedFileFingerprint
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.RankingMode
 import moe.huiguang.pixiv.data.model.RecommendFilterConfig
@@ -17,13 +24,27 @@ import moe.huiguang.pixiv.data.model.SearchHistoryEntry
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.model.SearchRatingFilter
 import moe.huiguang.pixiv.data.model.SearchSortOrder
+import moe.huiguang.pixiv.data.model.normalizeHistoryTimestamp
 import moe.huiguang.pixiv.data.net.OAuthTokenResponse
 import moe.huiguang.pixiv.data.net.Session
 import moe.huiguang.pixiv.data.net.SessionHolder
 import moe.huiguang.pixiv.data.net.StoredAccount
+import moe.huiguang.pixiv.data.net.TranslationConfig
+import moe.huiguang.pixiv.data.net.TranslationProvider
+import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.data.net.TranslationTargetLanguage
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+
+/** Bitmask selecting which work types open directly into immersive viewer/reader mode. */
+object ImmersiveViewingMask {
+    const val NONE = 0
+    const val ILLUST = 1 shl 0
+    const val MANGA = 1 shl 1
+    const val NOVEL = 1 shl 2
+    const val ALL = ILLUST or MANGA or NOVEL
+}
 
 /** Display languages the app ships with; `SYSTEM` follows the device locale. */
 enum class AppLanguage(val tag: String) {
@@ -90,6 +111,21 @@ enum class ChineseScriptMode(val key: String) {
     companion object {
         fun fromKey(value: String?): ChineseScriptMode =
             entries.firstOrNull { it.key == value } ?: ORIGINAL
+    }
+}
+
+enum class TagHeaderStyle(val key: String) {
+    /** Original pre-Pixpedia layout (cover + tag + official translation + count + favorite chip). */
+    CLASSIC_NO_PIXPEDIA("classic"),
+    /** First Pixpedia integration layout before the Magazine Hero redesign. */
+    COMPACT_PIXPEDIA("compact"),
+    /** Ambient cover wash, unified action strip, horizontal disambiguation, expandable abstract. */
+    MAGAZINE_HERO("magazine"),
+    ;
+
+    companion object {
+        fun fromKey(value: String?): TagHeaderStyle =
+            entries.firstOrNull { it.key == value } ?: MAGAZINE_HERO
     }
 }
 
@@ -231,10 +267,13 @@ data class SettingsState(
     val waterfallQuality: ImageQuality = ImageQuality.LOW,
     val listQuality: ImageQuality = ImageQuality.MEDIUM,
     val detailQuality: ImageQuality = ImageQuality.MEDIUM,
+    val viewerQuality: ImageQuality = ImageQuality.ORIGINAL,
+    val touchHaptics: Boolean = true,
     val bottomBarScrollToTop: Boolean = true,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val contourGlow: Boolean = true,
+    val sharedViewEnabled: Boolean = true,
     val leftHanded: Boolean = false,
     val welcomeAccepted: Boolean = false,
     val history: List<HistoryEntry> = emptyList(),
@@ -242,6 +281,7 @@ data class SettingsState(
     val favoriteTags: List<String> = emptyList(),
     val blockedTags: List<String> = emptyList(),
     val downloadTreeUri: String = "",
+    val downloadScanTreeUri: String = "",
     val downloadNameFormat: String = "",
     val downloadAutoFolder: Boolean = true,
     val downloadFolderRule: DownloadFolderRule = DownloadFolderRule.BY_ARTIST_WORK,
@@ -251,6 +291,7 @@ data class SettingsState(
     val externalAppLinksEnabled: Boolean = true,
     val workShareFormat: String = "",
     val authorShareFormat: String = "",
+    val tagShareFormat: String = "",
     val skippedUpdateTag: String = "",
     val viewerVertical: Boolean = true,
     val developerModeEnabled: Boolean = false,
@@ -292,8 +333,61 @@ data class SettingsState(
     val searchHistoryFilter: Int = 0,
     val historyFilter: Int = 0,
     val downloadHistoryFilter: Int = 0,
+    val translationProvider: TranslationProvider = TranslationProvider.OFF,
+    val translationTargetLanguage: TranslationTargetLanguage = TranslationTargetLanguage.FOLLOW_APP,
+    val translationLlmBaseUrl: String = "",
+    val translationLlmApiKey: String = "",
+    val translationLlmModel: String = "",
+    val translationLlmPrompt: String = "",
+    val translationNovelEngine: TranslationProvider = TranslationProvider.CUSTOM_LLM,
+    val translationTitleEngine: TranslationProvider = TranslationProvider.GOOGLE,
+    val translationCaptionEngine: TranslationProvider = TranslationProvider.GOOGLE,
+    val translationTagEngine: TranslationProvider = TranslationProvider.GOOGLE,
+    val translationPixpediaEngine: TranslationProvider = TranslationProvider.GOOGLE,
+    val translationAuthorEngine: TranslationProvider = TranslationProvider.GOOGLE,
+    val translationCommentEngine: TranslationProvider = TranslationProvider.GOOGLE,
+    val translateNovelTitle: Boolean = false,
+    val autoTranslate: Boolean = false,
+    val immersiveViewingMask: Int = ImmersiveViewingMask.NONE,
+    val webdavServerUrl: String = "",
+    val webdavUsername: String = "",
+    val webdavPassword: String = "",
+    val webdavRemoteDir: String = SettingsStore.DEFAULT_WEBDAV_REMOTE_DIR,
+    val webdavPassphrase: String = "",
+    val webdavEncryptAll: Boolean = true,
+    val webdavSyncAccounts: Boolean = false,
+    val webdavLastSyncAt: Long = 0L,
+    val webdavLastSyncSummary: String = "",
+    val tagHeaderStyle: TagHeaderStyle = TagHeaderStyle.MAGAZINE_HERO,
     val reader: ReaderStyle = ReaderStyle(),
 ) {
+    val immersiveViewing: Boolean
+        get() = immersiveViewingMask != ImmersiveViewingMask.NONE
+
+    fun isImmersiveFor(kind: String): Boolean = when (kind) {
+        "novel" -> (immersiveViewingMask and ImmersiveViewingMask.NOVEL) != 0
+        "manga" -> (immersiveViewingMask and ImmersiveViewingMask.MANGA) != 0
+        else -> (immersiveViewingMask and ImmersiveViewingMask.ILLUST) != 0
+    }
+
+    val translationConfig: TranslationConfig
+        get() = TranslationConfig(
+            provider = translationProvider,
+            targetLanguage = translationTargetLanguage,
+            llmBaseUrl = translationLlmBaseUrl,
+            llmApiKey = translationLlmApiKey,
+            llmModel = translationLlmModel,
+            llmSystemPrompt = translationLlmPrompt,
+            autoTranslate = autoTranslate,
+            novelEngine = translationNovelEngine,
+            titleEngine = translationTitleEngine,
+            captionEngine = translationCaptionEngine,
+            tagEngine = translationTagEngine,
+            pixpediaEngine = translationPixpediaEngine,
+            authorEngine = translationAuthorEngine,
+            commentEngine = translationCommentEngine,
+            translateNovelTitle = translateNovelTitle,
+        )
     val activeAccount: StoredAccount?
         get() = session?.userId?.let { uid -> accounts.firstOrNull { it.userId == uid } }
     val revealR18: Boolean get() = r18Filter == ContentFilterPolicy.SHOW
@@ -332,7 +426,7 @@ class SettingsStore(private val store: KeyValueStore) {
     val current: SettingsState get() = _state.value
 
     @Volatile
-    var onSessionInvalidated: (() -> Unit)? = null
+    var onSessionInvalidated: ((String?) -> Unit)? = null
 
     init {
         publishSession(_state.value.session)
@@ -348,6 +442,7 @@ class SettingsStore(private val store: KeyValueStore) {
     // --------------------------------------------------------------- session
 
     fun saveSession(cookie: String, userId: String) {
+        val prevUid = _state.value.session?.userId
         val existing = _state.value.accounts.firstOrNull { it.userId == userId }
         val updatedAccount = (existing ?: StoredAccount(userId = userId)).copy(
             cookie = cookie,
@@ -364,6 +459,7 @@ class SettingsStore(private val store: KeyValueStore) {
             session = next,
             sessionUserName = updatedAccount.name,
             accounts = nextAccounts,
+            history = if (prevUid != next.userId) loadHistoryFor(next.userId) else _state.value.history,
         )
     }
 
@@ -389,11 +485,13 @@ class SettingsStore(private val store: KeyValueStore) {
      * preserving any previously known profile metadata omitted by a partial refresh.
      */
     fun saveOAuthAccount(tokens: OAuthTokenResponse) {
+        val prevUid = _state.value.session?.userId
         val existing = _state.value.accounts.firstOrNull { it.userId == tokens.userId }
         val resolvedName = tokens.userName.trim().ifEmpty { existing?.name.orEmpty() }
         val resolvedAccount = tokens.userAccount.trim().ifEmpty { existing?.account.orEmpty() }
         val resolvedMail = tokens.mailAddress.trim().ifEmpty { existing?.mailAddress.orEmpty() }
         val resolvedAvatar = tokens.avatarUrl.trim().ifEmpty { existing?.avatarUrl.orEmpty() }
+        val resolvedBackground = existing?.backgroundUrl.orEmpty()
         val metadataSynced = tokens.hasUserMetadata || existing?.metadataSynced == true
         val updatedAccount = StoredAccount(
             userId = tokens.userId,
@@ -405,6 +503,7 @@ class SettingsStore(private val store: KeyValueStore) {
             account = resolvedAccount,
             mailAddress = resolvedMail,
             avatarUrl = resolvedAvatar,
+            backgroundUrl = resolvedBackground,
             isPremium = if (tokens.hasUserMetadata) tokens.isPremium else (existing?.isPremium ?: false),
             xRestrict = if (tokens.hasUserMetadata) tokens.xRestrict else (existing?.xRestrict ?: 0),
             isMailAuthorized = if (tokens.hasUserMetadata) tokens.isMailAuthorized else (existing?.isMailAuthorized ?: false),
@@ -420,6 +519,7 @@ class SettingsStore(private val store: KeyValueStore) {
             session = next,
             sessionUserName = updatedAccount.name,
             accounts = nextAccounts,
+            history = if (prevUid != next.userId) loadHistoryFor(next.userId) else _state.value.history,
         )
     }
 
@@ -446,17 +546,22 @@ class SettingsStore(private val store: KeyValueStore) {
         }
     }
 
-    /** Updates cached display metadata (nickname, avatar, handle) for a stored account. */
+    /**
+     * Updates cached display metadata (nickname, avatar, handle, cover) for a stored account.
+     * Passing `backgroundUrl = null` preserves the existing cover URL, while `""` clears it.
+     */
     fun updateAccountProfile(
         userId: String,
         name: String = "",
         avatarUrl: String = "",
         account: String = "",
+        backgroundUrl: String? = null,
     ) {
         val cleanName = name.trim()
         val cleanAvatar = avatarUrl.trim()
         val cleanAccount = account.trim()
-        if (cleanName.isEmpty() && cleanAvatar.isEmpty() && cleanAccount.isEmpty()) return
+        val cleanBackground = backgroundUrl?.trim()
+        if (cleanName.isEmpty() && cleanAvatar.isEmpty() && cleanAccount.isEmpty() && cleanBackground == null) return
 
         val currentAccounts = _state.value.accounts
         val index = currentAccounts.indexOfFirst { it.userId == userId }
@@ -472,6 +577,7 @@ class SettingsStore(private val store: KeyValueStore) {
             name = cleanName.ifEmpty { existing.name },
             avatarUrl = cleanAvatar.ifEmpty { existing.avatarUrl },
             account = cleanAccount.ifEmpty { existing.account },
+            backgroundUrl = cleanBackground ?: existing.backgroundUrl,
         )
         if (updated == existing && (userId != _state.value.session?.userId || updated.name == _state.value.sessionUserName)) {
             return
@@ -502,6 +608,7 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(
             session = nextSession,
             sessionUserName = target.name,
+            history = loadHistoryFor(nextSession.userId),
         )
         return true
     }
@@ -516,6 +623,7 @@ class SettingsStore(private val store: KeyValueStore) {
     fun removeAccount(userId: String): Boolean {
         val currentAccounts = _state.value.accounts
         if (currentAccounts.none { it.userId == userId }) return false
+        removeHistoryFor(userId)
         val nextAccounts = currentAccounts.filterNot { it.userId == userId }
         persistAccounts(nextAccounts)
         val removingActive = _state.value.session?.userId == userId
@@ -533,6 +641,7 @@ class SettingsStore(private val store: KeyValueStore) {
                 session = nextSession,
                 sessionUserName = fallback.name,
                 accounts = nextAccounts,
+                history = loadHistoryFor(nextSession.userId),
             )
         } else {
             clearActiveSessionKeys()
@@ -541,6 +650,7 @@ class SettingsStore(private val store: KeyValueStore) {
                 session = null,
                 sessionUserName = "",
                 accounts = emptyList(),
+                history = loadHistoryFor(null),
             )
         }
         return true
@@ -566,17 +676,33 @@ class SettingsStore(private val store: KeyValueStore) {
             session = null,
             sessionUserName = "",
             accounts = nextAccounts,
+            history = loadHistoryFor(null),
         )
-        onSessionInvalidated?.invoke()
+        if (!activeUid.isNullOrBlank()) {
+            removeHistoryFor(activeUid)
+        }
+        onSessionInvalidated?.invoke(activeUid)
     }
 
     /** Clears all stored accounts and active session credentials. */
     fun logout() {
+        val uidsToClear = buildSet {
+            _state.value.session?.userId?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+            _state.value.accounts.forEach { acct ->
+                acct.userId.trim().takeIf { it.isNotEmpty() }?.let(::add)
+            }
+        }
+        uidsToClear.forEach(::removeHistoryFor)
         store.remove(KEY_ACCOUNTS)
         clearActiveSessionKeys()
         clearNotificationBaselines()
         publishSession(null)
-        _state.value = _state.value.copy(session = null, sessionUserName = "", accounts = emptyList())
+        _state.value = _state.value.copy(
+            session = null,
+            sessionUserName = "",
+            accounts = emptyList(),
+            history = loadHistoryFor(null),
+        )
     }
 
     private fun upsertAccount(list: List<StoredAccount>, account: StoredAccount): List<StoredAccount> {
@@ -644,47 +770,61 @@ class SettingsStore(private val store: KeyValueStore) {
         setR18Filter(if (value) ContentFilterPolicy.SHOW else ContentFilterPolicy.BLUR)
     }
 
+    @Synchronized
     fun setR18Filter(policy: ContentFilterPolicy) {
         store.putString(KEY_R18_POLICY, policy.key)
         store.putBoolean(KEY_REVEAL_R18, policy == ContentFilterPolicy.SHOW)
-        _state.value = _state.value.copy(r18Filter = policy)
+        updatePreference("r18Filter", _state.value.copy(r18Filter = policy))
     }
 
+    @Synchronized
     fun setR18gFilter(policy: ContentFilterPolicy) {
         store.putString(KEY_R18G_POLICY, policy.key)
-        _state.value = _state.value.copy(r18gFilter = policy)
+        updatePreference("r18gFilter", _state.value.copy(r18gFilter = policy))
     }
 
+    @Synchronized
     fun setAiFilter(policy: ContentFilterPolicy) {
         store.putString(KEY_AI_POLICY, policy.key)
-        _state.value = _state.value.copy(aiFilter = policy)
+        updatePreference("aiFilter", _state.value.copy(aiFilter = policy))
     }
 
+    @Synchronized
     fun setRecommendQuality(level: RecommendQualityLevel) {
         store.putString(KEY_RECOMMEND_QUALITY, level.key)
-        _state.value = _state.value.copy(recommendQuality = level)
+        updatePreference("recommendQuality", _state.value.copy(recommendQuality = level))
     }
 
+    @Synchronized
     fun setHideBookmarkedInRecommend(hide: Boolean) {
         store.putBoolean(KEY_HIDE_BOOKMARKED_IN_RECOMMEND, hide)
-        _state.value = _state.value.copy(hideBookmarkedInRecommend = hide)
+        updatePreference("hideBookmarkedInRecommend", _state.value.copy(hideBookmarkedInRecommend = hide))
     }
 
+    @Synchronized
     fun setWaterfallQuality(quality: ImageQuality) {
         val safe = ImageQuality.coerceCardQuality(quality)
         store.putString(KEY_WATERFALL_QUALITY, safe.key)
-        _state.value = _state.value.copy(waterfallQuality = safe)
+        updatePreference("waterfallQuality", _state.value.copy(waterfallQuality = safe))
     }
 
+    @Synchronized
     fun setListQuality(quality: ImageQuality) {
         val safe = ImageQuality.coerceCardQuality(quality)
         store.putString(KEY_LIST_QUALITY, safe.key)
-        _state.value = _state.value.copy(listQuality = safe)
+        updatePreference("listQuality", _state.value.copy(listQuality = safe))
     }
 
+    @Synchronized
     fun setDetailQuality(quality: ImageQuality) {
         store.putString(KEY_DETAIL_QUALITY, quality.key)
-        _state.value = _state.value.copy(detailQuality = quality)
+        updatePreference("detailQuality", _state.value.copy(detailQuality = quality))
+    }
+
+    @Synchronized
+    fun setViewerQuality(quality: ImageQuality) {
+        store.putString(KEY_VIEWER_QUALITY, quality.key)
+        updatePreference("viewerQuality", _state.value.copy(viewerQuality = quality))
     }
 
     fun setDeveloperModeEnabled(enabled: Boolean) {
@@ -692,9 +832,10 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(developerModeEnabled = enabled)
     }
 
+    @Synchronized
     fun setShowFollowingAuthorWorks(enabled: Boolean) {
         store.putBoolean(KEY_SHOW_FOLLOWING_AUTHOR_WORKS, enabled)
-        _state.value = _state.value.copy(showFollowingAuthorWorks = enabled)
+        updatePreference("showFollowingAuthorWorks", _state.value.copy(showFollowingAuthorWorks = enabled))
     }
 
     fun setNotifFollowedYou(enabled: Boolean) {
@@ -766,34 +907,40 @@ class SettingsStore(private val store: KeyValueStore) {
         store.putString(KEY_NOTIF_LAST_LOCAL_SERIES_AT, nowMs.toString())
     }
 
+    @Synchronized
     fun setAutoFollowOnBookmark(enabled: Boolean) {
         store.putBoolean(KEY_AUTO_FOLLOW_ON_BOOKMARK, enabled)
-        _state.value = _state.value.copy(autoFollowOnBookmark = enabled)
+        updatePreference("autoFollowOnBookmark", _state.value.copy(autoFollowOnBookmark = enabled))
     }
 
+    @Synchronized
     fun setAutoDownloadOnBookmark(enabled: Boolean) {
         store.putBoolean(KEY_AUTO_DOWNLOAD_ON_BOOKMARK, enabled)
-        _state.value = _state.value.copy(autoDownloadOnBookmark = enabled)
+        updatePreference("autoDownloadOnBookmark", _state.value.copy(autoDownloadOnBookmark = enabled))
     }
 
+    @Synchronized
     fun setAutoBookmarkOnDownload(enabled: Boolean) {
         store.putBoolean(KEY_AUTO_BOOKMARK_ON_DOWNLOAD, enabled)
-        _state.value = _state.value.copy(autoBookmarkOnDownload = enabled)
+        updatePreference("autoBookmarkOnDownload", _state.value.copy(autoBookmarkOnDownload = enabled))
     }
 
+    @Synchronized
     fun setDefaultPrivateFollow(enabled: Boolean) {
         store.putBoolean(KEY_DEFAULT_PRIVATE_FOLLOW, enabled)
-        _state.value = _state.value.copy(defaultPrivateFollow = enabled)
+        updatePreference("defaultPrivateFollow", _state.value.copy(defaultPrivateFollow = enabled))
     }
 
+    @Synchronized
     fun setDefaultPrivateBookmark(enabled: Boolean) {
         store.putBoolean(KEY_DEFAULT_PRIVATE_BOOKMARK, enabled)
-        _state.value = _state.value.copy(defaultPrivateBookmark = enabled)
+        updatePreference("defaultPrivateBookmark", _state.value.copy(defaultPrivateBookmark = enabled))
     }
 
+    @Synchronized
     fun setBookmarksWaterfall(waterfall: Boolean) {
         store.putBoolean(KEY_BOOKMARKS_WATERFALL, waterfall)
-        _state.value = _state.value.copy(bookmarksWaterfall = waterfall)
+        updatePreference("bookmarksWaterfall", _state.value.copy(bookmarksWaterfall = waterfall))
     }
 
     fun setBookmarksCategoryMask(mask: Int) {
@@ -906,8 +1053,8 @@ class SettingsStore(private val store: KeyValueStore) {
     }
 
     fun setHistoryFilter(filter: Int) {
-        val safe = filter.coerceIn(0, 3)
-        store.putString(KEY_HISTORY_FILTER, safe.toString())
+        val safe = filter and 63
+        store.putString(KEY_HISTORY_MASK, safe.toString())
         _state.value = _state.value.copy(historyFilter = safe)
     }
 
@@ -958,29 +1105,46 @@ class SettingsStore(private val store: KeyValueStore) {
         store.remove(KEY_NOTIF_LAST_FOREGROUND_FOLLOW_AT)
     }
 
+    @Synchronized
+    fun setTouchHaptics(enabled: Boolean) {
+        store.putBoolean(KEY_TOUCH_HAPTICS, enabled)
+        updatePreference("touchHaptics", _state.value.copy(touchHaptics = enabled))
+    }
+
+    @Synchronized
     fun setBottomBarScrollToTop(enabled: Boolean) {
         store.putBoolean(KEY_BOTTOM_BAR_SCROLL_TO_TOP, enabled)
-        _state.value = _state.value.copy(bottomBarScrollToTop = enabled)
+        updatePreference("bottomBarScrollToTop", _state.value.copy(bottomBarScrollToTop = enabled))
     }
 
+    @Synchronized
     fun setLanguage(value: AppLanguage) {
         store.putString(KEY_LANGUAGE, value.tag)
-        _state.value = _state.value.copy(language = value)
+        updatePreference("language", _state.value.copy(language = value))
     }
 
+    @Synchronized
     fun setThemeMode(value: ThemeMode) {
         store.putString(KEY_THEME, value.key)
-        _state.value = _state.value.copy(themeMode = value)
+        updatePreference("themeMode", _state.value.copy(themeMode = value))
     }
 
+    @Synchronized
     fun setContourGlow(value: Boolean) {
         store.putBoolean(KEY_CONTOUR_GLOW, value)
-        _state.value = _state.value.copy(contourGlow = value)
+        updatePreference("contourGlow", _state.value.copy(contourGlow = value))
     }
 
+    @Synchronized
+    fun setSharedViewEnabled(value: Boolean) {
+        store.putBoolean(KEY_SHARED_VIEW_ENABLED, value)
+        updatePreference("sharedViewEnabled", _state.value.copy(sharedViewEnabled = value))
+    }
+
+    @Synchronized
     fun setLeftHanded(value: Boolean) {
         store.putBoolean(KEY_LEFT_HANDED, value)
-        _state.value = _state.value.copy(leftHanded = value)
+        updatePreference("leftHanded", _state.value.copy(leftHanded = value))
     }
 
     fun setWelcomeAccepted(value: Boolean) {
@@ -995,6 +1159,14 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(downloadTreeUri = cleaned)
     }
 
+    /** Local read-only SAF tree URI granted specifically for scanning existing downloads. */
+    fun setDownloadScanTreeUri(uri: String) {
+        val cleaned = uri.trim()
+        if (cleaned.isEmpty()) store.remove(KEY_DOWNLOAD_SCAN_TREE_URI)
+        else store.putString(KEY_DOWNLOAD_SCAN_TREE_URI, cleaned)
+        _state.value = _state.value.copy(downloadScanTreeUri = cleaned)
+    }
+
     fun setProcessTextEnabled(enabled: Boolean) {
         store.putBoolean(KEY_PROCESS_TEXT_ENABLED, enabled)
         _state.value = _state.value.copy(processTextEnabled = enabled)
@@ -1005,53 +1177,69 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(externalAppLinksEnabled = enabled)
     }
 
+    @Synchronized
     fun setDownloadNameFormat(template: String) {
         if (template.isEmpty()) store.remove(KEY_DOWNLOAD_NAME_FORMAT)
         else store.putString(KEY_DOWNLOAD_NAME_FORMAT, template)
-        _state.value = _state.value.copy(downloadNameFormat = template)
+        updatePreference("downloadNameFormat", _state.value.copy(downloadNameFormat = template))
     }
 
+    @Synchronized
     fun resetDownloadNameFormat() {
         store.remove(KEY_DOWNLOAD_NAME_FORMAT)
-        _state.value = _state.value.copy(downloadNameFormat = "")
+        updatePreference("downloadNameFormat", _state.value.copy(downloadNameFormat = ""))
     }
 
+    @Synchronized
     fun setDownloadAutoFolder(enabled: Boolean) {
         store.putBoolean(KEY_DOWNLOAD_AUTO_FOLDER, enabled)
-        _state.value = _state.value.copy(downloadAutoFolder = enabled)
+        updatePreference("downloadAutoFolder", _state.value.copy(downloadAutoFolder = enabled))
     }
 
+    @Synchronized
     fun setDownloadFolderRule(rule: DownloadFolderRule) {
         store.putString(KEY_DOWNLOAD_FOLDER_RULE, rule.key)
-        _state.value = _state.value.copy(downloadFolderRule = rule)
+        updatePreference("downloadFolderRule", _state.value.copy(downloadFolderRule = rule))
     }
 
+    @Synchronized
     fun setDownloadConcurrency(count: Int) {
         val clamped = count.coerceIn(MIN_DOWNLOAD_CONCURRENCY, MAX_DOWNLOAD_CONCURRENCY)
         store.putString(KEY_DOWNLOAD_CONCURRENCY, clamped.toString())
-        _state.value = _state.value.copy(downloadConcurrency = clamped)
+        updatePreference("downloadConcurrency", _state.value.copy(downloadConcurrency = clamped))
     }
 
+    @Synchronized
     fun setWorkShareFormat(template: String) {
         if (template.isEmpty()) store.remove(KEY_WORK_SHARE_FORMAT)
         else store.putString(KEY_WORK_SHARE_FORMAT, template)
-        _state.value = _state.value.copy(workShareFormat = template)
+        updatePreference("workShareFormat", _state.value.copy(workShareFormat = template))
     }
 
+    @Synchronized
     fun resetWorkShareFormat() {
         store.remove(KEY_WORK_SHARE_FORMAT)
-        _state.value = _state.value.copy(workShareFormat = "")
+        updatePreference("workShareFormat", _state.value.copy(workShareFormat = ""))
     }
 
+    @Synchronized
     fun setAuthorShareFormat(template: String) {
         if (template.isEmpty()) store.remove(KEY_AUTHOR_SHARE_FORMAT)
         else store.putString(KEY_AUTHOR_SHARE_FORMAT, template)
-        _state.value = _state.value.copy(authorShareFormat = template)
+        updatePreference("authorShareFormat", _state.value.copy(authorShareFormat = template))
     }
 
+    @Synchronized
     fun resetAuthorShareFormat() {
         store.remove(KEY_AUTHOR_SHARE_FORMAT)
-        _state.value = _state.value.copy(authorShareFormat = "")
+        updatePreference("authorShareFormat", _state.value.copy(authorShareFormat = ""))
+    }
+
+    @Synchronized
+    fun setTagShareFormat(template: String) {
+        if (template.isBlank()) store.remove(KEY_TAG_SHARE_FORMAT)
+        else store.putString(KEY_TAG_SHARE_FORMAT, template)
+        updatePreference("tagShareFormat", _state.value.copy(tagShareFormat = template.ifBlank { "" }))
     }
 
     fun setSkippedUpdateTag(tag: String) {
@@ -1081,79 +1269,701 @@ class SettingsStore(private val store: KeyValueStore) {
         )
     }
 
+    @Synchronized
     fun setReaderFontSize(size: Int) {
         val clamped = size.coerceIn(MIN_FONT, MAX_FONT)
         store.putString(KEY_READER_FONT, clamped.toString())
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(fontSize = clamped))
+        updatePreference("reader.fontSize", _state.value.copy(reader = _state.value.reader.copy(fontSize = clamped)))
     }
 
+    @Synchronized
     fun setReaderWeight(weight: Int) {
         store.putString(KEY_READER_WEIGHT, weight.toString())
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(weight = weight))
+        updatePreference("reader.weight", _state.value.copy(reader = _state.value.reader.copy(weight = weight)))
     }
 
+    @Synchronized
     fun setReaderIndent(indent: Boolean) {
         store.putBoolean(KEY_READER_INDENT, indent)
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(indent = indent))
+        updatePreference("reader.indent", _state.value.copy(reader = _state.value.reader.copy(indent = indent)))
     }
 
+    @Synchronized
     fun setReaderPaperTheme(theme: PaperTheme) {
         store.putString(KEY_READER_PAPER, theme.key)
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(paperTheme = theme))
+        updatePreference("reader.paperTheme", _state.value.copy(reader = _state.value.reader.copy(paperTheme = theme)))
     }
 
+    @Synchronized
     fun setReaderLineSpacing(multiplier: Float) {
         val clamped = multiplier.coerceIn(MIN_LINE_SPACING, MAX_LINE_SPACING)
         store.putString(KEY_READER_LINE_SPACING, clamped.toString())
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(lineSpacing = clamped))
+        updatePreference("reader.lineSpacing", _state.value.copy(reader = _state.value.reader.copy(lineSpacing = clamped)))
     }
 
+    @Synchronized
     fun setReaderPaged(paged: Boolean) {
         store.putBoolean(KEY_READER_PAGED, paged)
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(paged = paged))
+        updatePreference("reader.paged", _state.value.copy(reader = _state.value.reader.copy(paged = paged)))
     }
 
+    @Synchronized
     fun setReaderScriptMode(mode: ChineseScriptMode) {
         store.putString(KEY_READER_SCRIPT_MODE, mode.key)
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(scriptMode = mode))
+        updatePreference("reader.scriptMode", _state.value.copy(reader = _state.value.reader.copy(scriptMode = mode)))
     }
 
+    @Synchronized
     fun setReaderFontFamily(family: ReaderFontFamily) {
         store.putString(KEY_READER_FONT_FAMILY, family.key)
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(fontFamily = family))
+        updatePreference("reader.fontFamily", _state.value.copy(reader = _state.value.reader.copy(fontFamily = family)))
     }
 
+    @Synchronized
     fun setReaderParagraphSpacing(dp: Int) {
         val clamped = dp.coerceIn(MIN_PARAGRAPH_SPACING, MAX_PARAGRAPH_SPACING)
         store.putString(KEY_READER_PARAGRAPH_SPACING, clamped.toString())
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(paragraphSpacing = clamped))
+        updatePreference("reader.paragraphSpacing", _state.value.copy(reader = _state.value.reader.copy(paragraphSpacing = clamped)))
     }
 
+    @Synchronized
     fun setReaderHorizontalMargin(dp: Int) {
         val clamped = dp.coerceIn(MIN_HORIZONTAL_MARGIN, MAX_HORIZONTAL_MARGIN)
         store.putString(KEY_READER_HORIZONTAL_MARGIN, clamped.toString())
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(horizontalMargin = clamped))
+        updatePreference("reader.horizontalMargin", _state.value.copy(reader = _state.value.reader.copy(horizontalMargin = clamped)))
     }
 
+    @Synchronized
     fun setReaderVerticalMargin(dp: Int) {
         val clamped = dp.coerceIn(MIN_VERTICAL_MARGIN, MAX_VERTICAL_MARGIN)
         store.putString(KEY_READER_VERTICAL_MARGIN, clamped.toString())
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(verticalMargin = clamped))
+        updatePreference("reader.verticalMargin", _state.value.copy(reader = _state.value.reader.copy(verticalMargin = clamped)))
     }
 
+    @Synchronized
     fun setReaderVolumeKeyPaging(enabled: Boolean) {
         store.putBoolean(KEY_READER_VOLUME_KEY_PAGING, enabled)
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(volumeKeyPaging = enabled))
+        updatePreference("reader.volumeKeyPaging", _state.value.copy(reader = _state.value.reader.copy(volumeKeyPaging = enabled)))
     }
 
+    @Synchronized
     fun setReaderShowRuby(show: Boolean) {
         store.putBoolean(KEY_READER_SHOW_RUBY, show)
-        _state.value = _state.value.copy(reader = _state.value.reader.copy(showRuby = show))
+        updatePreference("reader.showRuby", _state.value.copy(reader = _state.value.reader.copy(showRuby = show)))
     }
 
+    @Synchronized
     fun setViewerVertical(vertical: Boolean) {
         store.putBoolean(KEY_VIEWER_VERTICAL, vertical)
-        _state.value = _state.value.copy(viewerVertical = vertical)
+        updatePreference("viewerVertical", _state.value.copy(viewerVertical = vertical))
+    }
+
+    @Synchronized
+    fun setTranslationProvider(provider: TranslationProvider) {
+        store.putString(KEY_TRANSLATION_PROVIDER, provider.key)
+        updatePreference("translationProvider", _state.value.copy(translationProvider = provider))
+    }
+
+    @Synchronized
+    fun setTranslationTargetLanguage(target: TranslationTargetLanguage) {
+        store.putString(KEY_TRANSLATION_TARGET_LANG, target.key)
+        updatePreference("translationTargetLanguage", _state.value.copy(translationTargetLanguage = target))
+    }
+
+    @Synchronized
+    fun setTranslationLlmBaseUrl(baseUrl: String) {
+        val trimmed = baseUrl.trim()
+        if (trimmed.isEmpty()) store.remove(KEY_TRANSLATION_LLM_BASE_URL)
+        else store.putString(KEY_TRANSLATION_LLM_BASE_URL, trimmed)
+        updatePreference("translationLlmBaseUrl", _state.value.copy(translationLlmBaseUrl = trimmed))
+    }
+
+    fun setTranslationLlmApiKey(apiKey: String) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isEmpty()) store.remove(KEY_TRANSLATION_LLM_API_KEY)
+        else store.putString(KEY_TRANSLATION_LLM_API_KEY, trimmed)
+        _state.value = _state.value.copy(translationLlmApiKey = trimmed)
+    }
+
+    @Synchronized
+    fun setTranslationLlmModel(model: String) {
+        val trimmed = model.trim()
+        if (trimmed.isEmpty()) store.remove(KEY_TRANSLATION_LLM_MODEL)
+        else store.putString(KEY_TRANSLATION_LLM_MODEL, trimmed)
+        updatePreference("translationLlmModel", _state.value.copy(translationLlmModel = trimmed))
+    }
+
+    @Synchronized
+    fun setTranslationLlmPrompt(prompt: String) {
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) store.remove(KEY_TRANSLATION_LLM_PROMPT)
+        else store.putString(KEY_TRANSLATION_LLM_PROMPT, trimmed)
+        updatePreference("translationLlmPrompt", _state.value.copy(translationLlmPrompt = trimmed))
+    }
+
+    @Synchronized
+    fun setAutoTranslate(enabled: Boolean) {
+        store.putBoolean(KEY_AUTO_TRANSLATE, enabled)
+        updatePreference("autoTranslate", _state.value.copy(autoTranslate = enabled))
+    }
+
+    @Synchronized
+    fun setImmersiveViewingMask(mask: Int) {
+        val normalized = mask and ImmersiveViewingMask.ALL
+        store.putString(KEY_IMMERSIVE_VIEWING_MASK, normalized.toString())
+        store.putBoolean(KEY_IMMERSIVE_VIEWING, normalized != 0)
+        val next = _state.value.copy(immersiveViewingMask = normalized)
+        if (_state.value != next && !importingPreferences) {
+            preferenceTimes.touch("immersiveViewing")
+        }
+        updatePreference("immersiveViewingMask", next)
+    }
+
+    @Synchronized
+    fun setImmersiveViewing(enabled: Boolean) {
+        setImmersiveViewingMask(if (enabled) ImmersiveViewingMask.ALL else ImmersiveViewingMask.NONE)
+    }
+
+    @Synchronized
+    fun setTranslationEngine(scope: TranslationScope, provider: TranslationProvider) {
+        when (scope) {
+            TranslationScope.NOVEL_BODY -> {
+                store.putString(KEY_TRANSLATION_NOVEL_ENGINE, provider.key)
+                updatePreference("translationNovelEngine", _state.value.copy(translationNovelEngine = provider))
+            }
+            TranslationScope.TITLE -> {
+                store.putString(KEY_TRANSLATION_TITLE_ENGINE, provider.key)
+                updatePreference("translationTitleEngine", _state.value.copy(translationTitleEngine = provider))
+            }
+            TranslationScope.CAPTION -> {
+                store.putString(KEY_TRANSLATION_CAPTION_ENGINE, provider.key)
+                updatePreference("translationCaptionEngine", _state.value.copy(translationCaptionEngine = provider))
+            }
+            TranslationScope.TAG -> {
+                store.putString(KEY_TRANSLATION_TAG_ENGINE, provider.key)
+                updatePreference("translationTagEngine", _state.value.copy(translationTagEngine = provider))
+            }
+            TranslationScope.PIXPEDIA -> {
+                store.putString(KEY_TRANSLATION_PIXPEDIA_ENGINE, provider.key)
+                updatePreference("translationPixpediaEngine", _state.value.copy(translationPixpediaEngine = provider))
+            }
+            TranslationScope.AUTHOR -> {
+                store.putString(KEY_TRANSLATION_AUTHOR_ENGINE, provider.key)
+                updatePreference("translationAuthorEngine", _state.value.copy(translationAuthorEngine = provider))
+            }
+            TranslationScope.COMMENT -> {
+                store.putString(KEY_TRANSLATION_COMMENT_ENGINE, provider.key)
+                updatePreference("translationCommentEngine", _state.value.copy(translationCommentEngine = provider))
+            }
+        }
+    }
+
+    @Synchronized
+    fun setTranslateNovelTitle(enabled: Boolean) {
+        store.putBoolean(KEY_TRANSLATE_NOVEL_TITLE, enabled)
+        updatePreference("translateNovelTitle", _state.value.copy(translateNovelTitle = enabled))
+    }
+
+    // ---------------------------------------------------------------- webdav
+
+    fun setWebDavServerUrl(url: String) {
+        val trimmed = url.trim()
+        store.putString(KEY_WEBDAV_SERVER_URL, trimmed)
+        _state.value = _state.value.copy(webdavServerUrl = trimmed)
+    }
+
+    fun setWebDavUsername(username: String) {
+        val trimmed = username.trim()
+        store.putString(KEY_WEBDAV_USERNAME, trimmed)
+        _state.value = _state.value.copy(webdavUsername = trimmed)
+    }
+
+    fun setWebDavPassword(password: String) {
+        if (password.isEmpty()) store.remove(KEY_WEBDAV_PASSWORD)
+        else store.putString(KEY_WEBDAV_PASSWORD, password)
+        _state.value = _state.value.copy(webdavPassword = password)
+    }
+
+    fun setWebDavRemoteDir(dir: String) {
+        val cleaned = dir.trim().trim('/').ifEmpty { DEFAULT_WEBDAV_REMOTE_DIR }
+        store.putString(KEY_WEBDAV_REMOTE_DIR, cleaned)
+        _state.value = _state.value.copy(webdavRemoteDir = cleaned)
+    }
+
+    fun setWebDavPassphrase(passphrase: String) {
+        if (passphrase.isEmpty()) store.remove(KEY_WEBDAV_PASSPHRASE)
+        else store.putString(KEY_WEBDAV_PASSPHRASE, passphrase)
+        _state.value = _state.value.copy(webdavPassphrase = passphrase)
+    }
+
+    fun setWebDavEncryptAll(enabled: Boolean) {
+        store.putBoolean(KEY_WEBDAV_ENCRYPT_ALL, enabled)
+        _state.value = _state.value.copy(webdavEncryptAll = enabled)
+    }
+
+    fun setWebDavSyncAccounts(enabled: Boolean) {
+        store.putBoolean(KEY_WEBDAV_SYNC_ACCOUNTS, enabled)
+        _state.value = _state.value.copy(webdavSyncAccounts = enabled)
+    }
+
+    fun setTagHeaderStyle(style: TagHeaderStyle) {
+        store.putString(KEY_TAG_HEADER_STYLE, style.key)
+        _state.value = _state.value.copy(tagHeaderStyle = style)
+    }
+
+    fun recordWebDavSyncResult(summary: String, syncedAtMillis: Long = System.currentTimeMillis()) {
+        store.putString(KEY_WEBDAV_LAST_SYNC_AT, syncedAtMillis.toString())
+        store.putString(KEY_WEBDAV_LAST_SYNC_SUMMARY, summary)
+        _state.value = _state.value.copy(
+            webdavLastSyncAt = syncedAtMillis,
+            webdavLastSyncSummary = summary,
+        )
+    }
+
+    private val preferenceTimes = SyncTimes(store, "sync_preference_times")
+    private val favoriteTimes = SyncTimes(store, "sync_favorite_times")
+    private val blockedTimes = SyncTimes(store, "sync_blocked_times")
+    private var importingPreferences = false
+
+    private fun updatePreference(field: String, next: SettingsState) {
+        if (current == next) return
+        if (!importingPreferences) preferenceTimes.touch(field)
+        _state.value = next
+    }
+
+    /** Exports non-sensitive app preferences (never includes API keys, SAF URIs, tokens, or WebDAV creds). */
+    @Synchronized
+    fun exportSyncSettingsJson(): JSONObject {
+        val s = _state.value
+        val r = s.reader
+        return JSONObject().apply {
+            put("v", 2)
+            put("updatedAt", preferenceTimes.snapshot())
+            put("r18Filter", s.r18Filter.key)
+            put("r18gFilter", s.r18gFilter.key)
+            put("aiFilter", s.aiFilter.key)
+            put("recommendQuality", s.recommendQuality.key)
+            put("hideBookmarkedInRecommend", s.hideBookmarkedInRecommend)
+            put("waterfallQuality", s.waterfallQuality.key)
+            put("listQuality", s.listQuality.key)
+            put("detailQuality", s.detailQuality.key)
+            put("viewerQuality", s.viewerQuality.key)
+            put("touchHaptics", s.touchHaptics)
+            put("bottomBarScrollToTop", s.bottomBarScrollToTop)
+            put("language", s.language.tag)
+            put("themeMode", s.themeMode.key)
+            put("contourGlow", s.contourGlow)
+            put("sharedViewEnabled", s.sharedViewEnabled)
+            put("leftHanded", s.leftHanded)
+            put("downloadNameFormat", s.downloadNameFormat)
+            put("downloadAutoFolder", s.downloadAutoFolder)
+            put("downloadFolderRule", s.downloadFolderRule.key)
+            put("downloadConcurrency", s.downloadConcurrency)
+            put("workShareFormat", s.workShareFormat)
+            put("authorShareFormat", s.authorShareFormat)
+            put("tagShareFormat", s.tagShareFormat)
+            put("viewerVertical", s.viewerVertical)
+            put("showFollowingAuthorWorks", s.showFollowingAuthorWorks)
+            put("autoFollowOnBookmark", s.autoFollowOnBookmark)
+            put("autoDownloadOnBookmark", s.autoDownloadOnBookmark)
+            put("autoBookmarkOnDownload", s.autoBookmarkOnDownload)
+            put("defaultPrivateFollow", s.defaultPrivateFollow)
+            put("defaultPrivateBookmark", s.defaultPrivateBookmark)
+            put("bookmarksWaterfall", s.bookmarksWaterfall)
+            put("immersiveViewing", s.immersiveViewing)
+            put("immersiveViewingMask", s.immersiveViewingMask)
+            put("translationProvider", s.translationProvider.key)
+            put("translationTargetLanguage", s.translationTargetLanguage.key)
+            put("translationLlmBaseUrl", s.translationLlmBaseUrl)
+            put("translationLlmModel", s.translationLlmModel)
+            put("translationLlmPrompt", s.translationLlmPrompt)
+            put("translationNovelEngine", s.translationNovelEngine.key)
+            put("translationTitleEngine", s.translationTitleEngine.key)
+            put("translationCaptionEngine", s.translationCaptionEngine.key)
+            put("translationTagEngine", s.translationTagEngine.key)
+            put("translationPixpediaEngine", s.translationPixpediaEngine.key)
+            put("translationAuthorEngine", s.translationAuthorEngine.key)
+            put("translationCommentEngine", s.translationCommentEngine.key)
+            put("translateNovelTitle", s.translateNovelTitle)
+            put("autoTranslate", s.autoTranslate)
+            put("reader", JSONObject().apply {
+                put("fontSize", r.fontSize)
+                put("weight", r.weight)
+                put("indent", r.indent)
+                put("paperTheme", r.paperTheme.key)
+                put("lineSpacing", r.lineSpacing.toDouble())
+                put("paged", r.paged)
+                put("scriptMode", r.scriptMode.key)
+                put("fontFamily", r.fontFamily.key)
+                put("paragraphSpacing", r.paragraphSpacing)
+                put("horizontalMargin", r.horizontalMargin)
+                put("verticalMargin", r.verticalMargin)
+                put("volumeKeyPaging", r.volumeKeyPaging)
+                put("showRuby", r.showRuby)
+            })
+        }
+    }
+
+    /** Applies synced non-sensitive preferences, keeping local credentials and SAF URIs untouched. */
+    @Synchronized
+    fun applySyncSettingsJson(json: JSONObject, merge: Boolean = false) {
+        val remoteTimes = json.optJSONObject("updatedAt")
+        val local = exportSyncSettingsJson()
+        // Traverse only the existing sync allowlist. Legacy payloads have time zero.
+        fun select(values: JSONObject, remote: JSONObject, prefix: String): JSONObject {
+            val accepted = JSONObject()
+            for (key in values.keys()) {
+                if (remote.isNull(key) || key == "updatedAt" || key == "v") continue
+                if (key == "reader") {
+                    remote.optJSONObject(key)?.let { accepted.put(key, select(values.getJSONObject(key), it, "reader.")) }
+                    continue
+                }
+                val field = prefix + key
+                val at = remoteTimes.syncTime(field)
+                if (!merge || at >= preferenceTimes[field]) {
+                    preferenceTimes[field] = at
+                    if (remote.opt(key) != values.opt(key)) accepted.put(key, remote.get(key))
+                }
+            }
+            return accepted
+        }
+        importingPreferences = true
+        try {
+            applyPreferenceValues(select(local, json, ""))
+            preferenceTimes.save()
+        } finally {
+            importingPreferences = false
+        }
+    }
+
+    private fun applyPreferenceValues(json: JSONObject) {
+        if (json.has("r18Filter")) ContentFilterPolicy.fromKey(json.optString("r18Filter"))?.let(::setR18Filter)
+        if (json.has("r18gFilter")) ContentFilterPolicy.fromKey(json.optString("r18gFilter"))?.let(::setR18gFilter)
+        if (json.has("aiFilter")) ContentFilterPolicy.fromKey(json.optString("aiFilter"))?.let(::setAiFilter)
+        if (json.has("recommendQuality")) setRecommendQuality(RecommendQualityLevel.fromKey(json.optString("recommendQuality")))
+        if (json.has("hideBookmarkedInRecommend")) setHideBookmarkedInRecommend(json.optBoolean("hideBookmarkedInRecommend"))
+        if (json.has("waterfallQuality")) setWaterfallQuality(ImageQuality.fromKey(json.optString("waterfallQuality"), ImageQuality.LOW))
+        if (json.has("listQuality")) setListQuality(ImageQuality.fromKey(json.optString("listQuality"), ImageQuality.MEDIUM))
+        if (json.has("detailQuality")) setDetailQuality(ImageQuality.fromKey(json.optString("detailQuality"), ImageQuality.MEDIUM))
+        if (json.has("viewerQuality")) setViewerQuality(ImageQuality.fromKey(json.optString("viewerQuality"), ImageQuality.ORIGINAL))
+        if (json.has("touchHaptics")) setTouchHaptics(json.optBoolean("touchHaptics", true))
+        if (json.has("bottomBarScrollToTop")) setBottomBarScrollToTop(json.optBoolean("bottomBarScrollToTop"))
+        if (json.has("language")) setLanguage(AppLanguage.fromTag(json.optString("language")))
+        if (json.has("themeMode")) setThemeMode(ThemeMode.fromKey(json.optString("themeMode")))
+        if (json.has("contourGlow")) setContourGlow(json.optBoolean("contourGlow"))
+        if (json.has("sharedViewEnabled")) setSharedViewEnabled(json.optBoolean("sharedViewEnabled"))
+        if (json.has("leftHanded")) setLeftHanded(json.optBoolean("leftHanded"))
+        if (json.has("downloadNameFormat")) setDownloadNameFormat(json.optString("downloadNameFormat"))
+        if (json.has("downloadAutoFolder")) setDownloadAutoFolder(json.optBoolean("downloadAutoFolder"))
+        if (json.has("downloadFolderRule")) setDownloadFolderRule(DownloadFolderRule.fromKey(json.optString("downloadFolderRule")))
+        if (json.has("downloadConcurrency")) setDownloadConcurrency(json.optInt("downloadConcurrency", DEFAULT_DOWNLOAD_CONCURRENCY))
+        if (json.has("workShareFormat")) setWorkShareFormat(json.optString("workShareFormat"))
+        if (json.has("authorShareFormat")) setAuthorShareFormat(json.optString("authorShareFormat"))
+        if (json.has("tagShareFormat")) setTagShareFormat(json.optString("tagShareFormat"))
+        if (json.has("viewerVertical")) setViewerVertical(json.optBoolean("viewerVertical"))
+        if (json.has("showFollowingAuthorWorks")) setShowFollowingAuthorWorks(json.optBoolean("showFollowingAuthorWorks"))
+        if (json.has("autoFollowOnBookmark")) setAutoFollowOnBookmark(json.optBoolean("autoFollowOnBookmark"))
+        if (json.has("autoDownloadOnBookmark")) setAutoDownloadOnBookmark(json.optBoolean("autoDownloadOnBookmark"))
+        if (json.has("autoBookmarkOnDownload")) setAutoBookmarkOnDownload(json.optBoolean("autoBookmarkOnDownload"))
+        if (json.has("defaultPrivateFollow")) setDefaultPrivateFollow(json.optBoolean("defaultPrivateFollow"))
+        if (json.has("defaultPrivateBookmark")) setDefaultPrivateBookmark(json.optBoolean("defaultPrivateBookmark"))
+        if (json.has("bookmarksWaterfall")) setBookmarksWaterfall(json.optBoolean("bookmarksWaterfall"))
+            if (json.has("immersiveViewingMask")) setImmersiveViewingMask(json.optInt("immersiveViewingMask", 0))
+            else if (json.has("immersiveViewing")) setImmersiveViewing(json.optBoolean("immersiveViewing"))
+        if (json.has("translationProvider")) setTranslationProvider(TranslationProvider.fromKey(json.optString("translationProvider")))
+        if (json.has("translationTargetLanguage")) setTranslationTargetLanguage(TranslationTargetLanguage.fromKey(json.optString("translationTargetLanguage")))
+        if (json.has("translationLlmBaseUrl")) setTranslationLlmBaseUrl(json.optString("translationLlmBaseUrl"))
+        if (json.has("translationLlmModel")) setTranslationLlmModel(json.optString("translationLlmModel"))
+        if (json.has("translationLlmPrompt")) setTranslationLlmPrompt(json.optString("translationLlmPrompt"))
+        if (json.has("translationNovelEngine")) setTranslationEngine(TranslationScope.NOVEL_BODY, TranslationProvider.fromKey(json.optString("translationNovelEngine")))
+        if (json.has("translationTitleEngine")) setTranslationEngine(TranslationScope.TITLE, TranslationProvider.fromKey(json.optString("translationTitleEngine")))
+        if (json.has("translationCaptionEngine")) setTranslationEngine(TranslationScope.CAPTION, TranslationProvider.fromKey(json.optString("translationCaptionEngine")))
+        if (json.has("translationTagEngine")) setTranslationEngine(TranslationScope.TAG, TranslationProvider.fromKey(json.optString("translationTagEngine")))
+        if (json.has("translationPixpediaEngine")) setTranslationEngine(TranslationScope.PIXPEDIA, TranslationProvider.fromKey(json.optString("translationPixpediaEngine")))
+        if (json.has("translationAuthorEngine")) setTranslationEngine(TranslationScope.AUTHOR, TranslationProvider.fromKey(json.optString("translationAuthorEngine")))
+        if (json.has("translationCommentEngine")) setTranslationEngine(TranslationScope.COMMENT, TranslationProvider.fromKey(json.optString("translationCommentEngine")))
+        if (json.has("translateNovelTitle")) setTranslateNovelTitle(json.optBoolean("translateNovelTitle"))
+        if (json.has("autoTranslate")) setAutoTranslate(json.optBoolean("autoTranslate"))
+        json.optJSONObject("reader")?.let { r ->
+            if (r.has("fontSize")) setReaderFontSize(r.optInt("fontSize", 17))
+            if (r.has("weight")) setReaderWeight(r.optInt("weight", 400))
+            if (r.has("indent")) setReaderIndent(r.optBoolean("indent", true))
+            if (r.has("paperTheme")) setReaderPaperTheme(PaperTheme.fromKey(r.optString("paperTheme")))
+            if (r.has("lineSpacing")) setReaderLineSpacing(r.optDouble("lineSpacing", 1.9).toFloat())
+            if (r.has("paged")) setReaderPaged(r.optBoolean("paged", false))
+            if (r.has("scriptMode")) setReaderScriptMode(ChineseScriptMode.fromKey(r.optString("scriptMode")))
+            if (r.has("fontFamily")) setReaderFontFamily(ReaderFontFamily.fromKey(r.optString("fontFamily")))
+            if (r.has("paragraphSpacing")) setReaderParagraphSpacing(r.optInt("paragraphSpacing", 14))
+            if (r.has("horizontalMargin")) setReaderHorizontalMargin(r.optInt("horizontalMargin", 24))
+            if (r.has("verticalMargin")) setReaderVerticalMargin(r.optInt("verticalMargin", 16))
+            if (r.has("volumeKeyPaging")) setReaderVolumeKeyPaging(r.optBoolean("volumeKeyPaging", false))
+            if (r.has("showRuby")) setReaderShowRuby(r.optBoolean("showRuby", true))
+        }
+    }
+
+    @Synchronized
+    fun exportSyncTagsJson(): JSONObject = JSONObject()
+        .put("v", 2)
+        .put("favoriteTags", JSONArray(current.favoriteTags))
+        .put("blockedTags", JSONArray(current.blockedTags))
+        .put("favoriteTimes", favoriteTimes.snapshot())
+        .put("blockedTimes", blockedTimes.snapshot())
+
+    @Synchronized
+    fun applySyncTags(json: JSONObject, merge: Boolean) {
+        fun applyList(key: String, times: SyncTimes, field: String, list: List<String>): List<String> {
+            val array = json.optJSONArray(field + "Tags") ?: return list
+            val remote = (0 until array.length()).map { array.optString(it).trim() }.filter { it.isNotEmpty() }.toSet()
+            val next = times.mergeMembership(list, remote, json.optJSONObject(field + "Times"), merge)
+            if (next.isEmpty()) store.remove(key) else store.putString(key, encodeStringList(next))
+            return next
+        }
+        val favorites = applyList(KEY_FAVORITE_TAGS, favoriteTimes, "favorite", current.favoriteTags)
+        val blocked = applyList(KEY_BLOCKED_TAGS, blockedTimes, "blocked", current.blockedTags)
+        _state.value = current.copy(favoriteTags = favorites, blockedTags = blocked)
+    }
+
+    fun exportSyncHistory(): Pair<List<HistoryEntry>, List<SearchHistoryEntry>> =
+        _state.value.history to _state.value.searchHistory
+
+    /** Exports non-empty browsing history buckets across all stored accounts and guest mode. */
+    fun exportAllAccountHistories(): Map<String, List<HistoryEntry>> {
+        val activeUid = _state.value.session?.userId?.trim()?.takeIf { it.isNotEmpty() }
+        val result = LinkedHashMap<String, List<HistoryEntry>>()
+        val candidateUids = linkedSetOf<String>()
+        if (activeUid != null) candidateUids += activeUid
+        _state.value.accounts.forEach { acct ->
+            val uid = acct.userId.trim()
+            if (uid.isNotEmpty()) candidateUids += uid
+        }
+        for (uid in candidateUids) {
+            val list = if (uid == activeUid) {
+                _state.value.history
+            } else {
+                loadHistoryFor(uid)
+            }
+            if (list.isNotEmpty()) result[uid] = list
+        }
+        val guestList = if (activeUid == null) {
+            _state.value.history
+        } else {
+            store.getString(KEY_HISTORY_GUEST)?.let(::decodeHistory).orEmpty()
+        }
+        if (guestList.isNotEmpty()) result[SYNC_HISTORY_GUEST_BUCKET] = guestList
+        return result
+    }
+
+    /** Exports only the active account (or guest) browsing history bucket for non-account-sync plaintext backups. */
+    fun exportActiveAccountHistoryBucket(): Map<String, List<HistoryEntry>> {
+        val activeUid = _state.value.session?.userId?.trim()?.takeIf { it.isNotEmpty() }
+        val activeHistory = _state.value.history
+        if (activeHistory.isEmpty()) return emptyMap()
+        val bucketKey = activeUid ?: SYNC_HISTORY_GUEST_BUCKET
+        return linkedMapOf(bucketKey to activeHistory)
+    }
+
+    fun applySyncHistory(
+        history: List<HistoryEntry>,
+        searchHistory: List<SearchHistoryEntry>,
+        merge: Boolean,
+    ) {
+        val nextHistory = mergeHistoryEntries(
+            incoming = history,
+            existing = _state.value.history,
+            merge = merge,
+        )
+        val nextSearch = mergeSearchHistoryEntries(searchHistory, _state.value.searchHistory, merge)
+        val historyKey = historyKeyFor(_state.value.session?.userId)
+        if (nextHistory.isEmpty()) store.remove(historyKey) else store.putString(historyKey, encodeHistory(nextHistory))
+        if (nextSearch.isEmpty()) store.remove(KEY_SEARCH_HISTORY) else store.putString(KEY_SEARCH_HISTORY, encodeSearchHistory(nextSearch))
+        _state.value = _state.value.copy(history = nextHistory, searchHistory = nextSearch)
+    }
+
+    /**
+     * Applies per-account browsing history buckets from WebDAV v2 backups, falling back
+     * seamlessly to [applySyncHistory] when syncing with older v1 backups without buckets.
+     */
+    fun applySyncHistoryByAccount(
+        byAccount: Map<String, List<HistoryEntry>>,
+        fallbackHistory: List<HistoryEntry>,
+        searchHistory: List<SearchHistoryEntry>,
+        merge: Boolean,
+    ) {
+        if (byAccount.isEmpty()) {
+            applySyncHistory(fallbackHistory, searchHistory, merge)
+            return
+        }
+        val activeUid = _state.value.session?.userId?.trim()?.takeIf { it.isNotEmpty() }
+        val activeBucket = activeUid ?: SYNC_HISTORY_GUEST_BUCKET
+        byAccount.forEach { (bucket, incomingList) ->
+            val bucketUid = if (bucket == SYNC_HISTORY_GUEST_BUCKET) null else bucket
+            val key = historyKeyFor(bucketUid)
+            val existingList = loadHistoryFor(bucketUid)
+            val nextList = mergeHistoryEntries(incoming = incomingList, existing = existingList, merge = merge)
+            if (nextList.isEmpty()) store.remove(key) else store.putString(key, encodeHistory(nextList))
+        }
+        if (activeBucket !in byAccount && fallbackHistory.isNotEmpty()) {
+            val activeKey = historyKeyFor(activeUid)
+            val existingActive = loadHistoryFor(activeUid)
+            val nextActive = mergeHistoryEntries(incoming = fallbackHistory, existing = existingActive, merge = merge)
+            if (nextActive.isEmpty()) store.remove(activeKey) else store.putString(activeKey, encodeHistory(nextActive))
+        }
+        val nextSearch = mergeSearchHistoryEntries(searchHistory, _state.value.searchHistory, merge)
+        if (nextSearch.isEmpty()) store.remove(KEY_SEARCH_HISTORY) else store.putString(KEY_SEARCH_HISTORY, encodeSearchHistory(nextSearch))
+        _state.value = _state.value.copy(
+            history = loadHistoryFor(activeUid),
+            searchHistory = nextSearch,
+        )
+    }
+
+    private fun mergeHistoryEntries(
+        incoming: List<HistoryEntry>,
+        existing: List<HistoryEntry>,
+        merge: Boolean,
+    ): List<HistoryEntry> {
+        val validIncoming = incoming
+            .filter { it.pid.isNotBlank() && it.title.isNotBlank() }
+            .map { it.copy(at = normalizeHistoryTimestamp(it.at)) }
+        if (!merge) {
+            return validIncoming
+                .distinctBy { it.pid to it.kind }
+                .sortedByDescending { it.at }
+                .take(MAX_HISTORY)
+        }
+        val validExisting = existing
+            .filter { it.pid.isNotBlank() && it.title.isNotBlank() }
+            .map { it.copy(at = normalizeHistoryTimestamp(it.at)) }
+        val byKey = LinkedHashMap<Pair<String, String>, HistoryEntry>()
+        for (entry in validIncoming + validExisting) {
+            val key = entry.pid to entry.kind
+            val prev = byKey[key]
+            if (prev == null) {
+                byKey[key] = entry
+            } else {
+                val (winner, loser) = if (entry.at > prev.at) entry to prev else prev to entry
+                byKey[key] = winner.copy(
+                    thumbUrl = winner.thumbUrl.ifBlank { loser.thumbUrl },
+                    userName = winner.userName.ifBlank { loser.userName },
+                    tags = winner.tags.ifEmpty { loser.tags },
+                )
+            }
+        }
+        return byKey.values
+            .sortedByDescending { it.at }
+            .take(MAX_HISTORY)
+    }
+
+    private fun mergeSearchHistoryEntries(
+        searchHistory: List<SearchHistoryEntry>,
+        existing: List<SearchHistoryEntry>,
+        merge: Boolean,
+    ): List<SearchHistoryEntry> {
+        val incoming = searchHistory
+            .filter { it.query.isNotBlank() }
+            .map { it.copy(at = normalizeHistoryTimestamp(it.at)) }
+        val pool = if (merge) {
+            incoming + existing
+                .filter { it.query.isNotBlank() }
+                .map { it.copy(at = normalizeHistoryTimestamp(it.at)) }
+        } else {
+            incoming
+        }
+        return pool
+            .sortedByDescending { it.at }
+            .distinctBy { it.query.trim().lowercase() }
+            .take(MAX_SEARCH_HISTORY)
+    }
+
+    /**
+     * Exports account OAuth tokens/cookies and custom LLM API key.
+     * MUST ONLY be stored inside an AES-256-GCM encrypted envelope via SyncCrypto.
+     */
+    fun exportSyncSecretsJson(): JSONObject {
+        val s = _state.value
+        return JSONObject().apply {
+            put("v", 1)
+            put("activeUserId", s.session?.userId.orEmpty())
+            put("accounts", JSONArray(encodeAccounts(s.accounts)))
+            put("translationLlmApiKey", s.translationLlmApiKey)
+        }
+    }
+
+    /**
+     * Imports decrypted account credentials and optional LLM API key.
+     * Returns 	rue when the active Pixiv account session changed.
+     */
+    fun applySyncSecretsJson(json: JSONObject, merge: Boolean): Boolean {
+        val prevActiveUid = _state.value.session?.userId
+        val remoteAccountsJson = json.optJSONArray("accounts")
+        val remoteAccounts = if (remoteAccountsJson != null) {
+            decodeAccountsArray(remoteAccountsJson)
+        } else {
+            emptyList()
+        }
+        val remoteActiveUid = json.optString("activeUserId").trim()
+        val nextAccounts = if (merge) {
+            val byUid = LinkedHashMap<String, StoredAccount>()
+            _state.value.accounts.forEach { byUid[it.userId] = it }
+            remoteAccounts.forEach { incoming ->
+                val local = byUid[incoming.userId]
+                if (local == null) {
+                    byUid[incoming.userId] = incoming
+                } else {
+                    // Prefer the token with the newer expiry; fill missing metadata.
+                    val preferIncoming = incoming.expiresAtMillis >= local.expiresAtMillis &&
+                        (incoming.isOAuth || !local.isOAuth)
+                    val base = if (preferIncoming) incoming else local
+                    val other = if (preferIncoming) local else incoming
+                    byUid[incoming.userId] = base.copy(
+                        name = base.name.ifBlank { other.name },
+                        account = base.account.ifBlank { other.account },
+                        mailAddress = base.mailAddress.ifBlank { other.mailAddress },
+                        avatarUrl = base.avatarUrl.ifBlank { other.avatarUrl },
+                        backgroundUrl = base.backgroundUrl.ifBlank { other.backgroundUrl },
+                        metadataSynced = base.metadataSynced || other.metadataSynced,
+                    )
+                }
+            }
+            byUid.values.toList()
+        } else {
+            remoteAccounts
+        }
+
+        val targetActive = when {
+            !prevActiveUid.isNullOrBlank() && merge && nextAccounts.any { it.userId == prevActiveUid } ->
+                nextAccounts.first { it.userId == prevActiveUid }
+            remoteActiveUid.isNotEmpty() && nextAccounts.any { it.userId == remoteActiveUid } ->
+                nextAccounts.first { it.userId == remoteActiveUid }
+            else -> nextAccounts.firstOrNull()
+        }
+
+        persistAccounts(nextAccounts)
+        val nextSession = targetActive?.toSession()
+        if (targetActive != null) {
+            persistActiveSessionKeys(targetActive)
+        } else if (!merge) {
+            clearActiveSessionKeys()
+        }
+        publishSession(nextSession)
+
+        val remoteApiKey = json.optString("translationLlmApiKey")
+        val nextApiKey = if (merge && remoteApiKey.isBlank()) {
+            _state.value.translationLlmApiKey
+        } else {
+            remoteApiKey
+        }
+        if (nextApiKey != _state.value.translationLlmApiKey) {
+            setTranslationLlmApiKey(nextApiKey)
+        }
+
+        val sessionChanged = prevActiveUid != nextSession?.userId
+        _state.value = _state.value.copy(
+            accounts = nextAccounts,
+            session = nextSession,
+            sessionUserName = targetActive?.name.orEmpty(),
+            history = if (sessionChanged) loadHistoryFor(nextSession?.userId) else _state.value.history,
+        )
+        return sessionChanged
     }
 
     // --------------------------------------------------------------- history
@@ -1161,17 +1971,39 @@ class SettingsStore(private val store: KeyValueStore) {
     /** Newest first, de-duplicated by (pid, kind), capped at [MAX_HISTORY]. */
     fun addHistory(entry: HistoryEntry) {
         if (entry.pid.isBlank() || entry.title.isBlank()) return
-        val next = (listOf(entry) + _state.value.history.filterNot {
-            it.pid == entry.pid && it.kind == entry.kind
+        val resolvedAt = normalizeHistoryTimestamp(entry.at).let {
+            if (it > 0L) it else System.currentTimeMillis()
+        }
+        val normalized = entry.copy(at = resolvedAt)
+        val history = _state.value.history
+        val visit = if (normalized.kind == HistoryEntry.KIND_TAG && normalized.thumbUrl.isBlank()) {
+            val previous = history.firstOrNull { it.kind == normalized.kind && it.pid == normalized.pid }
+            normalized.copy(thumbUrl = previous?.thumbUrl.orEmpty())
+        } else normalized
+        val next = (listOf(visit) + history.filterNot {
+            it.pid == normalized.pid && it.kind == normalized.kind
         }).take(MAX_HISTORY)
-        store.putString(KEY_HISTORY, encodeHistory(next))
+        store.putString(historyKeyFor(_state.value.session?.userId), encodeHistory(next))
+        _state.value = _state.value.copy(history = next)
+    }
+
+    /** A late cover must not move a row, revive a deletion or update a newer visit. */
+    fun updateTagHistoryCover(pid: String, visitedAt: Long, url: String) {
+        if (url.isBlank()) return
+        val history = _state.value.history
+        val index = history.indexOfFirst { it.kind == HistoryEntry.KIND_TAG && it.pid == pid && it.at == visitedAt }
+        if (index < 0 || history[index].thumbUrl == url) return
+        val next = history.toMutableList()
+        next[index] = history[index].copy(thumbUrl = url)
+        store.putString(historyKeyFor(_state.value.session?.userId), encodeHistory(next))
         _state.value = _state.value.copy(history = next)
     }
 
     fun removeHistory(pid: String, kind: String) {
         val next = _state.value.history.filterNot { it.pid == pid && it.kind == kind }
         if (next.size == _state.value.history.size) return
-        if (next.isEmpty()) store.remove(KEY_HISTORY) else store.putString(KEY_HISTORY, encodeHistory(next))
+        val key = historyKeyFor(_state.value.session?.userId)
+        if (next.isEmpty()) store.remove(key) else store.putString(key, encodeHistory(next))
         _state.value = _state.value.copy(history = next)
     }
 
@@ -1198,7 +2030,7 @@ class SettingsStore(private val store: KeyValueStore) {
     }
 
     fun clearHistory() {
-        store.remove(KEY_HISTORY)
+        store.remove(historyKeyFor(_state.value.session?.userId))
         _state.value = _state.value.copy(history = emptyList())
     }
 
@@ -1212,7 +2044,7 @@ class SettingsStore(private val store: KeyValueStore) {
     ) {
         val normalized = query.trim()
         if (normalized.isEmpty()) return
-        val modeKey = if (mode == SearchMode.TAG) "tag" else "keyword"
+        val modeKey = mode.key
         val entry = SearchHistoryEntry(query = normalized, mode = modeKey, at = at)
         val next = (listOf(entry) + _state.value.searchHistory.filterNot {
             it.query.equals(normalized, ignoreCase = true)
@@ -1238,6 +2070,7 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(searchHistory = emptyList())
     }
 
+    @Synchronized
     fun recordDownloadHistory(entry: DownloadHistoryRecord) {
         val next = (listOf(entry) + _state.value.downloadHistory.filterNot { it.id == entry.id })
             .take(MAX_DOWNLOAD_HISTORY)
@@ -1245,6 +2078,17 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(downloadHistory = next)
     }
 
+    @Synchronized
+    fun updateDownloadHistoryRecords(transform: (List<DownloadHistoryRecord>) -> List<DownloadHistoryRecord>) {
+        val current = _state.value.downloadHistory
+        val next = transform(current).take(MAX_DOWNLOAD_HISTORY)
+        if (next == current) return
+        if (next.isEmpty()) store.remove(KEY_DOWNLOAD_HISTORY)
+        else store.putString(KEY_DOWNLOAD_HISTORY, encodeDownloadHistory(next))
+        _state.value = _state.value.copy(downloadHistory = next)
+    }
+
+    @Synchronized
     fun removeDownloadHistory(id: String) {
         val next = _state.value.downloadHistory.filterNot { it.id == id }
         if (next.size == _state.value.downloadHistory.size) return
@@ -1253,22 +2097,117 @@ class SettingsStore(private val store: KeyValueStore) {
         _state.value = _state.value.copy(downloadHistory = next)
     }
 
+    @Synchronized
     fun clearDownloadHistory() {
         store.remove(KEY_DOWNLOAD_HISTORY)
         _state.value = _state.value.copy(downloadHistory = emptyList())
     }
 
+    /**
+     * Returns all trusted, URI-free file hashes from both the persisted WebDAV manifest
+     * and local verified download history entries (deduplicated by lowercase SHA-256).
+     */
+    fun trustedDownloadManifest(): List<TrustedDownloadManifestEntry> {
+        val byHash = LinkedHashMap<String, TrustedDownloadManifestEntry>()
+        loadTrustedDownloadManifest().forEach { entry ->
+            val key = entry.sha256.trim().lowercase()
+            if (key.isNotEmpty()) byHash[key] = entry.copy(sha256 = key)
+        }
+        _state.value.downloadHistory.forEach { rec ->
+            if (rec.status != DownloadHistoryRecord.STATUS_COMPLETED) return@forEach
+            rec.fileFingerprints.forEachIndexed { idx, fp ->
+                val key = fp.sha256.trim().lowercase()
+                if (key.isEmpty() || fp.byteSize <= 0L) return@forEach
+                byHash.putIfAbsent(
+                    key,
+                    TrustedDownloadManifestEntry(
+                        workId = rec.workId,
+                        kind = rec.kind,
+                        illustType = rec.illustType,
+                        title = rec.title,
+                        userName = rec.userName,
+                        userId = rec.userId,
+                        xRestrict = rec.xRestrict,
+                        aiType = rec.aiType,
+                        totalCount = rec.totalCount,
+                        createdAt = rec.createdAt,
+                        sha256 = key,
+                        byteSize = fp.byteSize,
+                        mimeType = fp.mimeType,
+                        pageIndex = idx,
+                    ),
+                )
+            }
+        }
+        return byHash.values.toList()
+    }
+
+    @Synchronized
+    fun addTrustedDownloadManifestEntries(entries: List<TrustedDownloadManifestEntry>) {
+        if (entries.isEmpty()) return
+        val byHash = LinkedHashMap<String, TrustedDownloadManifestEntry>()
+        (entries + loadTrustedDownloadManifest()).forEach { entry ->
+            val key = entry.sha256.trim().lowercase()
+            if (key.isNotEmpty() && entry.byteSize > 0L) {
+                byHash.putIfAbsent(key, entry.copy(sha256 = key))
+            }
+        }
+        val capped = byHash.values.take(MAX_TRUSTED_MANIFEST_ENTRIES)
+        store.putString(KEY_TRUSTED_DOWNLOAD_MANIFEST, encodeTrustedDownloadManifest(capped))
+    }
+
+    /** Exports hashes and metadata only (never local `content://` URIs) for WebDAV sync. */
+    fun exportDownloadManifestJson(): JSONObject {
+        val entries = trustedDownloadManifest().take(MAX_TRUSTED_MANIFEST_ENTRIES)
+        return JSONObject()
+            .put("v", 1)
+            .put("entries", JSONArray(encodeTrustedDownloadManifest(entries)))
+    }
+
+    @Synchronized
+    fun applySyncDownloadManifestJson(json: JSONObject, merge: Boolean) {
+        val incoming = decodeTrustedDownloadManifest(json.optJSONArray("entries"))
+        val byHash = LinkedHashMap<String, TrustedDownloadManifestEntry>()
+        val source = if (merge) loadTrustedDownloadManifest() + incoming else incoming
+        source.forEach { entry ->
+            val key = entry.sha256.trim().lowercase()
+            if (key.isNotEmpty() && entry.byteSize > 0L) {
+                val prev = byHash[key]
+                if (prev == null || entry.createdAt > prev.createdAt) {
+                    byHash[key] = entry.copy(sha256 = key)
+                }
+            }
+        }
+        val capped = byHash.values
+            .sortedByDescending { it.createdAt }
+            .take(MAX_TRUSTED_MANIFEST_ENTRIES)
+        if (capped.isEmpty()) store.remove(KEY_TRUSTED_DOWNLOAD_MANIFEST)
+        else store.putString(KEY_TRUSTED_DOWNLOAD_MANIFEST, encodeTrustedDownloadManifest(capped))
+    }
+
     /** Toggles bookmarking [tag] locally; returns `true` when [tag] is now favorited. */
+    @Synchronized
     fun toggleFavoriteTag(tag: String): Boolean =
         toggleTagPreference(KEY_FAVORITE_TAGS, _state.value.favoriteTags, tag) { next ->
             _state.value = _state.value.copy(favoriteTags = next)
         }
 
     /** Toggles blocking [tag] locally; returns `true` when [tag] is now blocked. */
+    @Synchronized
     fun toggleBlockedTag(tag: String): Boolean =
         toggleTagPreference(KEY_BLOCKED_TAGS, _state.value.blockedTags, tag) { next ->
             _state.value = _state.value.copy(blockedTags = next)
         }
+
+    @Synchronized
+    fun removeBlockedTags(tags: Set<String>) {
+        val removed = current.blockedTags.filter { it in tags }
+        if (removed.isEmpty()) return
+        val next = current.blockedTags.filterNot { it in tags }
+        if (next.isEmpty()) store.remove(KEY_BLOCKED_TAGS) else store.putString(KEY_BLOCKED_TAGS, encodeStringList(next))
+        blockedTimes.touchAll(removed)
+        _state.value = current.copy(blockedTags = next)
+    }
 
     private inline fun toggleTagPreference(
         key: String,
@@ -1286,11 +2225,20 @@ class SettingsStore(private val store: KeyValueStore) {
         }
         if (next.isEmpty()) store.remove(key)
         else store.putString(key, encodeStringList(next))
+        val times = if (key == KEY_FAVORITE_TAGS) favoriteTimes else blockedTimes
+        times.touch(normalized)
         apply(next)
         return !alreadyPresent
     }
 
     private fun load(): SettingsState {
+        // Split the old shared engines once, so later changes remain independent on restart.
+        fun splitEngine(key: String, previous: String): TranslationProvider {
+            val keyValue = store.getString(key) ?: (store.getString(previous) ?: TranslationProvider.GOOGLE.key)
+                .also { store.putString(key, it) }
+            return TranslationProvider.fromKey(keyValue)
+        }
+
         val cookie = store.getString(KEY_COOKIE).orEmpty()
         val accessToken = store.getString(KEY_OAUTH_ACCESS_TOKEN).orEmpty()
         val refreshToken = store.getString(KEY_OAUTH_REFRESH_TOKEN).orEmpty()
@@ -1370,17 +2318,21 @@ class SettingsStore(private val store: KeyValueStore) {
                 ImageQuality.fromKey(store.getString(KEY_LIST_QUALITY), ImageQuality.MEDIUM),
             ),
             detailQuality = ImageQuality.fromKey(store.getString(KEY_DETAIL_QUALITY), ImageQuality.MEDIUM),
+            viewerQuality = ImageQuality.fromKey(store.getString(KEY_VIEWER_QUALITY), ImageQuality.ORIGINAL),
+            touchHaptics = store.getBoolean(KEY_TOUCH_HAPTICS, true),
             bottomBarScrollToTop = store.getBoolean(KEY_BOTTOM_BAR_SCROLL_TO_TOP, true),
             language = AppLanguage.fromTag(store.getString(KEY_LANGUAGE)),
             themeMode = ThemeMode.fromKey(store.getString(KEY_THEME)),
             contourGlow = store.getBoolean(KEY_CONTOUR_GLOW, true),
+            sharedViewEnabled = store.getBoolean(KEY_SHARED_VIEW_ENABLED, true),
             leftHanded = store.getBoolean(KEY_LEFT_HANDED, false),
             welcomeAccepted = store.getBoolean(KEY_WELCOME_ACCEPTED, false),
-            history = loadHistory(),
+            history = loadHistoryFor(session?.userId),
             searchHistory = loadSearchHistory(),
             favoriteTags = loadStringList(KEY_FAVORITE_TAGS),
             blockedTags = loadStringList(KEY_BLOCKED_TAGS),
             downloadTreeUri = store.getString(KEY_DOWNLOAD_TREE_URI).orEmpty(),
+            downloadScanTreeUri = store.getString(KEY_DOWNLOAD_SCAN_TREE_URI).orEmpty(),
             downloadNameFormat = store.getString(KEY_DOWNLOAD_NAME_FORMAT).orEmpty(),
             downloadAutoFolder = store.getBoolean(KEY_DOWNLOAD_AUTO_FOLDER, true),
             downloadFolderRule = DownloadFolderRule.fromKey(store.getString(KEY_DOWNLOAD_FOLDER_RULE)),
@@ -1391,6 +2343,7 @@ class SettingsStore(private val store: KeyValueStore) {
             externalAppLinksEnabled = store.getBoolean(KEY_EXTERNAL_APP_LINKS_ENABLED, true),
             workShareFormat = store.getString(KEY_WORK_SHARE_FORMAT).orEmpty(),
             authorShareFormat = store.getString(KEY_AUTHOR_SHARE_FORMAT).orEmpty(),
+            tagShareFormat = store.getString(KEY_TAG_SHARE_FORMAT).orEmpty(),
             skippedUpdateTag = store.getString(KEY_SKIPPED_UPDATE_TAG).orEmpty(),
             viewerVertical = store.getBoolean(KEY_VIEWER_VERTICAL, true),
             developerModeEnabled = store.getBoolean(KEY_DEVELOPER_MODE, false),
@@ -1451,8 +2404,51 @@ class SettingsStore(private val store: KeyValueStore) {
                 ?: SearchAiFilter.ALL,
             searchMinBookmarks = readInt(KEY_SEARCH_MIN_BOOKMARKS, 0).coerceAtLeast(0),
             searchHistoryFilter = readInt(KEY_SEARCH_HISTORY_FILTER, 0).coerceIn(0, 3),
-            historyFilter = readInt(KEY_HISTORY_FILTER, 0).coerceIn(0, 3),
+            historyFilter = readInt(KEY_HISTORY_MASK, when (readInt(KEY_HISTORY_FILTER, 0)) {
+                1 -> 1
+                2 -> 2
+                3 -> 4 // Legacy page 3 was novels, not illustrations + manga.
+                else -> 0
+            }) and 63,
             downloadHistoryFilter = readInt(KEY_DOWNLOAD_HISTORY_FILTER, 0).coerceIn(0, 2),
+            translationProvider = TranslationProvider.fromKey(store.getString(KEY_TRANSLATION_PROVIDER)),
+            translationTargetLanguage = TranslationTargetLanguage.fromKey(store.getString(KEY_TRANSLATION_TARGET_LANG)),
+            translationLlmBaseUrl = store.getString(KEY_TRANSLATION_LLM_BASE_URL).orEmpty(),
+            translationLlmApiKey = store.getString(KEY_TRANSLATION_LLM_API_KEY).orEmpty(),
+            translationLlmModel = store.getString(KEY_TRANSLATION_LLM_MODEL).orEmpty(),
+            translationLlmPrompt = store.getString(KEY_TRANSLATION_LLM_PROMPT).orEmpty(),
+            translationNovelEngine = store.getString(KEY_TRANSLATION_NOVEL_ENGINE)
+                ?.let(TranslationProvider::fromKey)
+                ?: TranslationProvider.CUSTOM_LLM,
+            translationTitleEngine = store.getString(KEY_TRANSLATION_TITLE_ENGINE)
+                ?.let(TranslationProvider::fromKey)
+                ?: TranslationProvider.GOOGLE,
+            translationCaptionEngine = store.getString(KEY_TRANSLATION_CAPTION_ENGINE)
+                ?.let(TranslationProvider::fromKey)
+                ?: TranslationProvider.GOOGLE,
+            translationTagEngine = splitEngine(KEY_TRANSLATION_TAG_ENGINE, KEY_TRANSLATION_TITLE_ENGINE),
+            translationPixpediaEngine = splitEngine(KEY_TRANSLATION_PIXPEDIA_ENGINE, KEY_TRANSLATION_CAPTION_ENGINE),
+            translationAuthorEngine = splitEngine(KEY_TRANSLATION_AUTHOR_ENGINE, KEY_TRANSLATION_CAPTION_ENGINE),
+            translationCommentEngine = store.getString(KEY_TRANSLATION_COMMENT_ENGINE)
+                ?.let(TranslationProvider::fromKey)
+                ?: TranslationProvider.GOOGLE,
+            translateNovelTitle = store.getBoolean(KEY_TRANSLATE_NOVEL_TITLE, false),
+            autoTranslate = store.getBoolean(KEY_AUTO_TRANSLATE, false),
+            immersiveViewingMask = readInt(KEY_IMMERSIVE_VIEWING_MASK, -1).let { saved ->
+                if (saved >= 0) saved and ImmersiveViewingMask.ALL
+                else if (store.getBoolean(KEY_IMMERSIVE_VIEWING, false)) ImmersiveViewingMask.ALL
+                else ImmersiveViewingMask.NONE
+            },
+            webdavServerUrl = store.getString(KEY_WEBDAV_SERVER_URL).orEmpty(),
+            webdavUsername = store.getString(KEY_WEBDAV_USERNAME).orEmpty(),
+            webdavPassword = store.getString(KEY_WEBDAV_PASSWORD).orEmpty(),
+            webdavRemoteDir = store.getString(KEY_WEBDAV_REMOTE_DIR)?.takeIf { it.isNotBlank() } ?: DEFAULT_WEBDAV_REMOTE_DIR,
+            webdavPassphrase = store.getString(KEY_WEBDAV_PASSPHRASE).orEmpty(),
+            webdavEncryptAll = store.getBoolean(KEY_WEBDAV_ENCRYPT_ALL, true),
+            webdavSyncAccounts = store.getBoolean(KEY_WEBDAV_SYNC_ACCOUNTS, false),
+            webdavLastSyncAt = readLong(KEY_WEBDAV_LAST_SYNC_AT),
+            webdavLastSyncSummary = store.getString(KEY_WEBDAV_LAST_SYNC_SUMMARY).orEmpty(),
+            tagHeaderStyle = TagHeaderStyle.fromKey(store.getString(KEY_TAG_HEADER_STYLE)),
             reader = ReaderStyle(
                 fontSize = store.getString(KEY_READER_FONT)?.toIntOrNull()?.coerceIn(MIN_FONT, MAX_FONT) ?: 17,
                 weight = store.getString(KEY_READER_WEIGHT)?.toIntOrNull() ?: 400,
@@ -1477,39 +2473,37 @@ class SettingsStore(private val store: KeyValueStore) {
 
     private fun loadAccounts(): List<StoredAccount> {
         val raw = store.getString(KEY_ACCOUNTS) ?: return emptyList()
-        return try {
-            val array = JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val o = array.optJSONObject(i) ?: continue
-                    val uid = o.optString("uid").trim()
-                    if (uid.isEmpty()) continue
-                    val cookie = o.optString("cookie")
-                    val access = o.optString("access")
-                    val refresh = o.optString("refresh")
-                    if (cookie.isBlank() && access.isBlank() && refresh.isBlank()) continue
-                    if (any { it.userId == uid }) continue
-                    add(
-                        StoredAccount(
-                            userId = uid,
-                            cookie = cookie,
-                            accessToken = access,
-                            refreshToken = refresh,
-                            expiresAtMillis = o.optLong("expiresAt", 0L),
-                            name = o.optString("name"),
-                            account = o.optString("account"),
-                            mailAddress = o.optString("mail"),
-                            avatarUrl = o.optString("avatar"),
-                            isPremium = o.optBoolean("premium", false),
-                            xRestrict = o.optInt("xr", 0),
-                            isMailAuthorized = o.optBoolean("mailAuth", false),
-                            metadataSynced = o.optBoolean("metaSynced", false),
-                        ),
-                    )
-                }
-            }
-        } catch (_: Exception) {
-            emptyList()
+        return runCatching { decodeAccountsArray(JSONArray(raw)) }.getOrDefault(emptyList())
+    }
+
+    private fun decodeAccountsArray(array: JSONArray): List<StoredAccount> = buildList {
+        for (i in 0 until array.length()) {
+            val o = array.optJSONObject(i) ?: continue
+            val uid = o.optString("uid").trim()
+            if (uid.isEmpty()) continue
+            val cookie = o.optString("cookie")
+            val access = o.optString("access")
+            val refresh = o.optString("refresh")
+            if (cookie.isBlank() && access.isBlank() && refresh.isBlank()) continue
+            if (any { it.userId == uid }) continue
+            add(
+                StoredAccount(
+                    userId = uid,
+                    cookie = cookie,
+                    accessToken = access,
+                    refreshToken = refresh,
+                    expiresAtMillis = o.optLong("expiresAt", 0L),
+                    name = o.optString("name"),
+                    account = o.optString("account"),
+                    mailAddress = o.optString("mail"),
+                    avatarUrl = o.optString("avatar"),
+                    backgroundUrl = o.optString("bg"),
+                    isPremium = o.optBoolean("premium", false),
+                    xRestrict = o.optInt("xr", 0),
+                    isMailAuthorized = o.optBoolean("mailAuth", false),
+                    metadataSynced = o.optBoolean("metaSynced", false),
+                ),
+            )
         }
     }
 
@@ -1527,6 +2521,7 @@ class SettingsStore(private val store: KeyValueStore) {
                     if (a.account.isNotEmpty()) put("account", a.account)
                     if (a.mailAddress.isNotEmpty()) put("mail", a.mailAddress)
                     if (a.avatarUrl.isNotEmpty()) put("avatar", a.avatarUrl)
+                    if (a.backgroundUrl.isNotEmpty()) put("bg", a.backgroundUrl)
                     if (a.isPremium) put("premium", true)
                     if (a.xRestrict != 0) put("xr", a.xRestrict)
                     if (a.isMailAuthorized) put("mailAuth", true)
@@ -1547,7 +2542,7 @@ class SettingsStore(private val store: KeyValueStore) {
                     val o = array.optJSONObject(i) ?: continue
                     val query = o.optString("q").trim()
                     if (query.isEmpty() || !seen.add(query.lowercase())) continue
-                    val mode = if (o.optString("m") == "tag") "tag" else "keyword"
+                    val mode = SearchMode.fromKey(o.optString("m")).key
                     add(
                         SearchHistoryEntry(
                             query = query,
@@ -1568,7 +2563,7 @@ class SettingsStore(private val store: KeyValueStore) {
             array.put(
                 JSONObject().apply {
                     put("q", e.query)
-                    if (e.mode == "tag") put("m", "tag")
+                    if (e.mode != "keyword") put("m", e.mode)
                     if (e.at != 0L) put("at", e.at)
                 },
             )
@@ -1576,8 +2571,52 @@ class SettingsStore(private val store: KeyValueStore) {
         return array.toString()
     }
 
-    private fun loadHistory(): List<HistoryEntry> {
-        val raw = store.getString(KEY_HISTORY) ?: return emptyList()
+    private fun hashAccountId(uid: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("hikari.history.v1:$uid".toByteArray(Charsets.UTF_8))
+        val hex = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            val v = b.toInt() and 0xFF
+            hex.append(HEX_CHARS[v ushr 4])
+            hex.append(HEX_CHARS[v and 0x0F])
+        }
+        return hex.substring(0, 24)
+    }
+
+    private fun historyKeyFor(userId: String?): String =
+        userId?.trim()?.takeIf { it.isNotEmpty() }?.let { "$KEY_HISTORY_HASHED_PREFIX${hashAccountId(it)}" } ?: KEY_HISTORY_GUEST
+
+    private fun legacyPlainHistoryKeyFor(userId: String): String = "$KEY_HISTORY_PREFIX${userId.trim()}"
+
+    private fun removeHistoryFor(userId: String) {
+        val clean = userId.trim()
+        if (clean.isEmpty()) return
+        store.remove(historyKeyFor(clean))
+        store.remove(legacyPlainHistoryKeyFor(clean))
+    }
+
+    private fun loadHistoryFor(userId: String?): List<HistoryEntry> {
+        val key = historyKeyFor(userId)
+        val stored = store.getString(key)
+        if (stored != null) return decodeHistory(stored)
+        val cleanUid = userId?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanUid != null) {
+            val legacyPlainKey = legacyPlainHistoryKeyFor(cleanUid)
+            val legacyPlain = store.getString(legacyPlainKey)
+            if (legacyPlain != null) {
+                store.putString(key, legacyPlain)
+                store.remove(legacyPlainKey)
+                return decodeHistory(legacyPlain)
+            }
+        }
+        // One-time migration: assign legacy global history to the current account so it never leaks to another.
+        val legacy = store.getString(KEY_HISTORY) ?: return emptyList()
+        store.putString(key, legacy)
+        store.remove(KEY_HISTORY)
+        return decodeHistory(legacy)
+    }
+
+    private fun decodeHistory(raw: String): List<HistoryEntry> {
         return try {
             val array = JSONArray(raw)
             buildList {
@@ -1602,12 +2641,20 @@ class SettingsStore(private val store: KeyValueStore) {
                             kind = o.optString("kind", HistoryEntry.KIND_ILLUST),
                             title = o.optString("title"),
                             thumbUrl = o.optString("thumb"),
-                            at = o.optLong("at"),
+                            at = normalizeHistoryTimestamp(
+                                when {
+                                    o.has("at") -> o.optLong("at", 0L)
+                                    o.has("visitedAt") -> o.optLong("visitedAt", 0L)
+                                    o.has("timestamp") -> o.optLong("timestamp", 0L)
+                                    else -> 0L
+                                },
+                            ),
                             userName = o.optString("user"),
                             illustType = o.optInt("type", 0),
                             xRestrict = o.optInt("xr", 0),
                             aiType = o.optInt("ai", 0),
                             userId = o.optString("uid"),
+                            exactTag = o.optBoolean("exactTag"),
                             tags = tags,
                             isBookmarked = o.optBoolean("bm", false),
                             bookmarkCount = if (o.has("bmc")) o.optInt("bmc", -1) else -1,
@@ -1629,12 +2676,13 @@ class SettingsStore(private val store: KeyValueStore) {
                     put("kind", e.kind)
                     put("title", e.title)
                     put("thumb", e.thumbUrl)
-                    put("at", e.at)
+                    put("at", normalizeHistoryTimestamp(e.at))
                     put("user", e.userName)
                     put("type", e.illustType)
                     if (e.xRestrict != 0) put("xr", e.xRestrict)
                     if (e.aiType != 0) put("ai", e.aiType)
                     if (e.userId.isNotEmpty()) put("uid", e.userId)
+                    if (e.exactTag) put("exactTag", true)
                     if (e.tags.isNotEmpty()) put("tags", JSONArray().apply { e.tags.forEach(::put) })
                     if (e.isBookmarked) put("bm", true)
                     if (e.bookmarkCount >= 0) put("bmc", e.bookmarkCount)
@@ -1688,6 +2736,8 @@ class SettingsStore(private val store: KeyValueStore) {
                             lastPath = o.optString("path"),
                             error = o.optString("error"),
                             createdAt = o.optLong("at"),
+                            fileFingerprints = decodeFingerprints(o.optJSONArray("fps")),
+                            integrityState = o.optString("chk", DownloadHistoryRecord.INTEGRITY_UNCHECKED),
                         ),
                     )
                 }
@@ -1719,11 +2769,111 @@ class SettingsStore(private val store: KeyValueStore) {
                     if (e.lastPath.isNotEmpty()) put("path", e.lastPath)
                     if (e.error.isNotEmpty()) put("error", e.error)
                     put("at", e.createdAt)
+                    if (e.fileFingerprints.isNotEmpty()) put("fps", encodeFingerprints(e.fileFingerprints))
+                    if (e.integrityState != DownloadHistoryRecord.INTEGRITY_UNCHECKED) put("chk", e.integrityState)
                 },
             )
         }
         return array.toString()
     }
+
+    private fun decodeFingerprints(array: JSONArray?): List<VerifiedFileFingerprint> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val sha = o.optString("h").trim().lowercase()
+                val size = o.optLong("s", 0L)
+                if (sha.isEmpty() || size <= 0L) continue
+                add(
+                    VerifiedFileFingerprint(
+                        uri = o.optString("u"),
+                        sha256 = sha,
+                        byteSize = size,
+                        mimeType = o.optString("m"),
+                        lastModifiedSec = o.optLong("t", 0L),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun encodeFingerprints(items: List<VerifiedFileFingerprint>): JSONArray = JSONArray().apply {
+        items.forEach { fp ->
+            put(
+                JSONObject().apply {
+                    if (fp.uri.isNotEmpty()) put("u", fp.uri)
+                    put("h", fp.sha256.trim().lowercase())
+                    put("s", fp.byteSize)
+                    if (fp.mimeType.isNotEmpty()) put("m", fp.mimeType)
+                    if (fp.lastModifiedSec > 0L) put("t", fp.lastModifiedSec)
+                },
+            )
+        }
+    }
+
+    private fun loadTrustedDownloadManifest(): List<TrustedDownloadManifestEntry> {
+        val raw = store.getString(KEY_TRUSTED_DOWNLOAD_MANIFEST) ?: return emptyList()
+        return try {
+            decodeTrustedDownloadManifest(JSONArray(raw))
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun decodeTrustedDownloadManifest(array: JSONArray?): List<TrustedDownloadManifestEntry> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val workId = o.optString("workId").trim()
+                val sha = o.optString("h").trim().lowercase()
+                val size = o.optLong("s", 0L)
+                if (workId.isEmpty() || sha.isEmpty() || size <= 0L) continue
+                add(
+                    TrustedDownloadManifestEntry(
+                        workId = workId,
+                        kind = o.optString("kind", HistoryEntry.KIND_ILLUST),
+                        illustType = o.optInt("type", 0),
+                        title = o.optString("title"),
+                        userName = o.optString("user"),
+                        userId = o.optString("uid"),
+                        xRestrict = o.optInt("xr", 0),
+                        aiType = o.optInt("ai", 0),
+                        totalCount = o.optInt("total", 1),
+                        createdAt = o.optLong("at", 0L),
+                        sha256 = sha,
+                        byteSize = size,
+                        mimeType = o.optString("m"),
+                        pageIndex = o.optInt("p", 0),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun encodeTrustedDownloadManifest(entries: List<TrustedDownloadManifestEntry>): String = JSONArray().apply {
+        entries.forEach { e ->
+            put(
+                JSONObject().apply {
+                    put("workId", e.workId)
+                    put("kind", e.kind)
+                    if (e.illustType != 0) put("type", e.illustType)
+                    if (e.title.isNotEmpty()) put("title", e.title)
+                    if (e.userName.isNotEmpty()) put("user", e.userName)
+                    if (e.userId.isNotEmpty()) put("uid", e.userId)
+                    if (e.xRestrict != 0) put("xr", e.xRestrict)
+                    if (e.aiType != 0) put("ai", e.aiType)
+                    put("total", e.totalCount)
+                    if (e.createdAt > 0L) put("at", e.createdAt)
+                    put("h", e.sha256.trim().lowercase())
+                    put("s", e.byteSize)
+                    if (e.mimeType.isNotEmpty()) put("m", e.mimeType)
+                    if (e.pageIndex != 0) put("p", e.pageIndex)
+                },
+            )
+        }
+    }.toString()
 
     private fun stringListFromJson(array: JSONArray?): List<String> {
         if (array == null) return emptyList()
@@ -1756,26 +2906,38 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_WATERFALL_QUALITY = "waterfall_quality"
         private const val KEY_LIST_QUALITY = "list_quality"
         private const val KEY_DETAIL_QUALITY = "detail_quality"
+        private const val KEY_VIEWER_QUALITY = "viewer_quality"
+        private const val KEY_TOUCH_HAPTICS = "touch_haptics"
         private const val KEY_BOTTOM_BAR_SCROLL_TO_TOP = "bottom_bar_scroll_to_top"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_THEME = "theme_mode"
         private const val KEY_CONTOUR_GLOW = "contour_glow"
+        private const val KEY_SHARED_VIEW_ENABLED = "shared_view_enabled"
         private const val KEY_LEFT_HANDED = "left_handed"
         private const val KEY_WELCOME_ACCEPTED = "welcome_accepted"
         private const val KEY_HISTORY = "history"
+        private const val KEY_HISTORY_PREFIX = "history_user_"
+        private const val KEY_HISTORY_HASHED_PREFIX = "history_acct_"
+        private const val HEX_CHARS = "0123456789abcdef"
+        private const val KEY_HISTORY_GUEST = "history_guest"
+        const val SYNC_HISTORY_GUEST_BUCKET = "__guest__"
         private const val KEY_SEARCH_HISTORY = "search_history"
         private const val KEY_FAVORITE_TAGS = "favorite_tags"
         private const val KEY_BLOCKED_TAGS = "blocked_tags"
         private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
+        private const val KEY_DOWNLOAD_SCAN_TREE_URI = "download_scan_tree_uri"
         private const val KEY_DOWNLOAD_NAME_FORMAT = "download_name_format"
         private const val KEY_DOWNLOAD_AUTO_FOLDER = "download_auto_folder"
         private const val KEY_DOWNLOAD_FOLDER_RULE = "download_folder_rule"
         private const val KEY_DOWNLOAD_CONCURRENCY = "download_concurrency"
         private const val KEY_DOWNLOAD_HISTORY = "download_history"
+        private const val KEY_TRUSTED_DOWNLOAD_MANIFEST = "trusted_download_manifest"
+        private const val MAX_TRUSTED_MANIFEST_ENTRIES = 2_000
         private const val KEY_PROCESS_TEXT_ENABLED = "process_text_enabled"
         private const val KEY_EXTERNAL_APP_LINKS_ENABLED = "external_app_links_enabled"
         private const val KEY_WORK_SHARE_FORMAT = "work_share_format"
         private const val KEY_AUTHOR_SHARE_FORMAT = "author_share_format"
+        private const val KEY_TAG_SHARE_FORMAT = "tag_share_format"
         private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
         private const val KEY_READER_FONT = "reader_font_size"
         private const val KEY_READER_WEIGHT = "reader_font_weight"
@@ -1831,8 +2993,37 @@ class SettingsStore(private val store: KeyValueStore) {
         private const val KEY_SEARCH_AI_FILTER = "search_ai_filter"
         private const val KEY_SEARCH_MIN_BOOKMARKS = "search_min_bookmarks"
         private const val KEY_SEARCH_HISTORY_FILTER = "search_history_filter"
+        private const val KEY_HISTORY_MASK = "history_mask"
         private const val KEY_HISTORY_FILTER = "history_filter"
         private const val KEY_DOWNLOAD_HISTORY_FILTER = "download_history_filter"
+        private const val KEY_TRANSLATION_PROVIDER = "translation_provider"
+        private const val KEY_TRANSLATION_TARGET_LANG = "translation_target_lang"
+        private const val KEY_TRANSLATION_LLM_BASE_URL = "translation_llm_base_url"
+        private const val KEY_TRANSLATION_LLM_API_KEY = "translation_llm_api_key"
+        private const val KEY_TRANSLATION_LLM_MODEL = "translation_llm_model"
+        private const val KEY_TRANSLATION_LLM_PROMPT = "translation_llm_prompt"
+        private const val KEY_TRANSLATION_NOVEL_ENGINE = "translation_novel_engine"
+        private const val KEY_TRANSLATION_TITLE_ENGINE = "translation_title_engine"
+        private const val KEY_TRANSLATION_CAPTION_ENGINE = "translation_caption_engine"
+        private const val KEY_TRANSLATION_TAG_ENGINE = "translation_tag_engine"
+        private const val KEY_TRANSLATION_PIXPEDIA_ENGINE = "translation_pixpedia_engine"
+        private const val KEY_TRANSLATION_AUTHOR_ENGINE = "translation_author_engine"
+        private const val KEY_TRANSLATION_COMMENT_ENGINE = "translation_comment_engine"
+        private const val KEY_TRANSLATE_NOVEL_TITLE = "translate_novel_title"
+        private const val KEY_AUTO_TRANSLATE = "auto_translate"
+        private const val KEY_IMMERSIVE_VIEWING = "immersive_viewing"
+        private const val KEY_IMMERSIVE_VIEWING_MASK = "immersive_viewing_mask"
+        private const val KEY_WEBDAV_SERVER_URL = "webdav_server_url"
+        private const val KEY_WEBDAV_USERNAME = "webdav_username"
+        private const val KEY_WEBDAV_PASSWORD = "webdav_password"
+        private const val KEY_WEBDAV_REMOTE_DIR = "webdav_remote_dir"
+        private const val KEY_WEBDAV_PASSPHRASE = "webdav_passphrase"
+        private const val KEY_WEBDAV_ENCRYPT_ALL = "webdav_encrypt_all"
+        private const val KEY_WEBDAV_SYNC_ACCOUNTS = "webdav_sync_accounts"
+        private const val KEY_WEBDAV_LAST_SYNC_AT = "webdav_last_sync_at"
+        private const val KEY_WEBDAV_LAST_SYNC_SUMMARY = "webdav_last_sync_summary"
+        private const val KEY_TAG_HEADER_STYLE = "tag_header_style"
+        const val DEFAULT_WEBDAV_REMOTE_DIR = "huiguang"
         const val KEY_NOTIF_SEEN_FOLLOWERS = "notif_seen_followers"
         const val KEY_NOTIF_SEEN_MYPIXIV = "notif_seen_mypixiv"
         const val KEY_NOTIF_SEEN_FOLLOW_WORKS = "notif_seen_follow_works"

@@ -1,6 +1,13 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.model
 
 import java.net.URLDecoder
+import moe.huiguang.pixiv.data.search.ExternalPixivLinkParser
+import moe.huiguang.pixiv.data.search.ExternalPixivTarget
 
 /**
  * A work or author referenced from an artwork/novel description.
@@ -55,7 +62,7 @@ private val MEMBER_ID = Regex("""(?i)member\.php\?[^"'\s]*?\bid=(\d+)(?!\d)""")
 private val INLINE_SHORTHAND = Regex(
     """(?i)(?<![A-Za-z0-9_.:/-])/?(?:[a-z]{2}/)?(?:(artworks|illust|i)/(\d+)|(novel)/(\d+)|(users|user|u)/(\d+)|novel/show\.php\?id=(\d+)|member\.php\?id=(\d+)|member_illust\.php\?[^\s<>"']*\billust_id=(\d+))(?!\d)""",
 )
-private val INLINE_URL = Regex("""(?i)https?://[^\s<>"'\]」】』）]+""")
+private val INLINE_URL = Regex("""(?i)pixiv://[a-z]+/\d+(?:[?#][^\s<>"'\]」】』）、，。]*)?|https?://[^\s<>"'\]」】』）]+""")
 private val PIXIV_HTTP_HOST = Regex("""(?i)^https?://(?:(?:www|touch)\.)?pixiv\.net(?:/|\?|$)""")
 private val ANY_HTTP_SCHEME = Regex("""(?i)^https?://""")
 private val TAGS = Regex("<[^>]+>")
@@ -64,7 +71,7 @@ private val P_CLOSE_TAG = Regex("(?i)</p\\s*>")
 private val SPACES = Regex("\\s+")
 private val ENTITY_NUMBER = Regex("&#(\\d+);")
 private val URL_LIKE = Regex(
-    """(?i)(?:https?://|(?:artworks|illust|novel|users?|u)/\d+|illust_id=|member\.php\?id=)""",
+    """(?i)(?:(?:https?|pixiv)://|(?:artworks|illusts?|novels?|users?|u)/\d+|illust_id=|member\.php\?id=)""",
 )
 
 /**
@@ -91,7 +98,8 @@ fun parseLinkedWorks(
     }
 
     ANCHOR.findAll(html).forEach { match ->
-        val target = targetOf(unwrapPixivJump(decodeEntities(match.groupValues[1]))) ?: return@forEach
+        val href = unwrapPixivJump(decodeEntities(match.groupValues[1]))
+        val target = targetOf(href) ?: return@forEach
         // Pixiv often wraps the bare URL as the anchor text and puts the real
         // label ("前回") immediately before it:
         // 前回<strong><a href=".../12345678">illust/12345678</a></strong>の続き
@@ -114,7 +122,7 @@ fun parseLinkedWorks(
     val plain = ANCHOR.replace(html, " ")
     val plainMatches = mutableListOf<Triple<Int, String, String>>()
     INLINE_URL.findAll(plain).forEach { match ->
-        val target = targetOf(match.value) ?: return@forEach
+        val target = targetOf(unwrapPixivJump(trimTrailingUrlPunctuation(match.value))) ?: return@forEach
         plainMatches += Triple(match.range.first, target.first, target.second)
     }
     // Run against `plain` excluding spans covered by INLINE_URL to keep true `plain` indices.
@@ -194,7 +202,7 @@ fun parseCaptionContent(rawHtml: String): CaptionContent {
     fun overlaps(start: Int, end: Int): Boolean =
         allLinks.any { existing -> start < existing.end && end > existing.start }
 
-    // Bare inline HTTP(S) URLs outside <a> tags
+    // Bare web and app URLs outside <a> tags.
     INLINE_URL.findAll(trimmed).forEach { match ->
         val url = trimTrailingUrlPunctuation(match.value)
         if (url.isEmpty()) return@forEach
@@ -246,6 +254,13 @@ fun visibleLinkedWorks(
 
 private fun targetOf(raw: String): Pair<String, String>? {
     val url = raw.trim()
+    if (url.startsWith("pixiv://", ignoreCase = true)) {
+        return when (val target = ExternalPixivLinkParser.parseUrl(url)) {
+            is ExternalPixivTarget.Work -> target.kind to target.id
+            is ExternalPixivTarget.User -> "author" to target.id
+            else -> null
+        }
+    }
     if (ANY_HTTP_SCHEME.containsMatchIn(url) && !PIXIV_HTTP_HOST.containsMatchIn(url)) {
         return null
     }

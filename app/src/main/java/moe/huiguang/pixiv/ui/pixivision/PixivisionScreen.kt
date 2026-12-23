@@ -1,5 +1,11 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.pixivision
 
+import moe.huiguang.pixiv.design.components.movingHeader
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -10,7 +16,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -116,6 +121,8 @@ import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.WindowWidthTier
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchSelection
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.rememberWindowWidthTier
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
@@ -125,6 +132,9 @@ import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.formatUiError
+import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.ui.author.AuthorLink
@@ -800,7 +810,7 @@ private fun PixivisionTocCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(role = Role.Button) { expanded = !expanded }
+                .softClickable(role = Role.Button) { expanded = !expanded }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -824,7 +834,7 @@ private fun PixivisionTocCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(role = Role.Button) { onSelectAnchor(item.anchorId) }
+                        .softClickable(role = Role.Button) { onSelectAnchor(item.anchorId) }
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -892,16 +902,19 @@ private fun PixivisionProfileCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (profile.avatarUrl.isNotBlank()) {
+                    val avatar = rememberArtworkAnchor(authorId to profile.avatarUrl, 26.dp, !authorId.isNullOrEmpty())
                     RetryableImage(
                         url = profile.avatarUrl,
+                        onReadyChanged = avatar?.let { a -> { a.ready = it } },
                         contentDescription = profile.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(52.dp)
+                            .artworkSource(avatar)
                             .clip(CircleShape)
                             .background(colors.background)
-                            .clickable(enabled = !authorId.isNullOrEmpty()) {
-                                if (!authorId.isNullOrEmpty()) onOpenAuthor(authorId)
+                            .softClickable(enabled = !authorId.isNullOrEmpty()) {
+                                if (!authorId.isNullOrEmpty()) avatar.withMotion { onOpenAuthor(authorId) }
                             },
                     )
                     Spacer(Modifier.width(12.dp))
@@ -1183,7 +1196,7 @@ private fun PixivisionVideoCard(
             .fillMaxWidth()
             .clip(cardShape)
             .background(colors.card, cardShape)
-            .clickable(role = Role.Button, onClick = onOpenVideo),
+            .softClickable(role = Role.Button, onClick = onOpenVideo),
     ) {
         Box(
             modifier = Modifier
@@ -1284,23 +1297,26 @@ private fun PixivisionRelatedArticleCard(
 ) {
     val cardShape = CouiShape(20.dp, 3f)
     val accent = colors.accent
+    val cover = rememberArtworkAnchor(summary.id to summary.coverUrl, 12.dp, summary.coverUrl.isNotBlank())
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(cardShape)
             .background(colors.card, cardShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .softClickable(role = Role.Button) { cover.withMotion(onClick) }
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (summary.coverUrl.isNotBlank()) {
             RetryableImage(
                 url = summary.coverUrl,
+                onReadyChanged = cover?.let { a -> { a.ready = it } },
                 contentDescription = summary.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .width(108.dp)
                     .height(68.dp)
+                    .artworkSource(cover)
                     .clip(RoundedCornerShape(12.dp))
                     .background(colors.background),
             )
@@ -1459,6 +1475,13 @@ private fun PixivisionWorkCard(
     val cardShape = CouiShape(20.dp, 3f)
     val headerBackdrop = rememberCouiBackdrop()
     val imageBackdrop = rememberCouiBackdrop()
+    val image = rememberArtworkAnchor(work.workId to work.imageUrl, 20.dp, work.imageUrl.isNotBlank())
+    image?.allowCrop = true
+    val avatar = rememberArtworkAnchor(
+        work.authorId to work.authorAvatarUrl,
+        if (isTwoColumn) 18.dp else 20.dp,
+        work.authorId.isNotEmpty() && work.authorAvatarUrl.isNotBlank(),
+    )
     Column(
         Modifier
             .fillMaxWidth()
@@ -1475,7 +1498,7 @@ private fun PixivisionWorkCard(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenWork)
+                    .softClickable { image.withMotion(onOpenWork) }
                     .padding(
                         horizontal = if (isTwoColumn) 12.dp else 14.dp,
                         vertical = if (isTwoColumn) 10.dp else 12.dp,
@@ -1484,12 +1507,14 @@ private fun PixivisionWorkCard(
             ) {
                 RetryableImage(
                     url = work.authorAvatarUrl,
+                    onReadyChanged = avatar?.let { a -> { a.ready = it } },
                     contentDescription = work.authorName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(if (isTwoColumn) 36.dp else 40.dp)
+                        .artworkSource(avatar)
                         .clip(CircleShape)
-                        .clickable(enabled = work.authorId.isNotEmpty(), onClick = onOpenAuthor),
+                        .softClickable(enabled = work.authorId.isNotEmpty()) { avatar.withMotion(onOpenAuthor) },
                 )
                 Spacer(Modifier.width(if (isTwoColumn) 10.dp else 12.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1508,7 +1533,9 @@ private fun PixivisionWorkCard(
                             text = work.authorName,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable(enabled = work.authorId.isNotEmpty(), onClick = onOpenAuthor),
+                            modifier = Modifier.softClickable(enabled = work.authorId.isNotEmpty(), shape = CouiCapsuleShape) {
+                                avatar.withMotion(onOpenAuthor)
+                            },
                             style = TextStyle(
                                 color = colors.summary,
                                 fontSize = if (isTwoColumn) 12.sp else 13.sp,
@@ -1534,7 +1561,7 @@ private fun PixivisionWorkCard(
                     Modifier
                         .fillMaxWidth()
                         .couiBackdrop(imageBackdrop)
-                        .clickable(onClick = onOpenWork),
+                        .softClickable { image.withMotion(onOpenWork) },
                 ) {
                     val imageModifier = if (isTwoColumn) {
                         Modifier
@@ -1555,12 +1582,13 @@ private fun PixivisionWorkCard(
                     }
                     RetryableImage(
                         url = work.imageUrl,
+                        onReadyChanged = image?.let { a -> { a.ready = it } },
                         contentDescription = work.title,
                         contentScale = ContentScale.Crop,
                         onIntrinsicAspectRatio = { ratio ->
                             if (!isTwoColumn && ratio > 0f) intrinsicAspect = ratio
                         },
-                        modifier = imageModifier,
+                        modifier = imageModifier.artworkSource(image),
                     )
                 }
                 GlowChip(
@@ -1599,7 +1627,7 @@ private fun PixivisionTopBar(
     var menuExpanded by remember { mutableStateOf(false) }
 
     TopAppBarSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.movingHeader().fillMaxWidth(),
         backdrop = backdrop,
         fadeHeight = 72.dp,
         bottomExtension = 8.dp,
@@ -1654,7 +1682,7 @@ private fun PixivisionTopBar(
                         CouiMenuItem(value = 0, text = stringResource(R.string.detail_open_browser)),
                         CouiMenuItem(value = 1, text = stringResource(R.string.detail_copy_link)),
                     ),
-                    onItemClick = { item ->
+                    onItemClick = touchSelection { item ->
                         menuExpanded = false
                         when (item.value) {
                             0 -> onOpenInBrowser()

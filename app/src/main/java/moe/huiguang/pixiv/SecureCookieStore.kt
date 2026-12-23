@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv
 
 import android.security.keystore.KeyGenParameterSpec
@@ -96,6 +101,9 @@ internal class CookieEncryptingKeyValueStore(
         const val KEY_PENDING_PKCE_VERIFIER = "pending_pkce_verifier"
         const val KEY_USER_ID = "user_id"
         const val KEY_USER_NAME = "session_user_name"
+        const val KEY_TRANSLATION_LLM_API_KEY = "translation_llm_api_key"
+        const val KEY_WEBDAV_PASSWORD = "webdav_password"
+        const val KEY_WEBDAV_PASSPHRASE = "webdav_passphrase"
         val SENSITIVE_KEYS = setOf(
             KEY_SESSION_COOKIE,
             KEY_STORED_ACCOUNTS,
@@ -104,6 +112,9 @@ internal class CookieEncryptingKeyValueStore(
             KEY_PENDING_PKCE_VERIFIER,
             KEY_USER_ID,
             KEY_USER_NAME,
+            KEY_TRANSLATION_LLM_API_KEY,
+            KEY_WEBDAV_PASSWORD,
+            KEY_WEBDAV_PASSPHRASE,
         )
         const val KEY_ALIAS = "huiguang_session_cookie_v1"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"

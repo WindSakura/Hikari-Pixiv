@@ -1,0 +1,13 @@
+<resources>
+    <string name="preview_title">コメント</string>
+    <string name="preview_latest">最新のコメント</string>
+    <string name="preview_latest_count">最新のコメント (%1$d)</string>
+    <string name="preview_empty">まだコメントはありません。最初のコメントを書きましょう！</string>
+    <string name="preview_unavailable">コメントをプレビューできません</string>
+    <string name="preview_comments_disabled">コメントはオフに設定されています</string>
+    <string name="preview_write">最初のコメントを書く…</string>
+    <string name="preview_view">すべてのコメントを見る</string>
+    <plurals name="preview_view_count">
+        <item quantity="other">%1$d 件のコメントをすべて見る</item>
+    </plurals>
+</resources>

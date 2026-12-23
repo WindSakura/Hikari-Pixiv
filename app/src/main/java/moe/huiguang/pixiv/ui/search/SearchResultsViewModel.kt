@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.search
 
 import androidx.compose.runtime.Immutable
@@ -6,11 +11,15 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import moe.huiguang.pixiv.data.model.BookmarkContinuation
 import moe.huiguang.pixiv.data.model.SearchAiFilter
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchDateRange
@@ -23,6 +32,8 @@ import moe.huiguang.pixiv.data.model.TagMetadata
 import moe.huiguang.pixiv.data.model.UserSearchItem
 import moe.huiguang.pixiv.data.model.UserSearchResult
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.PixivException
+import moe.huiguang.pixiv.data.net.isTimeoutThrowable
 import moe.huiguang.pixiv.data.search.MultiTagQuery
 import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.design.components.formatThrowableMarker
@@ -40,14 +51,36 @@ internal enum class SearchStreamSlot {
     }
 }
 
+internal enum class SearchEmptyReason { EXACT_WITH_EXCLUSION, HIDDEN, FILTERED, NO_MATCH, NO_MATCH_YET }
+
+// Use the localized retry headline for transport failures instead of a raw socket or host message.
+private fun searchErrorMarker(error: Throwable): String = when {
+    error !is java.io.IOException || isTimeoutThrowable(error) -> formatThrowableMarker(error)
+    error is PixivException && error.code > 0 -> formatThrowableMarker(error)
+    else -> ""
+}
+
 @Immutable
 internal data class WorkStreamState(
     val items: List<SearchItem> = emptyList(),
+    val bookmarkContinuation: BookmarkContinuation? = null,
     val nextPage: Int = 1,
     val endReached: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
-)
+    val filteredByConditions: Boolean = false,
+) {
+    // A filtered batch can advance the cursor without producing a single item.
+    val hasLoadedPage: Boolean get() = nextPage > 1 || endReached || items.isNotEmpty()
+
+    fun emptyReason(visibleCount: Int): SearchEmptyReason? = when {
+        loading || error != null || !hasLoadedPage || visibleCount > 0 -> null
+        items.isNotEmpty() -> SearchEmptyReason.HIDDEN
+        filteredByConditions -> SearchEmptyReason.FILTERED
+        endReached -> SearchEmptyReason.NO_MATCH
+        else -> SearchEmptyReason.NO_MATCH_YET
+    }
+}
 
 @Immutable
 internal data class AuthorStreamState(
@@ -72,7 +105,9 @@ internal data class SearchResultsUiState(
     val users: AuthorStreamState,
     val tagMetadata: TagMetadata? = null,
     val metadataLoading: Boolean = false,
-)
+) {
+    val exactWithExclusion = mode == SearchMode.EXACT && MultiTagQuery.hasExcludedToken(query)
+}
 
 internal interface SearchDataSource {
     suspend fun fetchStreamPage(
@@ -85,6 +120,7 @@ internal interface SearchDataSource {
         dateRange: SearchDateRange,
         aiFilter: SearchAiFilter = SearchAiFilter.ALL,
         minBookmarks: Int = 0,
+        bookmarkContinuation: BookmarkContinuation? = null,
     ): SearchStreamPage
 
     suspend fun fetchTagMetadata(
@@ -96,6 +132,8 @@ internal interface SearchDataSource {
         nick: String,
         page: Int,
     ): UserSearchResult
+
+    suspend fun fetchUserById(id: String): UserSearchItem? = null
 }
 
 private class PixivSearchDataSource(
@@ -111,6 +149,7 @@ private class PixivSearchDataSource(
         dateRange: SearchDateRange,
         aiFilter: SearchAiFilter,
         minBookmarks: Int,
+        bookmarkContinuation: BookmarkContinuation?,
     ): SearchStreamPage = if (slot == SearchStreamSlot.NOVEL) {
         api.searchNovelsPage(
             word = word,
@@ -133,6 +172,7 @@ private class PixivSearchDataSource(
             aiFilter = aiFilter,
             minBookmarks = minBookmarks,
             category = slot.artworkCategory(),
+            bookmarkContinuation = bookmarkContinuation,
         )
     }
 
@@ -145,6 +185,16 @@ private class PixivSearchDataSource(
         nick: String,
         page: Int,
     ): UserSearchResult = api.searchUsers(nick, page)
+
+    override suspend fun fetchUserById(id: String): UserSearchItem? =
+        runCatching { api.user(id) }.getOrNull()?.let { u ->
+            UserSearchItem(
+                userId = u.id,
+                userName = u.name,
+                avatarUrl = u.avatarUrl,
+                comment = u.comment,
+            )
+        }
 }
 
 /**
@@ -233,6 +283,7 @@ internal class SearchResultsViewModel(
     }
 
     fun ensureTabLoaded(tab: Int) {
+        if (_uiState.value.exactWithExclusion) return
         if (isUserTab(tab)) {
             val users = _uiState.value.users
             if (users.users.isEmpty() && !users.loading && !users.endReached && !users.requiresLogin && users.error == null) {
@@ -242,7 +293,7 @@ internal class SearchResultsViewModel(
         }
         val slot = slotForTab(tab) ?: return
         val stream = _uiState.value.streams[slot] ?: return
-        if (stream.items.isEmpty() && !stream.loading && !stream.endReached && stream.error == null) {
+        if (!stream.hasLoadedPage && !stream.loading && stream.error == null) {
             loadNextStreamPage(slot, resetError = false)
         }
     }
@@ -368,6 +419,7 @@ internal class SearchResultsViewModel(
 
     fun refreshTab(activeTab: Int) {
         val state = _uiState.value
+        if (state.exactWithExclusion) return
         if (isUserTab(activeTab)) {
             userJob?.cancel()
             userJob = null
@@ -399,6 +451,7 @@ internal class SearchResultsViewModel(
 
     fun loadNextStreamPage(slot: SearchStreamSlot, resetError: Boolean = false) {
         val snapshot = _uiState.value
+        if (snapshot.exactWithExclusion) return
         val currentStream = snapshot.streams[slot] ?: return
         if (currentStream.loading || currentStream.endReached) return
         if (!resetError && currentStream.error != null) return
@@ -433,7 +486,7 @@ internal class SearchResultsViewModel(
                 val accumulated = ArrayList<SearchItem>()
                 var addedVisible = 0
                 var pageToLoad = currentStream.nextPage
-                var hasMore = true
+                var continuation = currentStream.bookmarkContinuation
                 var attempts = 0
                 val strictFilterActive = minBookmarksAtStart > 0 ||
                     aiAtStart != SearchAiFilter.ALL ||
@@ -441,20 +494,34 @@ internal class SearchResultsViewModel(
                 val maxAttempts = if (strictFilterActive) MAX_NARROW_AUTO_FILL_PAGES else MAX_AUTO_FILL_PAGES
                 val minVisibleTarget = if (existing.isEmpty()) INITIAL_MIN_VISIBLE_ITEMS else PAGINATE_MIN_VISIBLE_ITEMS
                 var filteredAny = false
+                var filteredByConditions = currentStream.filteredByConditions
 
-                while (attempts < maxAttempts && hasMore) {
-                    val pageResult = dataSource.fetchStreamPage(
-                        word = queryAtStart,
-                        mode = modeAtStart,
-                        slot = slot,
-                        page = pageToLoad,
-                        order = sortAtStart,
-                        rating = ratingAtStart,
-                        dateRange = dateAtStart,
-                        aiFilter = aiAtStart,
-                        minBookmarks = minBookmarksAtStart,
+                var firstProbeDone = false
+                fun commitProgress(endReached: Boolean, stillLoading: Boolean) {
+                    val merged = if (accumulated.isEmpty()) existing else existing + accumulated
+                    cache.putStream(
+                        keyAtStart,
+                        SearchResultsCache.StreamEntry(
+                            items = merged,
+                            nextPage = pageToLoad,
+                            bookmarkContinuation = continuation,
+                            endReached = endReached,
+                            filteredByConditions = filteredByConditions,
+                        ),
                     )
-                    if (filterGeneration != genAtStart || queryGeneration != queryGenAtStart) return@launch
+                    updateStream(slot) {
+                        it.copy(
+                            items = merged,
+                            nextPage = pageToLoad,
+                            bookmarkContinuation = continuation,
+                            endReached = endReached,
+                            loading = stillLoading,
+                            error = null,
+                            filteredByConditions = filteredByConditions,
+                        )
+                    }
+                }
+                fun consumePage(pageResult: SearchStreamPage): Boolean {
                     for (item in pageResult.items) {
                         if (known.add(item.category to item.id)) {
                             accumulated.add(item)
@@ -468,36 +535,107 @@ internal class SearchResultsViewModel(
                     if (pageResult.rawCount > pageResult.items.size) {
                         filteredAny = true
                     }
+                    if (pageResult.filteredByConditions &&
+                        (strictFilterActive || dateAtStart != SearchDateRange.ALL)
+                    ) filteredByConditions = true
+                    continuation = pageResult.bookmarkContinuation
                     pageToLoad = pageResult.nextPage
-                    hasMore = pageResult.hasMore
                     attempts++
                     val sufficientBatch = if (strictFilterActive || filteredAny) {
                         addedVisible >= minVisibleTarget
                     } else {
                         addedVisible > 0
                     }
-                    if (sufficientBatch) break
+                    val limit = when {
+                        continuation == null -> maxAttempts
+                        existing.isEmpty() && addedVisible == 0 -> MAX_EMPTY_BOOKMARK_WAVES
+                        else -> MAX_BOOKMARK_WAVES
+                    }
+                    return sufficientBatch || !pageResult.hasMore || attempts >= limit
                 }
 
-                if (filterGeneration != genAtStart || queryGeneration != queryGenAtStart) return@launch
-                val merged = if (accumulated.isEmpty()) existing else existing + accumulated
-                val endReached = !hasMore
-                cache.putStream(
-                    keyAtStart,
-                    SearchResultsCache.StreamEntry(
-                        items = merged,
-                        nextPage = pageToLoad,
-                        endReached = endReached,
-                    ),
-                )
-                updateStream(slot) {
-                    it.copy(
-                        items = merged,
-                        nextPage = pageToLoad,
-                        endReached = endReached,
-                        loading = false,
-                        error = null,
+                while (true) {
+                    val useParallelWindow = minBookmarksAtStart > 0 &&
+                        continuation == null &&
+                        firstProbeDone &&
+                        attempts < maxAttempts
+                    if (useParallelWindow) {
+                        val windowSize = (maxAttempts - attempts).coerceIn(1, MAX_PARALLEL_BOOKMARK_PAGES)
+                        val startPage = pageToLoad
+                        val outcomes = coroutineScope {
+                            (0 until windowSize).map { offset ->
+                                async {
+                                    val targetPage = startPage + offset
+                                    try {
+                                        Result.success(
+                                            dataSource.fetchStreamPage(
+                                                word = queryAtStart,
+                                                mode = modeAtStart,
+                                                slot = slot,
+                                                page = targetPage,
+                                                order = sortAtStart,
+                                                rating = ratingAtStart,
+                                                dateRange = dateAtStart,
+                                                aiFilter = aiAtStart,
+                                                minBookmarks = minBookmarksAtStart,
+                                                bookmarkContinuation = null,
+                                            ),
+                                        )
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Throwable) {
+                                        Result.failure(e)
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                        if (filterGeneration != genAtStart || queryGeneration != queryGenAtStart) return@launch
+                        var windowDone = false
+                        var windowEndReached = false
+                        var stopError: Throwable? = null
+                        for (outcome in outcomes) {
+                            val pageResult = outcome.getOrElse { err ->
+                                stopError = err
+                                break
+                            }
+                            windowEndReached = !pageResult.hasMore
+                            windowDone = consumePage(pageResult)
+                            if (windowDone || continuation != null) break
+                        }
+                        if (stopError != null) {
+                            if (accumulated.isNotEmpty()) {
+                                // Preserve already-verified matches from earlier pages and stop auto-fill cleanly.
+                                commitProgress(endReached = false, stillLoading = false)
+                                break
+                            }
+                            throw stopError
+                        }
+                        commitProgress(endReached = windowEndReached, stillLoading = !windowDone)
+                        if (windowDone) break
+                        continue
+                    }
+
+                    val pageResult = dataSource.fetchStreamPage(
+                        word = queryAtStart,
+                        mode = modeAtStart,
+                        slot = slot,
+                        page = pageToLoad,
+                        order = sortAtStart,
+                        rating = ratingAtStart,
+                        dateRange = dateAtStart,
+                        aiFilter = aiAtStart,
+                        minBookmarks = minBookmarksAtStart,
+                        bookmarkContinuation = continuation,
                     )
+                    if (filterGeneration != genAtStart || queryGeneration != queryGenAtStart) return@launch
+                    firstProbeDone = true
+                    val done = consumePage(pageResult)
+                    if (!done && minBookmarksAtStart == 0) continue
+
+                    // Commit each verified prefix with its cursor so a slow or failed next wave
+                    // cannot hide matches or cause a retry to repeat already displayed works.
+                    commitProgress(endReached = !pageResult.hasMore, stillLoading = !done)
+                    if (done) break
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -506,7 +644,7 @@ internal class SearchResultsViewModel(
                     updateStream(slot) {
                         it.copy(
                             loading = false,
-                            error = formatThrowableMarker(e),
+                            error = searchErrorMarker(e),
                         )
                     }
                 }
@@ -520,6 +658,7 @@ internal class SearchResultsViewModel(
 
     fun loadNextUsers(resetError: Boolean = false) {
         val snapshot = _uiState.value
+        if (snapshot.exactWithExclusion) return
         val currentUsers = snapshot.users
         if (currentUsers.loading || currentUsers.endReached || currentUsers.requiresLogin) return
         if (!resetError && currentUsers.error != null) return
@@ -533,10 +672,30 @@ internal class SearchResultsViewModel(
 
         userJob = scope.launch {
             try {
-                val result = dataSource.fetchUsers(queryAtStart, pageToLoad)
+                val isNumericUid = pageToLoad == 1 && Regex("^\\d{1,12}$").matches(queryAtStart.trim())
+                val (result, directUser) = coroutineScope {
+                    val searchJob = async {
+                        runCatching { dataSource.fetchUsers(queryAtStart, pageToLoad) }
+                    }
+                    val directJob = if (isNumericUid) {
+                        async {
+                            runCatching { dataSource.fetchUserById(queryAtStart.trim()) }.getOrNull()
+                        }
+                    } else {
+                        null
+                    }
+                    val searchRes = searchJob.await().getOrThrow()
+                    val direct = directJob?.await()
+                    searchRes to direct
+                }
                 if (queryGeneration != queryGenAtStart) return@launch
                 val latest = _uiState.value.users
-                if (result.requiresLogin) {
+                val combinedCandidates = if (directUser != null) {
+                    listOf(directUser) + result.users.filterNot { it.userId == directUser.userId }
+                } else {
+                    result.users
+                }
+                if (result.requiresLogin && combinedCandidates.isEmpty()) {
                     val entry = SearchResultsCache.UserEntry(
                         users = latest.users,
                         nextPage = latest.nextPage,
@@ -556,9 +715,9 @@ internal class SearchResultsViewModel(
                     }
                 } else {
                     val known = latest.users.mapTo(HashSet(latest.users.size)) { it.userId }
-                    val fresh = result.users.filter { known.add(it.userId) }
+                    val fresh = combinedCandidates.filter { known.add(it.userId) }
                     val merged = if (fresh.isEmpty()) latest.users else latest.users + fresh
-                    val ended = fresh.isEmpty()
+                    val ended = result.requiresLogin || fresh.isEmpty()
                     val nextPage = pageToLoad + 1
                     cache.putUsers(
                         key,
@@ -589,7 +748,7 @@ internal class SearchResultsViewModel(
                         it.copy(
                             users = it.users.copy(
                                 loading = false,
-                                error = formatThrowableMarker(e),
+                                error = searchErrorMarker(e),
                             ),
                         )
                     }
@@ -603,7 +762,7 @@ internal class SearchResultsViewModel(
     }
 
     private fun shouldLoadTagMetadata(query: String, mode: SearchMode): Boolean =
-        mode == SearchMode.TAG && !MultiTagQuery.isCompoundTagQuery(query)
+        mode.tagScope && !MultiTagQuery.isCompoundTagQuery(query)
 
     private fun loadTagMetadataIfNeeded(query: String, ratingFilter: SearchRatingFilter) {
         val metaKey = metadataCacheKey(query, ratingFilter)
@@ -702,7 +861,9 @@ internal class SearchResultsViewModel(
             WorkStreamState(
                 items = cached.items,
                 nextPage = cached.nextPage,
+                bookmarkContinuation = cached.bookmarkContinuation,
                 endReached = cached.endReached,
+                filteredByConditions = cached.filteredByConditions,
             )
         } else {
             WorkStreamState()
@@ -738,7 +899,10 @@ internal class SearchResultsViewModel(
     private companion object {
         const val USER_TAB_INDEX = 3
         const val MAX_AUTO_FILL_PAGES = 4
+        const val MAX_BOOKMARK_WAVES = 4
+        const val MAX_EMPTY_BOOKMARK_WAVES = MAX_BOOKMARK_WAVES * 2
         const val MAX_NARROW_AUTO_FILL_PAGES = 10
+        const val MAX_PARALLEL_BOOKMARK_PAGES = 3
         const val INITIAL_MIN_VISIBLE_ITEMS = 12
         const val PAGINATE_MIN_VISIBLE_ITEMS = 6
     }

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.media
 
 import android.content.ContentResolver
@@ -20,12 +25,16 @@ import moe.huiguang.pixiv.data.net.PixivException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URLDecoder
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /** Destination info for a completed save or download operation. */
 data class DownloadSavedFile(
     val displayPath: String,
     val contentUri: String? = null,
+    val sha256: String = "",
+    val byteSize: Long = 0L,
+    val mimeType: String = "",
 )
 
 /**
@@ -75,16 +84,25 @@ class ImageDownloader(
                 coroutineCtx.ensureActive()
                 if (!response.isSuccessful) throw PixivException("HTTP ${response.code}")
                 val expectedLength = response.body.contentLength()
+                val mime = mimeOf(fileName)
                 response.body.byteStream().use { input ->
-                    writeStream(context, fileName, mimeOf(fileName), subfolderSegments) { output ->
-                        val copied = copyStream(input, output) { delta, total ->
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var byteSize = 0L
+                    val saved = writeStream(context, fileName, mime, subfolderSegments) { output ->
+                        val copied = copyStream(input, output, digest) { delta, total ->
                             coroutineCtx.ensureActive()
                             onProgress(delta, total, expectedLength)
                         }
                         if (copied == 0L || (expectedLength > 0L && copied != expectedLength)) {
                             throw PixivException("incomplete body")
                         }
+                        byteSize = copied
                     }
+                    saved.copy(
+                        sha256 = digest.digest().joinToString("") { "%02x".format(it) },
+                        byteSize = byteSize,
+                        mimeType = mime,
+                    )
                 }
             }
         } catch (e: CancellationException) {
@@ -115,12 +133,19 @@ class ImageDownloader(
     ): DownloadSavedFile = withContext(Dispatchers.IO) {
         val bytes = text.toByteArray(Charsets.UTF_8)
         if (bytes.isEmpty()) throw PixivException("empty text")
-        writeStream(context, fileName, "text/plain", subfolderSegments) { it.write(bytes) }
+        val sha256 = DownloadSecurity.computeSha256Hex(bytes)
+        val saved = writeStream(context, fileName, "text/plain", subfolderSegments) { it.write(bytes) }
+        saved.copy(
+            sha256 = sha256,
+            byteSize = bytes.size.toLong(),
+            mimeType = "text/plain",
+        )
     }
 
     private fun copyStream(
         input: InputStream,
         output: OutputStream,
+        digest: MessageDigest,
         onChunk: (delta: Long, total: Long) -> Unit,
     ): Long {
         val buffer = ByteArray(16 * 1024)
@@ -128,6 +153,7 @@ class ImageDownloader(
         while (true) {
             val read = input.read(buffer)
             if (read < 0) break
+            digest.update(buffer, 0, read)
             output.write(buffer, 0, read)
             total += read
             onChunk(read.toLong(), total)

@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.design.components
 
 import androidx.compose.foundation.background
@@ -15,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -36,7 +42,8 @@ import moe.huiguang.pixiv.data.store.ContentFilter
 import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 
-private val WorkRowThumbShape = CachedCouiShape(12.dp, 3f)
+private val WorkRowThumbRadius = 12.dp
+private val WorkRowThumbShape = CachedCouiShape(WorkRowThumbRadius, 3f)
 internal val WorkRowCardShape = CachedCouiShape(18.dp, 3f)
 
 /** Thumbnail row used by history, bookmarks and the series list. */
@@ -69,14 +76,16 @@ fun WorkRow(
     val haptics = LocalHapticFeedback.current
     val cardShape = WorkRowCardShape
     val cardIndication = rememberCardPressIndication(if (surface) cardShape else RectangleShape, dark)
-    val clickModifier = Modifier.clickable(
+    val artwork = remember { RowArtworkSource() }
+    val row = if (enabled) rememberControlAnchor(meta to title, if (surface) 18.dp else 0.dp) else null
+    val clickModifier = Modifier.controlSource(row, colors.card, artwork = artwork).clickable(
         interactionSource = interaction,
         indication = cardIndication,
         enabled = enabled,
         role = Role.Button,
         onClick = {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
+            artwork.open(row, onClick)
         },
     )
     val container = if (surface) {
@@ -91,6 +100,7 @@ fun WorkRow(
             .padding(horizontal = 16.dp, vertical = 10.dp)
     }
     WorkRowBody(
+        artwork = artwork,
         thumbUrl = thumbUrl,
         title = title,
         author = author,
@@ -128,6 +138,8 @@ internal fun WorkRowBody(
     tags: List<String> = emptyList(),
     maskBlockedTags: Boolean = false,
     contentFilter: ContentFilter = ContentFilter(),
+    artwork: RowArtworkSource? = LocalRowArtworkSource.current,
+    placeholderIcon: ImageVector? = null,
     isLiked: Boolean = false,
     likeCount: Int = -1,
     onToggleLike: (() -> Unit)? = null,
@@ -139,6 +151,11 @@ internal fun WorkRowBody(
     val maskBlur = contentFilter.shouldBlur(xRestrict, aiType, tags, maskBlockedTags)
     val badges = contentFilter.activeBadges(xRestrict, aiType, tags, maskBlockedTags)
     val resolvedThumb = resolveListThumbUrl(thumbUrl, listQuality)
+    val anchor = rememberArtworkAnchor(
+        resolvedThumb, WorkRowThumbRadius,
+        enabled = artwork != null && enabled && resolvedThumb.isNotBlank(),
+    )
+    artwork?.Bind(anchor)
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -160,9 +177,17 @@ internal fun WorkRowBody(
                     showLoadingSpinner = true,
                     spinnerColor = colors.accent.copy(alpha = 0.78f),
                     spinnerSize = 20.dp,
+                    onReadyChanged = anchor?.let { a -> { a.ready = it } },
                     modifier = Modifier
                         .matchParentSize()
+                        .artworkSource(anchor)
                         .then(if (maskBlur) Modifier.blur(6.dp) else Modifier),
+                )
+            }
+            if (resolvedThumb.isBlank() && placeholderIcon != null) {
+                androidx.compose.foundation.Image(
+                    placeholderIcon, null, Modifier.align(Alignment.Center).size(28.dp),
+                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(colors.accent),
                 )
             }
             if (maskBlur) {

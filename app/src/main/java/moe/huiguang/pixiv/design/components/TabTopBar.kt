@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.design.components
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -64,6 +69,7 @@ fun TabTopBar(
     Box(
         Modifier
             .fillMaxWidth()
+            .motionBar(top = true, role = BarRole.Surface)
             .pointerInput(Unit) {},
     ) {
         val barAlpha = collapseProgress.coerceIn(0f, 1f)

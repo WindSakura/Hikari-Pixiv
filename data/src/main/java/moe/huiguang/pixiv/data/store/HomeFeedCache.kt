@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.store
 
 import moe.huiguang.pixiv.data.model.HomeFeed
@@ -29,6 +34,10 @@ class HomeFeedCache(private val store: KeyValueStore) {
 
     fun clear() {
         store.remove(KEY)
+    }
+
+    fun estimatedSizeBytes(): Long {
+        return store.getString(KEY)?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L
     }
 
     private companion object {

@@ -121,4 +121,13 @@ class SearchIntentTest {
         val tag = SearchIntentParser.parse("pixiv://tags/%E9%A2%A8%E6%99%AF")
         assertEquals(SearchIntent.Tag("風景"), tag)
     }
+
+    @Test
+    fun `explicit uid shorthands resolve to author`() {
+        assertEquals(SearchIntent.Direct(SearchIntent.Kind.AUTHOR, "3215185"), SearchIntentParser.parse("uid:3215185"))
+        assertEquals(SearchIntent.Direct(SearchIntent.Kind.AUTHOR, "3215185"), SearchIntentParser.parse("UID 3215185"))
+        assertEquals(SearchIntent.Direct(SearchIntent.Kind.AUTHOR, "3215185"), SearchIntentParser.parse("user_id=3215185"))
+        assertEquals(SearchIntent.Direct(SearchIntent.Kind.AUTHOR, "3215185"), SearchIntentParser.parse("作者:3215185"))
+        assertEquals(SearchIntent.Direct(SearchIntent.Kind.AUTHOR, "3215185"), SearchIntentParser.parse("author/3215185"))
+    }
 }

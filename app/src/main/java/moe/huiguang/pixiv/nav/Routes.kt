@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.nav
 
 import moe.huiguang.pixiv.data.model.SearchMode
@@ -19,7 +24,9 @@ sealed interface Route {
     data object AccountManagement : Route
     data object AccountInfo : Route
     data object Settings : Route
+    data object AppearanceSettings : Route
     data object LanguageSettings : Route
+    data object TranslationSettings : Route
     data object AutomationSettings : Route
     data object ContentFilter : Route
     data object QualitySettings : Route
@@ -30,6 +37,8 @@ sealed interface Route {
     data object DownloadNameFormat : Route
     data object DownloadFolderRule : Route
     data object NotificationSettings : Route
+    data object StorageManagement : Route
+    data object WebDavSync : Route
     data object History : Route
     data object Bookmarks : Route
     data class TagBookmarks(val initialTab: Int = 0) : Route
@@ -43,10 +52,23 @@ sealed interface Route {
     data class SearchResults(val query: String, val mode: String) : Route
     /** [kind] is `illust`, `manga` or `novel`. */
     data class Detail(val kind: String, val id: String) : Route
+    data class Comments(
+        val kind: String,
+        val id: String,
+        val replyId: String? = null,
+        val compose: Boolean = false,
+        val authorId: String? = null,
+        val commentsDisabled: Boolean = false,
+    ) : Route
     data class Author(val id: String) : Route
     data class Series(val kind: String, val seriesId: String, val startId: String) : Route
     data class Reader(val novelId: String) : Route
-    data class Viewer(val illustId: String, val page: Int) : Route
+    data class Viewer(
+        val illustId: String,
+        val page: Int,
+        val immersive: Boolean = false,
+        val kind: String = "illust",
+    ) : Route
     data class MediaPreview(val imageUrl: String, val tag: String) : Route
     data class Pixivision(val id: String) : Route
     data class ProfileList(val uid: String, val kind: String) : Route
@@ -77,7 +99,9 @@ object RouteCodec {
         Route.AccountManagement -> "accountmanagement"
         Route.AccountInfo -> "accountinfo"
         Route.Settings -> "settings"
+        Route.AppearanceSettings -> "appearancesettings"
         Route.LanguageSettings -> "languagesettings"
+        Route.TranslationSettings -> "translationsettings"
         Route.AutomationSettings -> "automationsettings"
         Route.ContentFilter -> "contentfilter"
         Route.QualitySettings -> "qualitysettings"
@@ -88,6 +112,8 @@ object RouteCodec {
         Route.DownloadNameFormat -> "downloadnameformat"
         Route.DownloadFolderRule -> "downloadfolderrule"
         Route.NotificationSettings -> "notificationsettings"
+        Route.StorageManagement -> "storagemanagement"
+        Route.WebDavSync -> "webdavsync"
         Route.History -> "history"
         Route.Bookmarks -> "bookmarks"
         is Route.TagBookmarks -> "tagbookmarks|${route.initialTab.coerceIn(0, 1)}"
@@ -96,12 +122,23 @@ object RouteCodec {
         Route.DeveloperOptions -> "devoptions"
         is Route.DevMockPage -> "devmock|${encodeComponent(route.page)}"
         is Route.Detail -> "detail|${encodeComponent(route.kind)}|${encodeComponent(route.id)}"
+        is Route.Comments -> "comments|${encodeComponent(route.kind)}|${encodeComponent(route.id)}" + when {
+            route.replyId != null -> "|reply|${encodeComponent(route.replyId)}"
+            route.compose -> "|write"
+            else -> ""
+        } + (route.authorId?.takeIf(::isNumericId)?.let { "|author|${encodeComponent(it)}" }.orEmpty()) +
+            if (route.commentsDisabled) "|closed" else ""
         is Route.SearchResults -> "results|${encodeComponent(route.query)}|${encodeComponent(route.mode)}"
         is Route.Author -> "author|${encodeComponent(route.id)}"
         is Route.Series ->
             "series|${encodeComponent(route.kind)}|${encodeComponent(route.seriesId)}|${encodeComponent(route.startId)}"
         is Route.Reader -> "reader|${encodeComponent(route.novelId)}"
-        is Route.Viewer -> "viewer|${encodeComponent(route.illustId)}|${route.page}"
+        is Route.Viewer -> if (route.immersive) {
+            val safeKind = if (route.kind == "manga") "manga" else "illust"
+            "viewer|${encodeComponent(route.illustId)}|${route.page}|immersive|$safeKind"
+        } else {
+            "viewer|${encodeComponent(route.illustId)}|${route.page}"
+        }
         is Route.MediaPreview -> "mediapreview|${encodeComponent(route.imageUrl)}|${encodeComponent(route.tag)}"
         is Route.Pixivision -> "pixivision|${encodeComponent(route.id)}"
         is Route.ProfileList -> "profilelist|${encodeComponent(route.uid)}|${encodeComponent(route.kind)}"
@@ -118,7 +155,9 @@ object RouteCodec {
             "accountmanagement" -> Route.AccountManagement
             "accountinfo" -> Route.AccountInfo
             "settings" -> Route.Settings
+            "appearancesettings" -> Route.AppearanceSettings
             "languagesettings" -> Route.LanguageSettings
+            "translationsettings" -> Route.TranslationSettings
             "automationsettings" -> Route.AutomationSettings
             "contentfilter" -> Route.ContentFilter
             "qualitysettings" -> Route.QualitySettings
@@ -129,6 +168,8 @@ object RouteCodec {
             "downloadnameformat" -> Route.DownloadNameFormat
             "downloadfolderrule" -> Route.DownloadFolderRule
             "notificationsettings" -> Route.NotificationSettings
+            "storagemanagement" -> Route.StorageManagement
+            "webdavsync" -> Route.WebDavSync
             "history" -> Route.History
             "bookmarks" -> Route.Bookmarks
             "tagbookmarks" -> when (parts.size) {
@@ -150,17 +191,21 @@ object RouteCodec {
             } else {
                 null
             }
-            "detail" -> if (parts.size == 3) {
+            "detail", "comments" -> if (parts.size >= 3) {
                 val kind = decodeComponent(parts[1])
                 val id = decodeComponent(parts[2])
-                if (isValidWorkKind(kind) && isNumericId(id)) Route.Detail(kind, id) else null
+                when {
+                    !isValidWorkKind(kind) || !isNumericId(id) -> null
+                    parts[0] == "detail" -> if (parts.size == 3) Route.Detail(kind, id) else null
+                    else -> decodeCommentsRoute(kind, id, parts.drop(3))
+                }
             } else {
                 null
             }
             "results" -> if (parts.size == 3) {
                 val query = decodeComponent(parts[1])
                 val mode = decodeComponent(parts[2])
-                if (query.isNotEmpty() && (mode == "keyword" || mode == "tag")) {
+                if (query.isNotEmpty() && SearchMode.entries.any { it.key == mode }) {
                     Route.SearchResults(query, mode)
                 } else {
                     null
@@ -193,12 +238,29 @@ object RouteCodec {
             } else {
                 null
             }
-            "viewer" -> if (parts.size == 3) {
-                val id = decodeComponent(parts[1])
-                val page = parts[2].toIntOrNull()?.takeIf { it >= 0 }
-                if (isNumericId(id) && page != null) Route.Viewer(id, page) else null
-            } else {
-                null
+            "viewer" -> when (parts.size) {
+                3 -> {
+                    val id = decodeComponent(parts[1])
+                    val page = parts[2].toIntOrNull()?.takeIf { it >= 0 }
+                    if (isNumericId(id) && page != null) Route.Viewer(id, page) else null
+                }
+                5 -> {
+                    val id = decodeComponent(parts[1])
+                    val page = parts[2].toIntOrNull()?.takeIf { it >= 0 }
+                    val marker = parts[3]
+                    val kind = decodeComponent(parts[4])
+                    if (
+                        isNumericId(id) &&
+                        page != null &&
+                        marker == "immersive" &&
+                        (kind == "illust" || kind == "manga")
+                    ) {
+                        Route.Viewer(id, page, immersive = true, kind = kind)
+                    } else {
+                        null
+                    }
+                }
+                else -> null
             }
             "mediapreview" -> if (parts.size == 3) {
                 val url = decodeComponent(parts[1])
@@ -235,6 +297,37 @@ object RouteCodec {
             }
             else -> null
         }
+    }
+
+    private fun decodeCommentsRoute(kind: String, id: String, tail: List<String>): Route.Comments? {
+        var index = 0
+        var replyId: String? = null
+        var compose = false
+        var authorId: String? = null
+        var commentsDisabled = false
+        when {
+            index < tail.size && tail[index] == "write" -> {
+                compose = true
+                index++
+            }
+            index + 1 < tail.size && tail[index] == "reply" -> {
+                val decoded = decodeComponent(tail[index + 1])
+                if (!isNumericId(decoded) || decoded.none { it != '0' }) return null
+                replyId = decoded
+                index += 2
+            }
+        }
+        if (index + 1 < tail.size && tail[index] == "author") {
+            val decoded = decodeComponent(tail[index + 1])
+            if (!isNumericId(decoded)) return null
+            authorId = decoded
+            index += 2
+        }
+        if (index < tail.size && tail[index] == "closed") {
+            commentsDisabled = true
+            index++
+        }
+        return if (index == tail.size) Route.Comments(kind, id, replyId, compose, authorId, commentsDisabled) else null
     }
 
     private fun isNumericId(value: String): Boolean =
@@ -276,6 +369,6 @@ internal fun SearchIntent.toRoute(
 
     is SearchIntent.Text -> {
         recordHistory?.invoke(query, mode)
-        Route.SearchResults(query, if (mode == SearchMode.TAG) "tag" else "keyword")
+        Route.SearchResults(query, mode.key)
     }
 }

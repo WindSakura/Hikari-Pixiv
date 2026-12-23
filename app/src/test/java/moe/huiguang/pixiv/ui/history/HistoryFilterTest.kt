@@ -1,57 +1,74 @@
 package moe.huiguang.pixiv.ui.history
 
 import moe.huiguang.pixiv.data.model.HistoryEntry
+import moe.huiguang.pixiv.data.model.SearchMode
+import moe.huiguang.pixiv.nav.Route
+import moe.huiguang.pixiv.ui.search.singleTagVisit
+import moe.huiguang.pixiv.ui.toRoute
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HistoryFilterTest {
-
-    private val illustEntry = HistoryEntry(
-        pid = "139151877",
-        kind = HistoryEntry.KIND_ILLUST,
-        title = "Christmas Eve Starlight",
-        thumbUrl = "https://i.pximg.net/1.jpg",
-        at = 1_000L,
-        userName = "TaiTai",
-        illustType = 0,
-        tags = listOf("オリジナル", "白髪", "星空"),
-        isBookmarked = true,
-        bookmarkCount = 320,
+    private val sample = HistoryEntry("782", HistoryEntry.KIND_ILLUST, "Blue sky", "", 1,
+        userName = "Sunny", tags = listOf("Cloud", "summer"))
+    private val entries = listOf(
+        sample.copy(illustType = 2),
+        sample.copy(illustType = 1),
+        sample.copy(kind = HistoryEntry.KIND_NOVEL, tags = emptyList()),
+        sample.copy(kind = HistoryEntry.KIND_AUTHOR),
+        sample.copy(kind = HistoryEntry.KIND_PIXIVISION),
     )
-
-    private val authorEntry = HistoryEntry(
-        pid = "12345",
-        kind = HistoryEntry.KIND_AUTHOR,
-        title = "TaiTai",
-        thumbUrl = "https://i.pximg.net/u.jpg",
-        at = 900L,
-    )
+    private fun matching(mask: Int, term: String = "") =
+        entries.indices.filter { matchesHistoryFilter(entries[it], mask, term) }
 
     @Test
-    fun `matchesHistorySearch matches title, tags with optional hash, and multi-token queries`() {
-        assertTrue(matchesHistorySearch(illustEntry, ""))
-        assertTrue(matchesHistorySearch(illustEntry, "christmas"))
-        assertTrue(matchesHistorySearch(illustEntry, "白髪"))
-        assertTrue(matchesHistorySearch(illustEntry, "#オリジナル"))
-        assertTrue(matchesHistorySearch(illustEntry, "starlight #星空"))
-        assertTrue(matchesHistorySearch(illustEntry, "139151877"))
-        assertFalse(matchesHistorySearch(illustEntry, "starlight 漫画"))
-        assertFalse(matchesHistorySearch(illustEntry, "unrelated"))
+    fun categoriesFormAUnionWithAnimationIncludedInIllustrations() {
+        assertEquals(entries.indices.toList(), matching(0))
+        assertEquals(listOf(0, 1), matching(1 or 2))
+        assertEquals(listOf(2, 3, 4), matching(4 or 8 or 16))
     }
 
     @Test
-    fun `matchesHistoryLikeFilter separates liked and unliked works while keeping authors in all`() {
-        assertTrue(matchesHistoryLikeFilter(illustEntry, HISTORY_LIKE_ALL, isLiked = true))
-        assertTrue(matchesHistoryLikeFilter(illustEntry, HISTORY_LIKE_ONLY, isLiked = true))
-        assertFalse(matchesHistoryLikeFilter(illustEntry, HISTORY_LIKE_NONE, isLiked = true))
+    fun aSingleTermMatchesMetadataOrOneTagWithinTheSelectedCategories() {
+        assertEquals(listOf(0), matching(1 or 4, " #cloud "))
+        assertEquals(listOf(1), matching(2, "CLOUD"))
+        assertEquals(listOf(2, 3), matching(4 or 8, "blue sky"))
+        assertEquals(listOf(3), matching(8, "sunny"))
+        assertEquals(listOf(4), matching(16, "782"))
+        assertEquals(emptyList<Int>(), matching(0, "cloud summer"))
+    }
 
-        assertTrue(matchesHistoryLikeFilter(illustEntry, HISTORY_LIKE_ALL, isLiked = false))
-        assertFalse(matchesHistoryLikeFilter(illustEntry, HISTORY_LIKE_ONLY, isLiked = false))
-        assertTrue(matchesHistoryLikeFilter(illustEntry, HISTORY_LIKE_NONE, isLiked = false))
+    @Test
+    fun onlySinglePositiveTagPagesAreRecordedAndReopenInTheirOriginalMode() {
+        for (query in listOf("", "#", "cat dog", "cat cat", "cat -dog", "-dog", "~#cat", "cat OR dog")) {
+            assertEquals(null, singleTagVisit(query, SearchMode.TAG))
+        }
+        for (mode in listOf(SearchMode.KEYWORD, SearchMode.ALL, SearchMode.TITLE)) {
+            assertEquals(null, singleTagVisit("cat", mode))
+        }
+        for (mode in listOf(SearchMode.TAG, SearchMode.EXACT)) {
+            val entry = requireNotNull(singleTagVisit(" #Cat ", mode))
+            assertEquals(Route.SearchResults("Cat", mode.key), entry.toRoute())
+            assertEquals(true, matchesHistoryFilter(entry, 32 or 4, "#cat"))
+            assertEquals(false, matchesHistoryFilter(entry, 31, ""))
+        }
+    }
 
-        assertTrue(matchesHistoryLikeFilter(authorEntry, HISTORY_LIKE_ALL, isLiked = false))
-        assertFalse(matchesHistoryLikeFilter(authorEntry, HISTORY_LIKE_ONLY, isLiked = false))
-        assertFalse(matchesHistoryLikeFilter(authorEntry, HISTORY_LIKE_NONE, isLiked = false))
+    @Test
+    fun likeFilterSeparatesLikedAndUnlikedWorksWhileKeepingAuthorsInAll() {
+        assertTrue(matchesHistoryLikeFilter(sample, HISTORY_LIKE_ALL, isLiked = true))
+        assertTrue(matchesHistoryLikeFilter(sample, HISTORY_LIKE_ONLY, isLiked = true))
+        assertFalse(matchesHistoryLikeFilter(sample, HISTORY_LIKE_NONE, isLiked = true))
+
+        assertTrue(matchesHistoryLikeFilter(sample, HISTORY_LIKE_ALL, isLiked = false))
+        assertFalse(matchesHistoryLikeFilter(sample, HISTORY_LIKE_ONLY, isLiked = false))
+        assertTrue(matchesHistoryLikeFilter(sample, HISTORY_LIKE_NONE, isLiked = false))
+
+        val author = sample.copy(kind = HistoryEntry.KIND_AUTHOR)
+        assertTrue(matchesHistoryLikeFilter(author, HISTORY_LIKE_ALL, isLiked = false))
+        assertFalse(matchesHistoryLikeFilter(author, HISTORY_LIKE_ONLY, isLiked = false))
+        assertFalse(matchesHistoryLikeFilter(author, HISTORY_LIKE_NONE, isLiked = false))
     }
 }

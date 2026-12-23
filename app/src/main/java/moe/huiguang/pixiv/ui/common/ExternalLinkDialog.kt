@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.common
 
 import android.app.Activity
@@ -17,7 +22,6 @@ import android.widget.Toast
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +50,8 @@ import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.shape.CouiShape
 import com.itos.coui.theme.CouiTheme
 import moe.huiguang.pixiv.R
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.nav.ExternalLinkIntegration
 
 private val ExternalUrlCardShape = CouiShape(14.dp, 3f)
@@ -81,13 +88,13 @@ fun ExternalLinkConfirmDialog(
         backdrop = backdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.author_external_link_open),
-            onClick = onOpenUrl,
+            onClick = touchAction(HapticFeedbackType.Confirm, onOpenUrl),
             style = CouiDialogActionStyle.Primary,
             colors = CouiDialogDefaults.primaryActionColors(CouiTheme.colorScheme.accent),
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = onDismiss,
+            onClick = touchAction(action = onDismiss),
         ),
     ) {
         Row(
@@ -98,7 +105,7 @@ fun ExternalLinkConfirmDialog(
                 .clip(ExternalUrlCardShape)
                 .background(urlSurface, ExternalUrlCardShape)
                 .border(0.5.dp, borderColor, ExternalUrlCardShape)
-                .clickable(onClick = onCopyUrl)
+                .softClickable(onClick = onCopyUrl)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),

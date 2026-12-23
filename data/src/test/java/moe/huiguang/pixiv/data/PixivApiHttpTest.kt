@@ -30,6 +30,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import moe.huiguang.pixiv.data.net.platformName
 import org.junit.Test
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
@@ -272,6 +273,45 @@ class PixivApiHttpTest {
         val rankingQuery = lastQuery["/ranking.php"].orEmpty()
         assertTrue(rankingQuery.contains("mode=weekly"))
         assertTrue(rankingQuery.contains("content=manga"))
+
+        // Historical ranking date formatting: Web uses yyyyMMdd, App API uses yyyy-MM-dd.
+        api().rankingPage(mode = RankingMode.DAILY, date = "2026-12-01")
+        assertTrue(lastQuery["/ranking.php"].orEmpty().contains("date=20261201"))
+        api().rankingPage(mode = RankingMode.MONTHLY, date = "2026-12-01")
+        val monthlyQuery = lastQuery["/ranking.php"].orEmpty()
+        assertTrue(monthlyQuery.contains("mode=monthly"))
+        assertTrue(monthlyQuery.contains("date=20261201"))
+
+        val capturedAppQueries = mutableListOf<String>()
+        val appServer = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v1/illust/ranking") { ex ->
+                capturedAppQueries += ex.requestURI.rawQuery.orEmpty()
+                val body = """{"illusts":[]}""".toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val url = "http://127.0.0.1:${appServer.address.port}"
+            val appApi = PixivApi(
+                baseUrl = url,
+                appApiBaseUrl = url,
+                oauthTokenProvider = { "oauth-token" },
+                oauthRefreshTokenProvider = { "refresh-token" },
+                oauthExpiresAtProvider = { Long.MAX_VALUE },
+                oauthUserIdProvider = { "1001" },
+            )
+            appApi.homeSectionMore(section = 1, category = 0, page = 1, rankingDate = "2026-12-01")
+            appApi.homeSectionMore(section = 1, category = 2, page = 1, rankingDate = "2026-11-30")
+            assertTrue(capturedAppQueries[0].contains("mode=day"))
+            assertTrue(capturedAppQueries[0].contains("date=2026-12-01"))
+            assertTrue(capturedAppQueries[1].contains("mode=month"))
+            assertTrue(capturedAppQueries[1].contains("date=2026-11-30"))
+        } finally {
+            appServer.stop(0)
+        }
     }
 
     @Test
@@ -1386,6 +1426,256 @@ class PixivApiHttpTest {
         assertTrue(client.isAllowedPixivHost(embedReq))
         assertTrue(client.isAllowedPixivHost(pximgReq))
         assertFalse(client.isAllowedPixivHost(evilReq))
+    }
+
+    @Test
+    fun `authorWorksWindowInit and authorWorksWindowMore page bidirectionally on Web Ajax`() = runBlocking {
+        val ids = (100 downTo 71).map { it.toString() } // 30 works newest-first
+        val webServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        webServer.createContext("/") { ex ->
+            val path = ex.requestURI.rawPath
+            val query = ex.requestURI.rawQuery.orEmpty()
+            val payload = when {
+                path == "/ajax/user/42/profile/all" -> {
+                    val illustObj = ids.joinToString(",") { "\"$it\":null" }
+                    """{"error":false,"body":{"illusts":{$illustObj},"manga":{}}}"""
+                }
+                path == "/ajax/user/42/profile/illusts" -> {
+                    val reqIds = Regex("ids%5B%5D=(\\d+)").findAll(query).map { it.groupValues[1] }.toList()
+                    val worksObj = reqIds.joinToString(",") { id ->
+                        """"$id":{"id":"$id","title":"Work $id","url":"https://i.pximg.net/$id.jpg","userId":"42","userName":"Artist","illustType":0,"xRestrict":0,"width":800,"height":800,"pageCount":1,"tags":[]}"""
+                    }
+                    """{"error":false,"body":{"works":{$worksObj}}}"""
+                }
+                else -> """{"error":true}"""
+            }
+            val bytes = payload.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        webServer.start()
+        try {
+            val url = "http://127.0.0.1:${webServer.address.port}"
+            val testApi = PixivApi(baseUrl = url)
+            val init = testApi.authorWorksWindowInit(userId = "42", currentId = "85", radius = 3)
+            assertEquals(listOf("88", "87", "86", "85", "84", "83", "82"), init.items.map { it.id })
+            assertTrue(init.hasNewer)
+            assertTrue(init.hasOlder)
+
+            val expandedNewer = testApi.authorWorksWindowMore(userId = "42", window = init, older = false, batchSize = 6)
+            assertEquals("94", expandedNewer.items.first().id)
+            assertEquals("82", expandedNewer.items.last().id)
+            assertTrue(expandedNewer.hasNewer)
+            assertTrue(expandedNewer.hasOlder)
+
+            val expandedOlder = testApi.authorWorksWindowMore(userId = "42", window = expandedNewer, older = true, batchSize = 20)
+            assertEquals("71", expandedOlder.items.last().id)
+            assertEquals(false, expandedOlder.hasOlder)
+            assertTrue(expandedOlder.hasNewer)
+        } finally {
+            webServer.stop(0)
+        }
+    }
+
+    @Test
+    fun `authorWorksWindow falls back to App API cursor paging when Web profile is unavailable`() = runBlocking {
+        val oauthServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val portHolder = IntArray(1)
+        oauthServer.createContext("/") { ex ->
+            val path = ex.requestURI.rawPath
+            val query = ex.requestURI.rawQuery.orEmpty()
+            val (code, payload) = when {
+                path == "/ajax/user/42/profile/all" -> 403 to """{"error":true}"""
+                path == "/v1/user/illusts" && query.contains("offset=2") ->
+                    200 to """{"illusts":[{"id":"80","title":"W80","type":"illust","x_restrict":0,"image_urls":{"square_medium":"https://i.pximg.net/80.jpg","medium":"https://i.pximg.net/80.jpg","large":"https://i.pximg.net/80.jpg"},"user":{"id":"42","name":"A"},"width":100,"height":100,"page_count":1,"tags":[]}],"next_url":null}"""
+                path == "/v1/user/illusts" ->
+                    200 to """{"illusts":[{"id":"100","title":"W100","type":"illust","x_restrict":0,"image_urls":{"square_medium":"https://i.pximg.net/100.jpg","medium":"https://i.pximg.net/100.jpg","large":"https://i.pximg.net/100.jpg"},"user":{"id":"42","name":"A"},"width":100,"height":100,"page_count":1,"tags":[]},{"id":"90","title":"W90","type":"illust","x_restrict":0,"image_urls":{"square_medium":"https://i.pximg.net/90.jpg","medium":"https://i.pximg.net/90.jpg","large":"https://i.pximg.net/90.jpg"},"user":{"id":"42","name":"A"},"width":100,"height":100,"page_count":1,"tags":[]}],"next_url":"http://127.0.0.1:${portHolder[0]}/v1/user/illusts?user_id=42&filter=for_android&offset=2"}"""
+                else -> 404 to "{}"
+            }
+            val bytes = payload.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+            ex.sendResponseHeaders(code, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        oauthServer.start()
+        portHolder[0] = oauthServer.address.port
+        try {
+            val url = "http://127.0.0.1:${oauthServer.address.port}"
+            val appApi = PixivApi(
+                baseUrl = url,
+                appApiBaseUrl = url,
+                oauthTokenProvider = { "oauth-access-token" },
+                oauthRefreshTokenProvider = { "oauth-refresh-token" },
+                oauthExpiresAtProvider = { Long.MAX_VALUE },
+                oauthUserIdProvider = { "1001" },
+            )
+            val init = appApi.authorWorksWindowInit(userId = "42", currentId = "90")
+            assertTrue(init.usesAppPaging)
+            assertEquals(listOf("100", "90"), init.items.map { it.id })
+            assertTrue(init.hasOlder)
+
+            val more = appApi.authorWorksWindowMore(userId = "42", window = init, older = true)
+            assertEquals(listOf("100", "90", "80"), more.items.map { it.id })
+            assertEquals(false, more.hasOlder)
+        } finally {
+            oauthServer.stop(0)
+        }
+    }
+
+    @Test
+    fun `signed-in authorWorksWindowInit prefers App API illust+manga over guest Web Ajax`() = runBlocking {
+        val requestedPaths = mutableListOf<String>()
+        val dualServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val portHolder = IntArray(1)
+        dualServer.createContext("/") { ex ->
+            val path = ex.requestURI.rawPath
+            val query = ex.requestURI.rawQuery.orEmpty()
+            requestedPaths += "$path?$query"
+            val (code, payload) = when {
+                path == "/ajax/user/2001/profile/all" ->
+                    200 to """{"error":false,"body":{"illusts":{"50":null},"manga":{}}}"""
+                path == "/v1/user/illusts" && query.contains("type=manga") && query.contains("offset=2") ->
+                    200 to """{"illusts":[{"id":"70","title":"M70","type":"manga","x_restrict":1,"image_urls":{"square_medium":"https://i.pximg.net/70.jpg","medium":"https://i.pximg.net/70.jpg","large":"https://i.pximg.net/70.jpg"},"user":{"id":"2001","name":"Artist"},"width":100,"height":100,"page_count":3,"tags":[]}],"next_url":null}"""
+                path == "/v1/user/illusts" && query.contains("type=manga") ->
+                    200 to """{"illusts":[{"id":"95","title":"M95","type":"manga","x_restrict":1,"image_urls":{"square_medium":"https://i.pximg.net/95.jpg","medium":"https://i.pximg.net/95.jpg","large":"https://i.pximg.net/95.jpg"},"user":{"id":"2001","name":"Artist"},"width":100,"height":100,"page_count":2,"tags":[]}],"next_url":"http://127.0.0.1:${portHolder[0]}/v1/user/illusts?user_id=2001&type=manga&filter=for_android&offset=2"}"""
+                path == "/v1/user/illusts" && query.contains("type=illust") && query.contains("offset=2") ->
+                    200 to """{"illusts":[{"id":"80","title":"I80","type":"illust","x_restrict":1,"image_urls":{"square_medium":"https://i.pximg.net/80.jpg","medium":"https://i.pximg.net/80.jpg","large":"https://i.pximg.net/80.jpg"},"user":{"id":"2001","name":"Artist"},"width":100,"height":100,"page_count":1,"tags":[]}],"next_url":null}"""
+                path == "/v1/user/illusts" && query.contains("type=illust") ->
+                    200 to """{"illusts":[{"id":"100","title":"I100","type":"illust","x_restrict":1,"image_urls":{"square_medium":"https://i.pximg.net/100.jpg","medium":"https://i.pximg.net/100.jpg","large":"https://i.pximg.net/100.jpg"},"user":{"id":"2001","name":"Artist"},"width":100,"height":100,"page_count":1,"tags":[]},{"id":"90","title":"I90","type":"illust","x_restrict":1,"image_urls":{"square_medium":"https://i.pximg.net/90.jpg","medium":"https://i.pximg.net/90.jpg","large":"https://i.pximg.net/90.jpg"},"user":{"id":"2001","name":"Artist"},"width":100,"height":100,"page_count":1,"tags":[]}],"next_url":"http://127.0.0.1:${portHolder[0]}/v1/user/illusts?user_id=2001&type=illust&filter=for_android&offset=2"}"""
+                else -> 404 to "{}"
+            }
+            val bytes = payload.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+            ex.sendResponseHeaders(code, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        dualServer.start()
+        portHolder[0] = dualServer.address.port
+        try {
+            val url = "http://127.0.0.1:${dualServer.address.port}"
+            val signedInApi = PixivApi(
+                baseUrl = url,
+                appApiBaseUrl = url,
+                oauthTokenProvider = { "oauth-access-token" },
+                oauthRefreshTokenProvider = { "oauth-refresh-token" },
+                oauthExpiresAtProvider = { Long.MAX_VALUE },
+                oauthUserIdProvider = { "1001" },
+            )
+            val init = signedInApi.authorWorksWindowInit(userId = "2001", currentId = "95")
+            assertTrue(init.usesAppPaging)
+            // currentId "95" is in the manga stream, so the illust stream fetches through page 2 (up to 3 pages).
+            assertEquals(listOf("100", "95", "90", "80"), init.items.map { it.id })
+            assertTrue(init.hasOlder)
+            assertTrue(requestedPaths.none { it.startsWith("/ajax/user/") })
+
+            val more = signedInApi.authorWorksWindowMore(userId = "2001", window = init, older = true)
+            assertEquals(listOf("100", "95", "90", "80", "70"), more.items.map { it.id })
+            assertEquals(false, more.hasOlder)
+        } finally {
+            dualServer.stop(0)
+        }
+    }
+
+    @Test
+    fun `illustPreview and novelPreview perform a single lightweight request and map 404 to null`() = runBlocking {
+        val requested = mutableListOf<String>()
+        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/") { ex ->
+            val path = ex.requestURI.rawPath
+            val query = ex.requestURI.rawQuery.orEmpty()
+            requested += "$path?$query"
+            val (code, payload) = when {
+                path == "/v1/illust/detail" && query.contains("illust_id=101") ->
+                    200 to """{"illust":{"id":101,"title":"Preview I","type":"manga","x_restrict":0,"image_urls":{"square_medium":"https://i.pximg.net/101.jpg","medium":"https://i.pximg.net/101m.jpg","large":"https://i.pximg.net/101l.jpg"},"user":{"id":1,"name":"Art"},"width":800,"height":600,"page_count":3,"tags":[],"series":{"id":5,"title":"S"}}}"""
+                path == "/v2/novel/detail" && query.contains("novel_id=202") ->
+                    200 to """{"novel":{"id":202,"title":"Preview N","x_restrict":0,"image_urls":{"square_medium":"https://i.pximg.net/202.jpg","medium":"https://i.pximg.net/202m.jpg"},"user":{"id":2,"name":"Writer"},"text_length":1500,"tags":[]}}"""
+                else -> 404 to "{}"
+            }
+            val bytes = payload.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+            ex.sendResponseHeaders(code, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        srv.start()
+        try {
+            val url = "http://127.0.0.1:${srv.address.port}"
+            val api = PixivApi(
+                baseUrl = url,
+                appApiBaseUrl = url,
+                oauthTokenProvider = { "oauth-access-token" },
+                oauthRefreshTokenProvider = { "oauth-refresh-token" },
+                oauthExpiresAtProvider = { Long.MAX_VALUE },
+                oauthUserIdProvider = { "1001" },
+            )
+            val illust = api.illustPreview("101")
+            assertNotNull(illust)
+            assertEquals("Preview I", illust!!.title)
+            assertEquals(SearchCategory.MANGA, illust.category)
+            assertEquals(3, illust.pageCount)
+
+            val novel = api.novelPreview("202")
+            assertNotNull(novel)
+            assertEquals("Preview N", novel!!.title)
+            assertEquals(SearchCategory.NOVEL, novel.category)
+            assertEquals(1500, novel.textCount)
+
+            assertNull(api.illustPreview("999"))
+            assertNull(api.novelPreview("999"))
+            // Must not trigger series episode or novel webview secondary requests.
+            assertEquals(4, requested.size)
+            assertTrue(requested.none { it.contains("webview") || it.contains("series") })
+        } finally {
+            srv.stop(0)
+        }
+    }
+
+    @Test
+    fun `tagEncyclopedia parses normal, redirect and disambiguation Pixpedia entries`() = runBlocking {
+        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/") { ex ->
+            val path = ex.requestURI.rawPath
+            val payload = when {
+                path.contains("localized") -> """{"error":false,"body":{"tagTranslation":{"LOCALIZED":{"zh":"初音未来","zh_tw":"初音未來（繁）","en":"Hatsune Miku"}}}}"""
+                path.contains("redirect_tag") -> """{"error":false,"body":{"tag":"redirect_tag","tagTranslation":{"redirect_tag":{"zh":"别名标签","en":"Alias","romaji":"alias"}},"pixpedia":{"tag":"canonical_tag","abstract":"「canonical_tag」の表記揺れ。","parent_tag":"canonical_tag","image":"https://i.pximg.net/r.jpg"}}}"""
+                path.contains("ambig_tag") -> """{"error":false,"body":{"tag":"ambig_tag","pixpedia":{"tag":"ambig_tag","abstract":"複数の意味を持つ曖昧さ回避記事。「意味A」または「意味B」を参照。","children_tags":["意味A","意味B","意味C"],"siblings_tags":["意味D"]}}}"""
+                else -> """{"error":false,"body":{"tag":"normal_tag","tagTranslation":{"normal_tag":{"zh":"风景","en":"scenery","romaji":"fuukei"}},"pixpedia":{"tag":"normal_tag","abstract":"自然の景色を描いた作品。<br>詳細あり。","parent_tag":"背景","siblings_tags":["自然","空"],"image":"https://i.pximg.net/n.jpg"}}}"""
+            }
+            val bytes = payload.toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        srv.start()
+        try {
+            val testApi = PixivApi(baseUrl = "http://127.0.0.1:${srv.address.port}")
+            val normal = testApi.tagEncyclopedia("normal_tag", lang = "zh-CN")
+            assertNotNull(normal)
+            assertEquals(moe.huiguang.pixiv.data.model.TagEncyclopediaKind.NORMAL, normal!!.pixpediaKind)
+            assertEquals("风景", normal.translatedName)
+            assertEquals("風景", normal.platformName("zh-TW"))
+            assertEquals(null, normal.platformName("ja"))
+            val localized = testApi.tagEncyclopedia("localized", lang = "zh-CN")!!
+            assertEquals("初音未來（繁）", localized.platformName("zh-TW"))
+            assertEquals("初音未来", localized.platformName("zh-CN"))
+            assertEquals("Hatsune Miku", localized.platformName("en"))
+            assertEquals("fuukei", normal.romaji)
+            assertEquals("背景", normal.pixpediaParentTag)
+            assertTrue(normal.pixpediaAbstract!!.contains("自然の景色"))
+            assertTrue(normal.pixpediaUrl!!.startsWith("https://dic.pixiv.net/a/"))
+
+            val redir = testApi.tagEncyclopedia("redirect_tag", lang = "zh-CN")
+            assertNotNull(redir)
+            assertEquals(moe.huiguang.pixiv.data.model.TagEncyclopediaKind.REDIRECT, redir!!.pixpediaKind)
+            assertEquals("canonical_tag", redir.pixpediaRedirectTarget)
+
+            val ambig = testApi.tagEncyclopedia("ambig_tag", lang = "zh-CN")
+            assertNotNull(ambig)
+            assertEquals(moe.huiguang.pixiv.data.model.TagEncyclopediaKind.DISAMBIGUATION, ambig!!.pixpediaKind)
+            assertEquals(listOf("意味A", "意味B", "意味C", "意味D"), ambig.pixpediaDisambiguationTags)
+        } finally {
+            srv.stop(0)
+        }
     }
 
     private companion object {

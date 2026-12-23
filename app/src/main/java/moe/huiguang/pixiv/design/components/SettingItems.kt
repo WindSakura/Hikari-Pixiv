@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.design.components
 
 import androidx.compose.foundation.Image
@@ -11,10 +16,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icons.CouiIcons
 import com.itos.coui.input.CouiHapticFeedback
 import com.itos.coui.input.performCouiHapticFeedback
@@ -46,7 +51,7 @@ fun SwitchSettingItem(
     val source = remember { MutableInteractionSource() }
     Item(
         modifier = modifier
-            .couiButtonFeedback(dark, source, enabled, list = true)
+            .softPressFeedback(source, dark, enabled)
             .toggleable(checked, source, null, enabled, Role.Switch) { target ->
                 view.performCouiHapticFeedback(CouiHapticFeedback.Switch)
                 onCheckedChange(target)
@@ -95,14 +100,15 @@ fun RadioSettingItem(
     modifier: Modifier = Modifier,
     summary: String? = null,
     enabled: Boolean = true,
+    indicatorModifier: Modifier = Modifier,
 ) {
     val dark = CouiTheme.isDark
     val colors = CouiPageDefaults.themeColors()
     val source = remember { MutableInteractionSource() }
     Item(
         modifier = modifier
-            .couiButtonFeedback(dark, source, enabled, list = true)
-            .selectable(selected, source, null, enabled, Role.RadioButton, onSelect),
+            .softPressFeedback(source, dark, enabled)
+            .selectable(selected, source, null, enabled, Role.RadioButton, touchAction(HapticFeedbackType.SegmentTick, onSelect)),
         enabled = enabled,
         title = {
             Text(
@@ -122,7 +128,7 @@ fun RadioSettingItem(
         },
         trailing = {
             RadioButton(
-                modifier = Modifier.padding(start = 16.dp).size(24.dp),
+                modifier = Modifier.padding(start = 16.dp).size(24.dp).then(indicatorModifier),
                 selected = selected,
                 enabled = enabled,
             )

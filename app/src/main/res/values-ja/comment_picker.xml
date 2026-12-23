@@ -1,0 +1,15 @@
+<resources>
+    <string name="comments_emoji">絵文字</string>
+    <string name="comments_keyboard">キーボード</string>
+    <string name="comments_picker_title">表情</string>
+    <string name="comments_tab_emoji">絵文字</string>
+    <string name="comments_tab_stamps">スタンプ</string>
+    <string name="comments_emojis_failed">絵文字を読み込めませんでした</string>
+    <string name="comments_emojis_empty">利用できる絵文字がありません</string>
+    <string name="comments_clear_stamp">スタンプを外す</string>
+    <string name="comments_stamp_number">スタンプ %1$d</string>
+    <string name="comments_stamps_failed">スタンプを読み込めませんでした</string>
+    <string name="comments_stamps_empty">利用できるスタンプがありません</string>
+    <string name="comments_text_blocks_stamp">文字入力中はスタンプを追加できません</string>
+    <string name="comments_stamp_blocks_text">スタンプを削除してから文字や絵文字を入力してください</string>
+</resources>

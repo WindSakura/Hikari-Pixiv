@@ -1,5 +1,12 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.download
 
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import moe.huiguang.pixiv.design.components.movingHeader
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -37,9 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
@@ -74,6 +79,7 @@ import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.TagButton
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.design.shape.g2CornerMask
@@ -107,7 +113,6 @@ fun DownloadNameFormatScreen(
     val windowBackdrop = rememberCouiWindowBackdrop()
     val context = LocalContext.current
     val resources = LocalResources.current
-    val haptics = LocalHapticFeedback.current
     val state by settings.state.collectAsState()
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -139,7 +144,6 @@ fun DownloadNameFormatScreen(
     }
 
     fun insertVariable(token: String) {
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         templateState.edit {
             val start = minOf(selection.start, selection.end).coerceIn(0, length)
             val end = maxOf(selection.start, selection.end).coerceIn(0, length)
@@ -299,7 +303,7 @@ fun DownloadNameFormatScreen(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.share_format_reset),
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 if (templateState.text.toString() != defaultTemplate) {
                     ignoreSyncText = defaultTemplate
                 }
@@ -317,7 +321,7 @@ fun DownloadNameFormatScreen(
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = { confirmReset = false },
+            onClick = touchAction { confirmReset = false },
         ),
     )
 }
@@ -332,7 +336,7 @@ private fun DownloadNameFormatTopBar(
     onRequestReset: () -> Unit,
 ) {
     TopAppBarSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.movingHeader().fillMaxWidth(),
         backdrop = backdrop,
         backgroundAlpha = 1f,
         gradientColor = backgroundColor,

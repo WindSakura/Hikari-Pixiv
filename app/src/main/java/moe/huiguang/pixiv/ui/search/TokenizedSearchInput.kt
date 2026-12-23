@@ -1,10 +1,14 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.search
 
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader
 import android.os.Build
 import android.view.inputmethod.InputMethodManager
-import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
@@ -36,14 +40,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -54,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,7 +101,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalResources
+import com.itos.coui.icons.CouiIcons
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -121,6 +125,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.backdrop.CouiBackdrop
@@ -159,10 +164,13 @@ import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.model.SearchMode
 import moe.huiguang.pixiv.data.search.MultiTagQuery
 import moe.huiguang.pixiv.data.search.SearchTagToken
+import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.CenteredReadableBox
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.PillColorTransitionStiffness
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.design.icons.LucideThin
 
 internal const val TOKEN_SENTINEL = '\u200B'
@@ -219,7 +227,7 @@ internal data class TokenizedSearchSnapshot(
         fun fromExistingQuery(query: String, mode: SearchMode): TokenizedSearchSnapshot {
             val trimmed = query.trim()
             if (trimmed.isEmpty()) return TokenizedSearchSnapshot()
-            return if (mode == SearchMode.TAG) {
+            return if (mode != SearchMode.KEYWORD) {
                 fromDraftAndTokens(
                     tokens = MultiTagQuery.parseTokens(trimmed),
                     draft = "",
@@ -343,7 +351,7 @@ internal object TokenizedSearchReducer {
     fun toggleExclusion(current: TokenizedSearchSnapshot, index: Int): TokenizedSearchSnapshot {
         if (index !in current.tokens.indices) return current
         val updated = current.tokens.mapIndexed { i, token ->
-            if (i == index) token.copy(excluded = !token.excluded) else token
+            if (i == index) token.nextCondition() else token
         }
         return current.copy(tokens = updated, armedDeleteIndex = null)
     }
@@ -379,8 +387,21 @@ internal object TokenizedSearchReducer {
 @Stable
 internal class TokenizedSearchState internal constructor(
     initial: TokenizedSearchSnapshot = TokenizedSearchSnapshot(),
+    initialScope: SearchMode = SearchMode.TAG,
 ) {
     var snapshot by mutableStateOf(initial)
+    var scope by mutableStateOf(initialScope.takeUnless { it == SearchMode.KEYWORD } ?: SearchMode.TAG)
+    var lastChanged by mutableStateOf<SearchTagToken?>(null)
+        private set
+
+    fun cycleScope() {
+        scope = when (scope) {
+            SearchMode.TAG -> SearchMode.EXACT
+            SearchMode.EXACT -> SearchMode.TITLE
+            SearchMode.TITLE -> SearchMode.ALL
+            else -> SearchMode.TAG
+        }
+    }
 
     val tokens: List<SearchTagToken> get() = snapshot.tokens
     val draftText: String get() = snapshot.draftText
@@ -388,26 +409,33 @@ internal class TokenizedSearchState internal constructor(
 
     fun handleFieldChange(incoming: TextFieldValue, commitOnSpace: Boolean) {
         snapshot = TokenizedSearchReducer.onFieldValueChange(snapshot, incoming, commitOnSpace)
+        lastChanged = null
     }
 
     fun appendBubble(tag: String, excluded: Boolean? = null) {
         snapshot = TokenizedSearchReducer.appendBubble(snapshot, tag, excluded)
+        lastChanged = null
     }
 
     fun toggleExclusion(index: Int) {
         snapshot = TokenizedSearchReducer.toggleExclusion(snapshot, index)
+        lastChanged = tokens.getOrNull(index)
     }
 
     fun removeToken(index: Int) {
         snapshot = TokenizedSearchReducer.removeToken(snapshot, index)
+        lastChanged = null
     }
 
     fun initFromExisting(query: String, mode: SearchMode) {
         snapshot = TokenizedSearchSnapshot.fromExistingQuery(query, mode)
+        scope = mode.takeUnless { it == SearchMode.KEYWORD } ?: SearchMode.TAG
+        lastChanged = null
     }
 
     fun clearAll() {
         snapshot = TokenizedSearchSnapshot()
+        lastChanged = null
     }
 
     companion object {
@@ -415,18 +443,14 @@ internal class TokenizedSearchState internal constructor(
             save = { state ->
                 val snap = state.snapshot
                 val encodedTokens = snap.tokens.map { token ->
-                    if (token.excluded) "-${token.tag}" else token.tag
+                    MultiTagQuery.formatTokens(listOf(token))
                 }
-                listOf(encodedTokens, snap.draftText, snap.armedDeleteIndex ?: -1)
+                listOf(encodedTokens, snap.draftText, snap.armedDeleteIndex ?: -1, state.scope.key)
             },
             restore = { saved ->
                 @Suppress("UNCHECKED_CAST")
                 val rawTokens = saved.getOrNull(0) as? List<String> ?: emptyList()
-                val tokens = rawTokens.mapNotNull { entry ->
-                    val excluded = entry.startsWith("-")
-                    val tag = if (excluded) entry.substring(1) else entry
-                    tag.takeIf { it.isNotEmpty() }?.let { SearchTagToken(tag = it, excluded = excluded) }
-                }
+                val tokens = MultiTagQuery.parseTokens(rawTokens.joinToString(" "))
                 val draft = saved.getOrNull(1) as? String ?: ""
                 val armed = (saved.getOrNull(2) as? Int)?.takeIf { it in tokens.indices }
                 TokenizedSearchState(
@@ -436,6 +460,7 @@ internal class TokenizedSearchState internal constructor(
                         armedDeleteIndex = armed,
                         cursorAtEnd = true,
                     ),
+                    initialScope = SearchMode.fromKey(saved.getOrNull(3) as? String ?: "tag"),
                 )
             },
         )
@@ -652,8 +677,10 @@ internal fun TokenizedSearchBar(
 
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val fieldHaptics = LocalHapticFeedback.current
     val triggerCancel = {
         if (enabled && expanded) {
+            fieldHaptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
             keyboard?.hide()
             focusManager.clearFocus(force = true)
             onExpandedChange(false)
@@ -772,6 +799,7 @@ internal fun TokenizedSearchBar(
                             Modifier
                                 .semantics { contentDescription = placeholder }
                                 .clickable(bodySource, null, enabled = enabled, role = Role.Button) {
+                                    fieldHaptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
                                     onExpandedChange(true)
                                 }
                         } else {
@@ -1064,6 +1092,7 @@ internal fun TokenizedResultsSearchBar(
     }
 
     val toolbarLayerOutsets = remember(density) { LayerOutsets(all = (120f / density.density).dp) }
+    val singleTag = state.tokens.size == 1
     var searchRestX by remember { mutableIntStateOf(0) }
     var searchRestY by remember { mutableIntStateOf(0) }
 
@@ -1075,8 +1104,9 @@ internal fun TokenizedResultsSearchBar(
                     Modifier
                         .graphicsLayer {
                             alpha = toolbarAlpha
-                            scaleX = toolbarScale
-                            scaleY = toolbarScale
+                            translationX = if (singleTag) (if (rtl) -1 else 1) * surfaceHeightPx * (1f - toolbarAlpha) else 0f
+                            scaleX = if (singleTag) 1f else toolbarScale
+                            scaleY = scaleX
                             this.outsets = toolbarLayerOutsets
                         }
                         .then(if (expanded) Modifier.clearAndSetSemantics {} else Modifier),
@@ -1196,8 +1226,14 @@ internal fun TokenizedResultsSearchBar(
                                         focusPending = focusPending,
                                         onFocused = onFocused,
                                         onSearch = onSearch,
-                                        contentFade = fraction,
-                                        contentRenderEffect = contentBlurEffect,
+                                        contentFade = if (singleTag) ((fraction - 0.72f) / 0.28f).coerceIn(0f, 1f) else fraction,
+                                        contentRenderEffect = if (singleTag) null else contentBlurEffect,
+                                        // Pin the text lane while the leading icon follows the capsule.
+                                        tagOffsetPx = if (rtl) {
+                                            finalInputWidthPx - inputB.left.roundToInt() - inputB.width.roundToInt()
+                                        } else {
+                                            -inputB.left.roundToInt()
+                                        },
                                     )
                                 },
                             ) { measurables, constraints ->
@@ -1232,7 +1268,7 @@ internal fun TokenizedResultsSearchBar(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         role = Role.Button,
-                        onClick = {
+                        onClick = touchAction {
                             finishCollapse()
                             onExpand()
                         },
@@ -1256,6 +1292,7 @@ private fun TokenizedSearchInputRow(
     onSearch: () -> Unit,
     contentFade: Float = 1f,
     contentRenderEffect: ComposeRenderEffect? = null,
+    tagOffsetPx: Int? = null,
 ) {
     val colors = CouiSearchBarDefaults.colors(dark)
     val pageColors = CouiPageDefaults.themeColors()
@@ -1263,13 +1300,11 @@ private fun TokenizedSearchInputRow(
     val requester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
-    val resources = LocalResources.current
     val view = LocalView.current
     val horizontalScroll = rememberScrollState()
     val haptics = LocalHapticFeedback.current
     val snapshot = state.snapshot
     var previousTokens by remember { mutableStateOf(snapshot.tokens) }
-    var activeToast by remember { mutableStateOf<Toast?>(null) }
     var draftContainerWidthPx by remember { mutableIntStateOf(0) }
     var draftTextWidthPx by remember { mutableIntStateOf(0) }
 
@@ -1304,17 +1339,8 @@ private fun TokenizedSearchInputRow(
     }
 
     LaunchedEffect(snapshot.armedDeleteIndex) {
-        val armedIdx = snapshot.armedDeleteIndex ?: return@LaunchedEffect
+        if (snapshot.armedDeleteIndex == null) return@LaunchedEffect
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        val armedTag = snapshot.tokens.getOrNull(armedIdx)?.tag ?: return@LaunchedEffect
-        activeToast?.cancel()
-        val toast = Toast.makeText(
-            context,
-            resources.getString(R.string.search_backspace_armed_toast, armedTag),
-            Toast.LENGTH_SHORT,
-        )
-        activeToast = toast
-        toast.show()
     }
 
     val fieldMinWidth = if (snapshot.draftText.isNotEmpty()) 72.dp else 12.dp
@@ -1370,6 +1396,11 @@ private fun TokenizedSearchInputRow(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
+                .then(
+                    if (snapshot.tokens.size == 1 && tagOffsetPx != null) {
+                        Modifier.absoluteOffset { IntOffset(tagOffsetPx, 0) }
+                    } else Modifier,
+                )
                 .graphicsLayer {
                     alpha = contentFade
                     renderEffect = contentRenderEffect
@@ -1454,6 +1485,7 @@ private fun TokenizedSearchInputRow(
                                 val constrainSingleBubble = snapshot.tokens.size == 1 && snapshot.draftText.isEmpty()
                                 InlineTagBubble(
                                     token = inlineToken,
+                                    tagScope = state.scope.tagScope,
                                     armedForDelete = snapshot.armedDeleteIndex == 0,
                                     dark = dark,
                                     pageColors = pageColors,
@@ -1484,7 +1516,7 @@ private fun TokenizedSearchInputRow(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 BasicText(
-                                    text = "#${snapshot.tokens.size}",
+                                    text = (if (state.scope.tagScope) "#" else "Tt") + snapshot.tokens.size,
                                     style = TextStyle(
                                         color = Color.White,
                                         fontSize = 13.5.sp,
@@ -1500,9 +1532,7 @@ private fun TokenizedSearchInputRow(
                 }
 
                 Box(
-                    modifier = (if (snapshot.tokens.isEmpty()) {
-                        Modifier.weight(1f).fillMaxHeight()
-                    } else if (!showInlineBubbles) {
+                    modifier = (if (snapshot.tokens.size != 1) {
                         Modifier.weight(1f).fillMaxHeight()
                     } else {
                         Modifier.defaultMinSize(minWidth = fieldMinWidth).fillMaxHeight()
@@ -1557,7 +1587,7 @@ private fun TokenizedSearchInputRow(
             }
         }
 
-        if (active && !snapshot.isEmpty && contentFade > 0.2f) {
+        if (!snapshot.isEmpty && (tagOffsetPx != null || (active && contentFade > 0.2f))) {
             Canvas(
                 Modifier
                     .size(CouiSearchBarDefaults.innerIconSlot)
@@ -1566,10 +1596,10 @@ private fun TokenizedSearchInputRow(
                         renderEffect = contentRenderEffect
                     }
                     .semantics { contentDescription = clearDescription }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        enabled = enabled,
+                    .clip(CouiCapsuleShape)
+                    .softClickable(
+                        dark = dark,
+                        enabled = enabled && active && contentFade > 0.2f,
                         role = Role.Button,
                     ) {
                         state.clearAll()
@@ -1594,6 +1624,7 @@ private fun TokenizedSearchInputRow(
 @Composable
 private fun InlineTagBubble(
     token: SearchTagToken,
+    tagScope: Boolean,
     armedForDelete: Boolean,
     dark: Boolean,
     pageColors: com.itos.coui.layout.CouiPageColors,
@@ -1607,6 +1638,7 @@ private fun InlineTagBubble(
     val accentColor = CouiTheme.colorSchemeFor(dark).controlAccent
     val targetBgColor = when {
         armedForDelete -> themeError
+        token.anyOf -> AnyTagColor
         token.excluded -> if (dark) Color(0xFFE67E22) else Color(0xFFD96B1B)
         else -> accentColor
     }
@@ -1621,13 +1653,13 @@ private fun InlineTagBubble(
             .height(30.dp)
             .clip(CouiCapsuleShape)
             .background(bgColor)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onToggleExclusion)
+            .softClickable(enabled = enabled, role = Role.Button, dark = dark, onClick = onToggleExclusion)
             .padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         BasicText(
-            text = if (token.excluded) "-#${token.tag}" else "#${token.tag}",
+            text = token.label(tagScope),
             style = TextStyle(
                 color = Color.White,
                 fontSize = 13.5.sp,
@@ -1643,9 +1675,8 @@ private fun InlineTagBubble(
             modifier = Modifier
                 .size(18.dp)
                 .clip(CouiCapsuleShape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
+                .softClickable(
+                    dark = dark,
                     enabled = enabled,
                     role = Role.Button,
                     onClick = onRemove,
@@ -1662,47 +1693,54 @@ private fun InlineTagBubble(
     }
 }
 
-/**
- * Floating multi-tag bubble bar rendered below the search capsule whenever 2+ tags
- * are confirmed. Displays all committed `#tag` bubbles with full COUI Glow, tap-to-exclude `-`,
- * tap `×` to remove, and synchronized red highlight when Backspace arms the trailing tag.
- */
+/** Scope and legend for any selection. A single tag stays in the search field. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun FloatingMultiTagBubbleBar(
+internal fun SelectedTagSection(
     state: TokenizedSearchState,
     active: Boolean,
     backdrop: CouiBackdrop,
     dark: Boolean,
     modifier: Modifier = Modifier,
+    maxWidth: Dp = AdaptiveTokens.ReadableMaxWidth,
 ) {
     val snapshot = state.snapshot
-    var cachedTokens by remember { mutableStateOf(snapshot.tokens) }
-    if (active && snapshot.tokens.size >= 2) {
-        cachedTokens = snapshot.tokens
-    }
-    val displayTokens = if (active && snapshot.tokens.size >= 2) snapshot.tokens else cachedTokens
+    val displayTokens = snapshot.tokens
     if (displayTokens.isEmpty()) return
     val pageColors = CouiPageDefaults.themeColors()
-    val haptics = LocalHapticFeedback.current
     val accentColor = CouiTheme.colorSchemeFor(dark).controlAccent
     val armedColor = CouiDialogDefaults.colors(dark).destructive
     val excludedColor = if (dark) Color(0xFFE67E22) else Color(0xFFD96B1B)
-    val removeDescription = stringResource(R.string.search_multitag_remove)
 
-    val scrollState = rememberScrollState()
-    val maxTrayHeightPx = with(LocalDensity.current) { 120.dp.roundToPx() }
-    var naturalHeightPx by remember { mutableIntStateOf(0) }
-    val needsScroll = naturalHeightPx > maxTrayHeightPx
+    val hint = when {
+        snapshot.armedDeleteIndex != null -> R.string.search_hint_disarm
+        state.lastChanged?.excluded == true -> R.string.search_hint_any
+        state.lastChanged?.anyOf == true -> R.string.search_hint_required
+        else -> null
+    }
 
-    CenteredReadableBox(modifier = modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth()) {
+    CenteredReadableBox(modifier = modifier.fillMaxWidth(), maxWidth = maxWidth) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
             Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.search_selected_tags_label),
+                    kind = CouiTextKind.ItemTitle,
+                    color = pageColors.title,
+                    modifier = Modifier.weight(1f),
+                )
+                SearchScopeChip(state.scope, backdrop, dark) { if (active) state.cycleScope() }
+            }
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 TagColorLegendDot(
                     dotColor = accentColor,
@@ -1715,131 +1753,86 @@ internal fun FloatingMultiTagBubbleBar(
                     textColor = pageColors.summary,
                 )
                 TagColorLegendDot(
+                    dotColor = AnyTagColor,
+                    label = stringResource(R.string.search_tag_legend_any),
+                    textColor = pageColors.summary,
+                )
+                TagColorLegendDot(
                     dotColor = armedColor,
                     label = stringResource(R.string.search_tag_legend_armed),
                     textColor = pageColors.summary,
                 )
             }
-            Text(
-                text = stringResource(R.string.search_selected_tags_label),
-                kind = CouiTextKind.ItemSummary,
-                color = pageColors.summary,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 4.dp),
-            )
-            // Keep FlowRow unclipped whenever all selected-tag rows fit inside maxTrayHeightPx
-            // so COUI outer drop shadows and caustic halos never get sliced at the bottom edge.
-            Layout(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (needsScroll) {
-                            Modifier
-                                .heightIn(max = 120.dp)
-                                .verticalScroll(scrollState)
-                        } else {
-                            Modifier
-                        },
-                    ),
-                content = {
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateContentSize(animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f))
-                            .padding(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 4.dp,
-                                bottom = if (needsScroll) 20.dp else 8.dp,
-                            ),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-            displayTokens.forEachIndexed { index, token ->
-                val isArmed = active && snapshot.armedDeleteIndex == index
-                val targetFill = when {
-                    isArmed -> armedColor
-                    token.excluded -> excludedColor
-                    else -> accentColor
-                }
-                val animatedFill by animateColorAsState(
-                    targetValue = targetFill,
-                    animationSpec = spring(dampingRatio = 1f, stiffness = PillColorTransitionStiffness),
-                    label = "multiTagBubbleFill",
+            if (hint != null) {
+                Text(
+                    text = stringResource(hint),
+                    kind = CouiTextKind.ItemSummary,
+                    color = pageColors.summary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 2.dp),
                 )
-                val textColor = Color.White
-                GlowSurface(
-                    backdrop = backdrop,
-                    dark = dark,
-                    modifier = Modifier.height(32.dp),
-                    shape = CouiCapsuleShape,
-                    cornerWeight = 1f,
-                    preset = SpotlightPreset.ChipTab,
-                    whiteMaterial = false,
-                    colored = animatedFill,
-                    chipTabShadow = false,
-                    cancelSpotlightOnScroll = true,
-                    onClick = {
-                        if (!active) return@GlowSurface
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        state.toggleExclusion(index)
-                    },
-                    foregroundComposition = true,
-                    staticSurface = false,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 14.dp, end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        BasicText(
-                            text = if (token.excluded) "-#${token.tag}" else "#${token.tag}",
-                            style = TextStyle(
-                                color = textColor,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+            }
+            if (displayTokens.size >= 2) FlowRow(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                displayTokens.forEachIndexed { index, token ->
+                    key(token.tag.lowercase()) {
+                        EditableTagTokenChip(
+                            token = token,
+                            tagScope = state.scope.tagScope,
+                            modifier = Modifier.tagMotion(token.tag, editor = true, active = active),
+                            backdrop = backdrop,
+                            dark = dark,
+                            armed = active && snapshot.armedDeleteIndex == index,
+                            enabled = active,
+                            onToggleExclude = { state.toggleExclusion(index) },
+                            onRemove = { state.removeToken(index) },
                         )
-                        val removeSource = remember { MutableInteractionSource() }
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CouiCapsuleShape)
-                                .clickable(
-                                    interactionSource = removeSource,
-                                    indication = null,
-                                    enabled = active,
-                                    role = Role.Button,
-                                ) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    state.removeToken(index)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(
-                                imageVector = LucideThin.X,
-                                contentDescription = removeDescription,
-                                colorFilter = ColorFilter.tint(textColor.copy(alpha = 0.85f)),
-                                modifier = Modifier.size(13.dp),
-                            )
-                        }
                     }
                 }
             }
         }
-            },
-            ) { measurables, constraints ->
-                val placeable = measurables.single().measure(constraints.copy(minHeight = 0))
-                if (constraints.maxHeight == Constraints.Infinity || !needsScroll) {
-                    naturalHeightPx = placeable.height
-                }
-                layout(placeable.width, placeable.height) {
-                    placeable.placeRelative(0, 0)
-                }
-            }
+    }
+}
+
+internal val AnyTagColor = Color(0xFF198754)
+
+internal fun SearchMode.scopeLabel() = when (this) {
+    SearchMode.TAG -> R.string.search_scope_partial
+    SearchMode.EXACT -> R.string.search_scope_exact
+    SearchMode.ALL -> R.string.search_scope_all
+    else -> R.string.search_scope_title
+}
+
+@Composable
+private fun SearchScopeChip(
+    scope: SearchMode, backdrop: CouiBackdrop, dark: Boolean,
+    onClick: () -> Unit,
+) {
+    GlowSurface(
+        backdrop = backdrop,
+        dark = dark,
+        modifier = Modifier.height(32.dp),
+        shape = CouiCapsuleShape,
+        cornerWeight = 1f,
+        preset = SpotlightPreset.ChipTab,
+        whiteMaterial = true,
+        chipTabShadow = true,
+        cancelSpotlightOnScroll = true,
+        onClick = onClick,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            val tint = CouiPageDefaults.themeColors().accent
+            Image(CouiIcons.Outlined.ListFilter, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(tint))
+            Text(text = stringResource(scope.scopeLabel()), kind = CouiTextKind.ItemSummary, color = tint, maxLines = 1)
         }
     }
 }

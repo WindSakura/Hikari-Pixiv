@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.notifications
 
 import android.Manifest
@@ -179,7 +184,11 @@ class HikariNotificationManager(
         val notifId = NOTIFICATION_ID_DOWNLOAD_EVENT_BASE +
             (snapshot.id.hashCode() and 0x0FFF)
 
-        val thumbRaw = loadBitmapFromUrl(snapshot.request.thumbUrl)
+        val safeThumbUrl = NotificationPollPolicy.sanitizeWorkNotificationThumbUrl(
+            snapshot.request.xRestrict,
+            snapshot.request.thumbUrl,
+        )
+        val thumbRaw = if (safeThumbUrl.isNotEmpty()) loadBitmapFromUrl(safeThumbUrl) else null
         val thumbRounded = thumbRaw?.let { toRoundedThumb(it, dpToPx(48), dpToPx(10)) }
         val builder = NotificationCompat.Builder(appContext, CHANNEL_DOWNLOAD_EVENTS)
             .setSmallIcon(R.drawable.ic_notification)

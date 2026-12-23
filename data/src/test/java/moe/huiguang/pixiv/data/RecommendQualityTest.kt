@@ -5,11 +5,13 @@ import kotlinx.coroutines.runBlocking
 import moe.huiguang.pixiv.data.model.HomeFeed
 import moe.huiguang.pixiv.data.model.HomeFeedCodec
 import moe.huiguang.pixiv.data.model.RecommendFilterConfig
+import moe.huiguang.pixiv.data.model.RecommendationRelay
 import moe.huiguang.pixiv.data.model.RecommendQualityEngine
 import moe.huiguang.pixiv.data.model.RecommendQualityLevel
 import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.HomePaging
 import moe.huiguang.pixiv.data.store.InMemoryKeyValueStore
 import moe.huiguang.pixiv.data.store.SettingsStore
 import org.junit.Assert.assertEquals
@@ -53,6 +55,72 @@ class RecommendQualityTest {
         isBookmarked = isBookmarked,
         isMuted = isMuted,
     )
+
+    @Test
+    fun `a recent author moves behind alternatives without dropping any works`() {
+        val prior = listOf(work("1", userId = "a"))
+        val items = listOf(work("2", userId = "a"), work("3"), work("4"), work("5"))
+        val curated = RecommendQualityEngine.curateBatch(items, previous = prior)
+        assertEquals(listOf("3", "4", "5", "2"), curated.map { it.id })
+        val off = RecommendFilterConfig(level = RecommendQualityLevel.OFF)
+        assertEquals(items, RecommendQualityEngine.curateBatch(items, off, prior))
+    }
+
+    @Test
+    fun `native picks win and related works never become relay seeds`() = runBlocking {
+        val native = (1..6).map { work("$it", bookmarkCount = 100 * it) }
+        val config = RecommendFilterConfig()
+        val first = RecommendationRelay().next(emptyList(), config, { true }, {
+            assertEquals(0, it)
+            native
+        }, { error("unexpected related call") })
+        val requests = mutableListOf<String>()
+        val second = first.relay.next(first.items, config, { it.category == SearchCategory.ILLUST }, {
+            requests += "page$it"
+            native
+        }, { seed ->
+            requests += seed
+            listOf(work("7", bookmarkCount = 100000), work("8", userId = "11"),
+                work("9", category = SearchCategory.MANGA), native.first())
+        })
+        assertEquals(listOf("page0", "page1", "6", "5"), requests)
+        assertEquals("7", second.items.single().id)
+        requests.clear()
+        second.relay.next(native + second.items, config, { true }, { emptyList() }, {
+            requests += it
+            emptyList()
+        })
+        assertEquals(listOf("4", "3"), requests)
+    }
+
+    @Test
+    fun `a failed relay can retry and a used seed cannot repeat`() = runBlocking {
+        val seed = work("42", isBookmarked = true)
+        val relay = RecommendationRelay().include(listOf(seed))
+        val config = RecommendFilterConfig()
+        val failed = runCatching {
+            relay.next(listOf(seed), config, { true }, { emptyList() }, { throw java.io.IOException() })
+        }
+        assertTrue(failed.exceptionOrNull() is java.io.IOException)
+        val retry = relay.next(listOf(seed), config, { true }, { emptyList() }, { listOf(work("43")) })
+        val end = retry.relay.next(listOf(seed) + retry.items, config, { true }, { emptyList() }, {
+            error("reused seed")
+        })
+        assertTrue(end.items.isEmpty())
+    }
+
+    @Test
+    fun `service accounts and notices are excluded even with quality off but creator announcements stay`() {
+        val items = listOf(
+            work("1", userId = "11"),
+            work("2").copy(title = "【pixiv官方公告】活动开始"),
+            work("3").copy(title = "pixiv事務局からのお知らせ"),
+            work("4").copy(title = "【お知らせ】新刊"),
+            work("5").copy(title = "my pixiv illustration"),
+        )
+        val config = RecommendFilterConfig(level = RecommendQualityLevel.OFF)
+        assertEquals(listOf("4", "5"), RecommendQualityEngine.curateBatch(items, config).map { it.id })
+    }
 
     @Test
     fun `standard curation filters muted, low conversion, tiny icons, and stub novels`() {
@@ -233,6 +301,14 @@ class RecommendQualityTest {
             val page4 = api.homeSectionMore(section = 0, category = 2, page = 4)
             assertTrue(page4.isEmpty())
             assertEquals(beforeExhaustedHits, requests.size)
+
+            val scrolling = HomePaging()
+            val pending = HomePaging()
+            assertEquals("901", api.homeSectionMore(0, 2, 2, paging = scrolling).single().id)
+            assertEquals("901", api.homeSectionMore(0, 2, 2, paging = pending).single().id)
+            assertEquals("902", api.homeSectionMore(0, 2, 3, paging = pending).single().id)
+            assertTrue(api.homeSectionMore(0, 2, 4, paging = pending).isEmpty())
+            assertEquals("902", api.homeSectionMore(0, 2, 3, paging = scrolling).single().id)
         } finally {
             server.stop(0)
         }

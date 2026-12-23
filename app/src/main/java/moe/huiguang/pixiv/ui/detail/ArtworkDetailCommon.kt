@@ -1,7 +1,13 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package moe.huiguang.pixiv.ui.detail
 
+import moe.huiguang.pixiv.design.components.movingHeader
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -9,9 +15,9 @@ import android.content.res.Resources
 import android.widget.Toast
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -48,6 +54,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchSelection
+import moe.huiguang.pixiv.ui.common.rememberEditedTagNames
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -66,6 +76,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -74,14 +85,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -115,6 +129,7 @@ import moe.huiguang.pixiv.data.media.DownloadPageTarget
 import moe.huiguang.pixiv.data.media.DownloadWorkRequest
 import moe.huiguang.pixiv.data.media.ImageDownloader
 import moe.huiguang.pixiv.data.media.OfflineIllustRecord
+import moe.huiguang.pixiv.data.model.AuthorWorksWindow
 import moe.huiguang.pixiv.data.model.CaptionTarget
 import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.IllustDetail
@@ -123,6 +138,7 @@ import moe.huiguang.pixiv.data.model.SearchCategory
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.ShareFormatter
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.TranslationService
 import moe.huiguang.pixiv.data.repo.EngagementEvent
 import moe.huiguang.pixiv.data.repo.EngagementKind
 import moe.huiguang.pixiv.data.repo.EngagementRepository
@@ -133,16 +149,26 @@ import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsState
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.CenteredReadableBox
+import moe.huiguang.pixiv.design.components.ArcLoadingSpinner
 import moe.huiguang.pixiv.design.components.ArtworkCard
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.ContentBadgeRow
 import moe.huiguang.pixiv.design.components.DetailActionBar
 import moe.huiguang.pixiv.design.components.DetailActionItem
+import moe.huiguang.pixiv.design.components.DetailContentMaxWidth
 import moe.huiguang.pixiv.design.components.DetailSkeleton
+import moe.huiguang.pixiv.design.components.detailCoverHeight
 import moe.huiguang.pixiv.design.components.FollowChip
-import moe.huiguang.pixiv.design.components.GlowChip
 import moe.huiguang.pixiv.design.components.GlowSurface
 import moe.huiguang.pixiv.design.components.RetryErrorState
+import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.captureBeforePress
+import moe.huiguang.pixiv.design.components.cardCapture
+import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.ArtworkAnchor
+import moe.huiguang.pixiv.design.components.CoverImage
+import moe.huiguang.pixiv.design.components.rememberControlAnchor
+import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.RetryableImage
 import moe.huiguang.pixiv.design.components.StatCapsule
 import moe.huiguang.pixiv.design.components.StatValue
@@ -162,6 +188,9 @@ import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
+import moe.huiguang.pixiv.nav.rememberDetailPreview
+import moe.huiguang.pixiv.ui.comments.CommentsEntry
+import moe.huiguang.pixiv.ui.comments.rememberCommentPreview
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.IntroCard
 import moe.huiguang.pixiv.ui.common.LinkedWorksSection
@@ -169,8 +198,11 @@ import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PRIVATE
 import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PUBLIC
 import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_REMOVE
 import moe.huiguang.pixiv.ui.common.SeriesSection
+import moe.huiguang.pixiv.ui.common.TagDetailBottomSheet
 import moe.huiguang.pixiv.ui.common.VisibilityChoiceDialog
 import moe.huiguang.pixiv.ui.common.WorkMetaHeader
+import moe.huiguang.pixiv.ui.common.WorkTagDisplayMode
+import moe.huiguang.pixiv.ui.common.WorkTagsHeader
 import moe.huiguang.pixiv.ui.common.buildVisibilityMenuItems
 import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
@@ -214,6 +246,24 @@ class ArtworkDetailController internal constructor(
     var avatar by mutableStateOf<String?>(null)
         internal set
     var authorWorks by mutableStateOf<List<SearchItem>>(emptyList())
+        internal set
+    var authorWorksWindow by mutableStateOf<AuthorWorksWindow?>(null)
+        internal set
+    var authorWorksHasNewer by mutableStateOf(false)
+        internal set
+    var authorWorksHasOlder by mutableStateOf(false)
+        internal set
+    var authorWorksLoadingNewer by mutableStateOf(false)
+        internal set
+    var authorWorksLoadingOlder by mutableStateOf(false)
+        internal set
+    var authorWorksNewerError by mutableStateOf(false)
+        internal set
+    var authorWorksOlderError by mutableStateOf(false)
+        internal set
+    var authorWorksPrependTick by mutableIntStateOf(0)
+        internal set
+    var lastPrependedCount by mutableIntStateOf(0)
         internal set
     var relatedWorks by mutableStateOf<List<SearchItem>>(emptyList())
         internal set
@@ -314,6 +364,8 @@ class ArtworkDetailController internal constructor(
         toggleBlockedTagWithToast(context, resources, settings, tag)
     }
 
+    fun toggleFavoriteTag(tag: String): Boolean = settings.toggleFavoriteTag(tag)
+
     fun downloadAll() {
         val work = detail ?: return
         val targets = pages.ifEmpty {
@@ -363,6 +415,47 @@ class ArtworkDetailController internal constructor(
                     resources.getString(R.string.detail_download_done, ok, targets.size),
                     Toast.LENGTH_LONG,
                 ).show()
+            }
+        }
+    }
+
+    internal fun loadMoreAuthorWorks(older: Boolean) {
+        val currentWork = detail ?: return
+        val uid = currentWork.userId
+        val win = authorWorksWindow ?: return
+        if (uid.isEmpty()) return
+        if (older) {
+            if (!win.hasOlder || authorWorksLoadingOlder) return
+            authorWorksLoadingOlder = true
+            authorWorksOlderError = false
+        } else {
+            if (!win.hasNewer || authorWorksLoadingNewer) return
+            authorWorksLoadingNewer = true
+            authorWorksNewerError = false
+        }
+        scope.launch {
+            try {
+                val updated = api.authorWorksWindowMore(uid, win, older = older, batchSize = 18)
+                val prevList = authorWorks
+                val prevFirstId = prevList.firstOrNull()?.id
+                val merged = mergeCurrentIntoNeighbors(updated.items, currentWork)
+                authorWorksWindow = updated
+                authorWorks = merged
+                authorWorksHasNewer = updated.hasNewer
+                authorWorksHasOlder = updated.hasOlder
+                if (!older && prevFirstId != null) {
+                    val prepended = merged.indexOfFirst { it.id == prevFirstId }.coerceAtLeast(0)
+                    if (prepended > 0) {
+                        lastPrependedCount = prepended
+                        authorWorksPrependTick++
+                    }
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                if (older) authorWorksOlderError = true else authorWorksNewerError = true
+            } finally {
+                if (older) authorWorksLoadingOlder = false else authorWorksLoadingNewer = false
             }
         }
     }
@@ -609,10 +702,18 @@ fun rememberArtworkDetailController(
                 controller.avatar = u.avatarUrl
             }
         }
-        if (controller.authorWorks.size < 5 && uid.isNotEmpty()) {
-            val fetched = runCatching { api.authorNeighborWorks(uid, workId, radius = 6) }.getOrNull()
-            if (!fetched.isNullOrEmpty() && fetched.size >= controller.authorWorks.size) {
-                controller.authorWorks = mergeCurrentIntoNeighbors(fetched, currentWork)
+        if (controller.authorWorksWindow == null && uid.isNotEmpty()) {
+            val window = runCatching { api.authorWorksWindowInit(uid, workId, radius = 9) }.getOrNull()
+            if (window != null && window.items.isNotEmpty()) {
+                controller.authorWorksWindow = window
+                controller.authorWorksHasNewer = window.hasNewer
+                controller.authorWorksHasOlder = window.hasOlder
+                controller.authorWorks = mergeCurrentIntoNeighbors(window.items, currentWork)
+            } else if (controller.authorWorks.size < 5) {
+                val fetched = runCatching { api.authorNeighborWorks(uid, workId, radius = 6) }.getOrNull()
+                if (!fetched.isNullOrEmpty() && fetched.size >= controller.authorWorks.size) {
+                    controller.authorWorks = mergeCurrentIntoNeighbors(fetched, currentWork)
+                }
             }
         }
     }
@@ -662,7 +763,7 @@ fun rememberArtworkDetailController(
  *
  * Order follows the agreed reading flow: cover -> type/PID -> author -> compact stats ->
  * caption -> optional type-specific extras -> series/linked works -> tags ->
- * author's other works -> related waterfall.
+ * author's other works -> comment preview -> related waterfall.
  */
 @Composable
 fun ArtworkDetailScaffold(
@@ -671,6 +772,7 @@ fun ArtworkDetailScaffold(
     api: PixivApi,
     onBack: () -> Unit,
     onOpenViewer: (Int) -> Unit,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?, commentsDisabled: Boolean) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
@@ -681,6 +783,7 @@ fun ArtworkDetailScaffold(
         stringResource(R.string.detail_action_view_image)
     },
     afterMetadataContent: (@Composable (IllustDetail, List<IllustPage>, Int) -> Unit)? = null,
+    translation: TranslationService? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val context = LocalContext.current
@@ -689,9 +792,18 @@ fun ArtworkDetailScaffold(
     val dark = CouiTheme.isDark
     val windowBackdrop = rememberCouiWindowBackdrop()
     val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dark) else null
+    val localeTag = LocalLocale.current.platformLocale.toLanguageTag()
+    val tagSheetVisible = rememberSaveable(controller.workId) { mutableStateOf(false) }
+    var tagSheetTarget by rememberSaveable(controller.workId) { mutableStateOf("") }
+    var tagDisplayMode by rememberSaveable(controller.workId) { mutableStateOf(WorkTagDisplayMode.BILINGUAL) }
     val current = controller.detail
+    val preview = rememberDetailPreview()
     val pages = controller.pages
     val settingsState = controller.settingsState
+    val tagTransCfg = settingsState.translationConfig.forScope(TranslationScope.TAG)
+    var extraTagTranslations by remember(controller.workId, tagTransCfg.provider, tagTransCfg.targetLanguage, localeTag) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var translatingTags by remember(controller.workId, tagTransCfg.provider, tagTransCfg.targetLanguage, localeTag) { mutableStateOf(false) }
+    val editedNames = rememberEditedTagNames(current?.tags.orEmpty(), translation, settingsState.translationConfig)
 
     fun handleCaptionLink(target: CaptionTarget) {
         when (target) {
@@ -726,11 +838,12 @@ fun ArtworkDetailScaffold(
         )
         Crossfade(
             targetState = detailPhase,
-            animationSpec = tween(200),
+            // Crossfading two translucent copies of the same cover briefly exposes the page background.
+            animationSpec = tween(if (preview == null) 200 else 0),
             label = "detailState",
         ) { phase ->
             when (phase) {
-                0 -> DetailSkeleton(topPadding = statusTop + 52.dp + 8.dp)
+                0 -> DetailSkeleton(topPadding = statusTop + 52.dp + 8.dp, preview = preview)
 
                 1 -> RetryErrorState(
                     error = controller.error,
@@ -738,12 +851,21 @@ fun ArtworkDetailScaffold(
                     backdrop = errorBackdrop,
                     extraAction = {
                         Spacer(Modifier.height(12.dp))
-                        Box(Modifier.clickable { onOpenAsNovel(controller.workId) }) {
-                            Text(
-                                text = stringResource(R.string.detail_try_novel),
-                                kind = CouiTextKind.ItemSummary,
-                                color = colors.accent,
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            Box(Modifier.softClickable(shape = CouiCapsuleShape) { onOpenAsNovel(controller.workId) }) {
+                                Text(
+                                    text = stringResource(R.string.detail_try_novel),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.accent,
+                                )
+                            }
+                            Box(Modifier.softClickable(shape = CouiCapsuleShape) { onOpenAuthor(controller.workId) }) {
+                                Text(
+                                    text = stringResource(R.string.detail_try_author),
+                                    kind = CouiTextKind.ItemSummary,
+                                    color = colors.accent,
+                                )
+                            }
                         }
                     },
                 )
@@ -760,6 +882,7 @@ fun ArtworkDetailScaffold(
                     val statusTopPx = with(density) { statusTop.toPx() }
                     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                     var currentCoverPage by rememberSaveable(controller.workId) { mutableIntStateOf(0) }
+                    val coverAnchors = remember(controller.workId) { mutableMapOf<Int, ArtworkAnchor>() }
                     val isExpanded = rememberIsLandscapeSplit()
                     val singlePaneColumns = rememberAdaptiveGridColumns()
                     val rightPaneColumns = if (isExpanded) 2 else singlePaneColumns
@@ -774,6 +897,17 @@ fun ArtworkDetailScaffold(
                     val visibleRelatedWorks = remember(controller.relatedWorks, contentFilter) {
                         controller.relatedWorks.filterNot { contentFilter.shouldHide(it.xRestrict, it.aiType, it.tags) }
                     }
+                    val commentPreview = rememberCommentPreview(
+                        api,
+                        workDetail.id,
+                        novel = false,
+                        account = settingsState.session?.takeIf { it.isOAuth }?.userId,
+                        commentsDisabled = workDetail.commentsDisabled,
+                        knownTotal = workDetail.commentCount,
+                    )
+                    // Header and comment preview always span one row each, even without other works.
+                    val firstRelLayoutIndex = 2 + (if (visibleAuthorWorks.size > 1) 1 else 0) +
+                        (if (visibleRelatedWorks.isNotEmpty() || controller.relatedLoading) 1 else 0)
                     var pastOtherWorks by remember(controller.workId) { mutableStateOf(false) }
                     var scrollTopActive by remember(controller.workId) { mutableStateOf(false) }
                     var autoScrollingToTop by remember(controller.workId) { mutableStateOf(false) }
@@ -782,6 +916,7 @@ fun ArtworkDetailScaffold(
                     val defaultOtherWorksHeightPx = with(density) { 180.dp.toPx() }
                     val knownHeaderHeightPx = remember(controller.workId, isExpanded) { floatArrayOf(defaultHeaderHeightPx) }
                     val knownOtherWorksHeightPx = remember(controller.workId, isExpanded) { floatArrayOf(defaultOtherWorksHeightPx) }
+                    val knownPreviewHeightPx = remember(controller.workId, isExpanded) { floatArrayOf(0f) }
 
                     val scrollAnchorState by remember(
                         gridState,
@@ -824,9 +959,6 @@ fun ArtworkDetailScaffold(
                                 (headerBottomY != null && headerBottomY >= viewportH * 0.5f) ||
                                     (headerTopY != null && headerTopY >= -statusTopPx)
                             }
-                            val firstRelLayoutIndex = 1 +
-                                (if (hasAuthorOtherWorks) 1 else 0) +
-                                (if (visibleRelatedWorks.isNotEmpty() || controller.relatedLoading) 1 else 0)
                             val leftRelItem = visible
                                 .filter { it.key.toString().startsWith("rel-") && it.lane == 0 }
                                 .minByOrNull { it.offset.y }
@@ -842,6 +974,7 @@ fun ArtworkDetailScaffold(
                                 topLeftRelRow = topLeftRelRow,
                                 headerHeight = headerItem?.size?.height ?: 0,
                                 otherWorksHeight = authorWorksItem?.size?.height ?: 0,
+                                previewHeight = visible.firstOrNull { it.key == "comment-preview" }?.size?.height ?: 0,
                             )
                         }
                     }
@@ -849,6 +982,7 @@ fun ArtworkDetailScaffold(
                         val snap = scrollAnchorState
                         if (snap.headerHeight > 0) knownHeaderHeightPx[0] = snap.headerHeight.toFloat()
                         if (snap.otherWorksHeight > 0) knownOtherWorksHeightPx[0] = snap.otherWorksHeight.toFloat()
+                        if (snap.previewHeight > 0) knownPreviewHeightPx[0] = snap.previewHeight.toFloat()
                         if (!pastOtherWorks && snap.leftAuthorWorksDown) {
                             pastOtherWorks = true
                         } else if (pastOtherWorks && snap.authorWorksAtMiddle) {
@@ -930,11 +1064,13 @@ fun ArtworkDetailScaffold(
                             verticalItemSpacing = 12.dp,
                         ) {
                             item(span = StaggeredGridItemSpan.FullLine, key = "detail-header-body") {
-                                CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else 640.dp) {
+                                CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else DetailContentMaxWidth) {
                                     Column(Modifier.fillMaxWidth()) {
                                         if (includeCoverInGrid) {
                                             Spacer(Modifier.height(statusTop + 52.dp + 8.dp))
                                             CoverPager(
+                                                anchors = coverAnchors,
+                                                preview = preview,
                                                 detail = workDetail,
                                                 pages = pages,
                                                 localPageUris = localPageUris,
@@ -1007,6 +1143,8 @@ fun ArtworkDetailScaffold(
                                                         controller.pendingExternalUrl = url
                                                         controller.externalLinkDialogVisible = true
                                                     },
+                                                    translation = translation,
+                                                    translationConfig = settingsState.translationConfig,
                                                 )
                                             }
                                         }
@@ -1026,7 +1164,7 @@ fun ArtworkDetailScaffold(
 
                                         LinkedWorksSection(
                                             descriptionHtml = workDetail.description,
-                                            currentKind = kind.routeKind,
+                                            currentKind = "illust", // Manga shares Pixiv's illustration IDs.
                                             currentId = workDetail.id,
                                             series = workDetail.series,
                                             api = api,
@@ -1036,21 +1174,60 @@ fun ArtworkDetailScaffold(
                                             cardHorizontalPadding = 0.dp,
                                         )
 
-                                        val tagChips = remember(workDetail.xRestrict, workDetail.aiType, workDetail.tags, settingsState.blockedTags) {
+                                        val mergedTranslations = remember(workDetail.tagTranslations, extraTagTranslations, editedNames) {
+                                            extraTagTranslations + workDetail.tagTranslations + editedNames
+                                        }
+                                        val tagChips = remember(workDetail.xRestrict, workDetail.aiType, workDetail.tags, settingsState.blockedTags, mergedTranslations) {
                                             buildWorkTagChips(
                                                 xRestrict = workDetail.xRestrict,
                                                 aiType = workDetail.aiType,
                                                 tags = workDetail.tags,
                                                 blockedTags = settingsState.blockedTags,
+                                                tagTranslations = mergedTranslations,
                                             )
                                         }
                                         if (tagChips.isNotEmpty()) {
+                                            val tagTranslationEnabled = translation != null && tagTransCfg.isEnabled
+                                            val hasAnyTranslation = tagTranslationEnabled && tagChips.any { !it.translatedLabel.isNullOrBlank() }
+                                            val effectiveTagDisplayMode = if (tagTranslationEnabled) tagDisplayMode else WorkTagDisplayMode.BILINGUAL
                                             Spacer(Modifier.height(18.dp))
-                                            Text(
-                                                text = stringResource(R.string.detail_tags),
-                                                kind = CouiTextKind.GroupTitle,
-                                                color = colors.summary,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            WorkTagsHeader(
+                                                displayMode = effectiveTagDisplayMode,
+                                                onDisplayModeChange = { tagDisplayMode = it },
+                                                hasAnyTranslation = hasAnyTranslation,
+                                                showTranslateButton = tagTranslationEnabled,
+                                                translateLabel = stringResource(
+                                                    when {
+                                                        translatingTags -> R.string.tag_translating
+                                                        extraTagTranslations.isNotEmpty() -> R.string.tag_translate_done
+                                                        else -> R.string.tag_translate_all
+                                                    },
+                                                ),
+                                                translating = translatingTags,
+                                                onTranslateTags = {
+                                                    if (!tagTransCfg.isEnabled) return@WorkTagsHeader
+                                                    val missing = workDetail.tags.filter { it !in mergedTranslations }
+                                                    if (missing.isNotEmpty()) {
+                                                        translatingTags = true
+                                                        scope.launch {
+                                                            val res = runCatching {
+                                                                translation?.translateBatch(missing, tagTransCfg, localeTag)
+                                                            }.getOrNull()
+                                                            if (res != null) {
+                                                                val updated = HashMap<String, String>(extraTagTranslations)
+                                                                missing.forEachIndexed { idx, rawTag ->
+                                                                    val t = res.getOrNull(idx)?.trim().orEmpty()
+                                                                    if (t.isNotEmpty() && !t.equals(rawTag, ignoreCase = true)) {
+                                                                        updated[rawTag] = t
+                                                                    }
+                                                                }
+                                                                extraTagTranslations = updated
+                                                            }
+                                                            translatingTags = false
+                                                        }
+                                                    }
+                                                },
+                                                horizontalPadding = 8.dp,
                                             )
                                             FlowRow(
                                                 modifier = Modifier
@@ -1060,15 +1237,33 @@ fun ArtworkDetailScaffold(
                                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
                                                 tagChips.forEach { chip ->
-                                                    val tintPair = chip.badgeKind?.let { contentTagColors(it, dark) }
-                                                    TagButton(
-                                                        text = chip.label,
-                                                        onClick = { onSearchTag(chip.searchTag) },
-                                                        onLongClick = { controller.toggleBlockedTag(chip.searchTag) },
-                                                        backdrop = staticBackdrop,
-                                                        colored = tintPair?.first,
-                                                        textColor = tintPair?.second,
-                                                    )
+                                                    androidx.compose.runtime.key(chip.label, chip.searchTag) {
+                                                        val tintPair = chip.badgeKind?.let { contentTagColors(it, dark) }
+                                                        val chipAnchor = rememberControlAnchor(chip.label to chip.searchTag, 20.dp)
+                                                        val primaryLabel = when (effectiveTagDisplayMode) {
+                                                            WorkTagDisplayMode.TRANSLATED -> chip.translatedLabel ?: chip.label
+                                                            else -> chip.label
+                                                        }
+                                                        val secondaryLabel = when (effectiveTagDisplayMode) {
+                                                            WorkTagDisplayMode.BILINGUAL -> chip.translatedLabel
+                                                            else -> null
+                                                        }
+                                                        TagButton(
+                                                            modifier = Modifier
+                                                                .artworkSource(chipAnchor)
+                                                                .captureBeforePress(chipAnchor),
+                                                            text = primaryLabel,
+                                                            secondaryText = secondaryLabel,
+                                                            onClick = { chipAnchor.withMotion { onSearchTag(chip.searchTag) } },
+                                                            onLongClick = {
+                                                                tagSheetTarget = chip.searchTag
+                                                                tagSheetVisible.value = true
+                                                            },
+                                                            backdrop = staticBackdrop,
+                                                            colored = tintPair?.first,
+                                                            textColor = tintPair?.second,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1078,7 +1273,7 @@ fun ArtworkDetailScaffold(
 
                             if (visibleAuthorWorks.size > 1) {
                                 item(span = StaggeredGridItemSpan.FullLine, key = "author-other-works") {
-                                    CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else 640.dp) {
+                                    CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else DetailContentMaxWidth) {
                                         Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                             Text(
                                                 text = stringResource(R.string.detail_author_other_works),
@@ -1093,6 +1288,16 @@ fun ArtworkDetailScaffold(
                                                 imageQuality = settingsState.waterfallQuality,
                                                 dark = dark,
                                                 colors = colors,
+                                                hasNewer = controller.authorWorksHasNewer,
+                                                hasOlder = controller.authorWorksHasOlder,
+                                                loadingNewer = controller.authorWorksLoadingNewer,
+                                                loadingOlder = controller.authorWorksLoadingOlder,
+                                                newerError = controller.authorWorksNewerError,
+                                                olderError = controller.authorWorksOlderError,
+                                                prependTick = controller.authorWorksPrependTick,
+                                                lastPrependedCount = controller.lastPrependedCount,
+                                                onLoadNewer = { controller.loadMoreAuthorWorks(older = false) },
+                                                onLoadOlder = { controller.loadMoreAuthorWorks(older = true) },
                                                 onOpenWork = { item ->
                                                     if (item.id != workDetail.id) {
                                                         onOpenLinked(detailKindFor(item.category), item.id)
@@ -1101,6 +1306,28 @@ fun ArtworkDetailScaffold(
                                             )
                                         }
                                     }
+                                }
+                            }
+
+                            item(span = StaggeredGridItemSpan.FullLine, key = "comment-preview") {
+                                CenteredReadableBox(maxWidth = if (isExpanded) Dp.Unspecified else DetailContentMaxWidth) {
+                                    // The grid already supplies 12.dp between full-width items.
+                                    CommentsEntry(
+                                        preview = commentPreview,
+                                        onOpenComments = { id, focus ->
+                                            val disabled = workDetail.commentsDisabled || commentPreview.disabled
+                                            onOpenComments(
+                                                if (disabled) null else id,
+                                                !disabled && focus,
+                                                workDetail.userId,
+                                                disabled,
+                                            )
+                                        },
+                                        modifier = Modifier.padding(top = 6.dp),
+                                        workId = workDetail.id,
+                                        translation = translation,
+                                        translationConfig = settingsState.translationConfig,
+                                    )
                                 }
                             }
 
@@ -1114,7 +1341,7 @@ fun ArtworkDetailScaffold(
                                             text = stringResource(R.string.detail_related_works),
                                             kind = CouiTextKind.GroupTitle,
                                             color = colors.summary,
-                                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 2.dp),
+                                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
                                         )
                                     }
                                 }
@@ -1218,6 +1445,8 @@ fun ArtworkDetailScaffold(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     CoverPager(
+                                        anchors = coverAnchors,
+                                        preview = preview,
                                         detail = workDetail,
                                         pages = pages,
                                         localPageUris = localPageUris,
@@ -1313,7 +1542,7 @@ fun ArtworkDetailScaffold(
                                             if (effectDark) Color(0xFF9E66FF) else Color(0xFF8E44EC)
                                         else -> favoriteColor
                                     },
-                                    haptic = HapticFeedbackType.LongPress,
+                                    haptic = if (controller.isFavorite) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
                                     onLongClick = controller::openBookmarkVisibilityPicker,
                                     onClick = controller::toggleFavorite,
                                 ),
@@ -1340,9 +1569,6 @@ fun ArtworkDetailScaffold(
                                     scrollTopActive = false
                                     scope.launch {
                                         try {
-                                            val firstRelLayoutIndex = 1 +
-                                                (if (visibleAuthorWorks.size > 1) 1 else 0) +
-                                                (if (visibleRelatedWorks.isNotEmpty() || controller.relatedLoading) 1 else 0)
                                             smoothScrollDetailToTop(
                                                 gridState = gridState,
                                                 densityPx = density.density,
@@ -1351,13 +1577,14 @@ fun ArtworkDetailScaffold(
                                                 hasAuthorOtherWorks = visibleAuthorWorks.size > 1,
                                                 knownHeaderHeightPx = knownHeaderHeightPx[0],
                                                 knownOtherWorksHeightPx = knownOtherWorksHeightPx[0],
+                                                knownPreviewHeightPx = knownPreviewHeightPx[0],
                                             )
                                         } finally {
                                             autoScrollingToTop = false
                                         }
                                     }
                                 } else if (targetPrimaryMode == DetailPrimaryMode.VIEW_IMAGE) {
-                                    onOpenViewer(currentCoverPage)
+                                    coverAnchors[currentCoverPage].withMotion { onOpenViewer(currentCoverPage) }
                                 }
                             },
                             modifier = Modifier.align(Alignment.BottomCenter),
@@ -1399,25 +1626,24 @@ fun ArtworkDetailScaffold(
         }
     }
 
-    controller.pendingExternalUrl?.let { url ->
-        ExternalLinkConfirmDialog(
-            visible = controller.externalLinkDialogVisible,
-            url = url,
-            dark = dark,
-            colors = colors,
-            material = dialogMaterial,
-            backdrop = windowBackdrop,
-            onDismiss = { controller.externalLinkDialogVisible = false },
-            onCopyUrl = {
-                copyPlainText(context, "caption_link", url, resources.getString(R.string.detail_link_copied))
-                controller.externalLinkDialogVisible = false
-            },
-            onOpenUrl = {
-                controller.externalLinkDialogVisible = false
-                openExternalUrl(context, url)
-            },
-        )
-    }
+    val activeExternalUrl = controller.pendingExternalUrl.orEmpty()
+    ExternalLinkConfirmDialog(
+        visible = controller.externalLinkDialogVisible && activeExternalUrl.isNotBlank(),
+        url = activeExternalUrl,
+        dark = dark,
+        colors = colors,
+        material = dialogMaterial,
+        backdrop = windowBackdrop,
+        onDismiss = { controller.externalLinkDialogVisible = false },
+        onCopyUrl = {
+            copyPlainText(context, "caption_link", activeExternalUrl, resources.getString(R.string.detail_link_copied))
+            controller.externalLinkDialogVisible = false
+        },
+        onOpenUrl = {
+            controller.externalLinkDialogVisible = false
+            openExternalUrl(context, activeExternalUrl)
+        },
+    )
 
     VisibilityChoiceDialog(
         visible = controller.bookmarkVisibilityDialogVisible,
@@ -1476,6 +1702,36 @@ fun ArtworkDetailScaffold(
             }
         },
     )
+
+    val sheetTag = tagSheetTarget.ifBlank { current?.tags?.firstOrNull().orEmpty() }
+    val sheetTranslations = remember(current?.tagTranslations, extraTagTranslations) {
+        current?.tagTranslations.orEmpty() + extraTagTranslations
+    }
+    TagDetailBottomSheet(
+        visible = tagSheetVisible,
+        tag = sheetTag,
+        initialTranslation = sheetTranslations[sheetTag],
+        api = api,
+        translation = translation,
+        translationConfig = settingsState.translationConfig,
+        favorited = settingsState.favoriteTags.any { it.trim().equals(sheetTag.trim(), ignoreCase = true) },
+        blocked = settingsState.blockedTags.any { it.trim().equals(sheetTag.trim(), ignoreCase = true) },
+        windowBackdrop = windowBackdrop,
+        onSearchTag = onSearchTag,
+        onToggleFavorite = { target ->
+            val nowFav = controller.toggleFavoriteTag(target)
+            Toast.makeText(
+                context,
+                resources.getString(if (nowFav) R.string.tag_favorite_added else R.string.tag_favorite_add),
+                Toast.LENGTH_SHORT,
+            ).show()
+        },
+        onToggleBlock = { target -> controller.toggleBlockedTag(target) },
+        onOpenExternalUrl = { url ->
+            controller.pendingExternalUrl = url
+            controller.externalLinkDialogVisible = true
+        },
+    )
 }
 
 /** Maps a search category to the appropriate detail route kind. */
@@ -1500,6 +1756,7 @@ private data class DetailScrollSnapshot(
     val topLeftRelRow: Int,
     val headerHeight: Int = 0,
     val otherWorksHeight: Int = 0,
+    val previewHeight: Int = 0,
 )
 
 private suspend fun smoothScrollDetailToTop(
@@ -1510,6 +1767,7 @@ private suspend fun smoothScrollDetailToTop(
     hasAuthorOtherWorks: Boolean,
     knownHeaderHeightPx: Float,
     knownOtherWorksHeightPx: Float,
+    knownPreviewHeightPx: Float,
 ) {
     val safeCols = columns.coerceAtLeast(1)
     val defaultCardHeightPx = 220f * densityPx
@@ -1529,6 +1787,12 @@ private suspend fun smoothScrollDetailToTop(
                     val pastAuthor = (-(authorItem.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f)
                     knownHeaderHeightPx + pastAuthor
                 } else {
+                    val abovePreview = knownHeaderHeightPx + (if (hasAuthorOtherWorks) knownOtherWorksHeightPx else 0f)
+                    val preview = visible.firstOrNull { it.key == "comment-preview" }
+                    if (preview != null) {
+                        return@smoothScrollStaggeredGridToTop abovePreview +
+                            (-(preview.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f)
+                    }
                     val relItems = visible.filter { it.key.toString().startsWith("rel-") }
                     val avgCardH = if (relItems.isNotEmpty()) {
                         relItems.sumOf { it.size.height }.toFloat() / relItems.size
@@ -1545,8 +1809,7 @@ private suspend fun smoothScrollDetailToTop(
                     val partialAbove = firstRel?.let { (-(it.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f) }
                         ?: relHeader?.let { (-(it.offset.y - info.viewportStartOffset)).toFloat().coerceAtLeast(0f) }
                         ?: 0f
-                    knownHeaderHeightPx +
-                        (if (hasAuthorOtherWorks) knownOtherWorksHeightPx else 0f) +
+                    abovePreview + knownPreviewHeightPx +
                         rowsAbove * avgCardH +
                         partialAbove
                 }
@@ -1577,7 +1840,7 @@ private fun DetailTopBar(
     )
     var menuExpanded by remember { mutableStateOf(false) }
     TopAppBarSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.movingHeader().fillMaxWidth(),
         backdrop = backdrop,
         backgroundAlpha = 1f,
         gradientColor = backgroundColor,
@@ -1650,7 +1913,7 @@ private fun DetailTopBar(
                         CouiMenuItem(value = 3, text = stringResource(R.string.detail_copy_link)),
                         CouiMenuItem(value = 4, text = stringResource(R.string.detail_action_share)),
                     ),
-                    onItemClick = { item ->
+                    onItemClick = touchSelection { item ->
                         menuExpanded = false
                         when (item.value) {
                             MENU_VISIBILITY_PUBLIC -> onFavoriteWithVisibility(false)
@@ -1670,6 +1933,8 @@ private fun DetailTopBar(
 
 @Composable
 private fun CoverPager(
+    anchors: MutableMap<Int, ArtworkAnchor>,
+    preview: Painter?,
     detail: IllustDetail,
     pages: List<IllustPage>,
     localPageUris: Map<Int, String> = emptyMap(),
@@ -1683,6 +1948,33 @@ private fun CoverPager(
     fillPane: Boolean = false,
 ) {
     val pagerState = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
+    fun imageAt(index: Int): CoverImage? {
+        if (index !in 0 until pagerState.pageCount) return null
+        val local = localPageUris[index]
+        if (!offlineReady && local == null) return null
+        val page = pages.getOrNull(index)
+        val url = local ?: resolveDetailImageUrl(
+            smallUrl = page?.smallUrl ?: deriveMultiPageUrl(detail.smallUrl, index),
+            regularUrl = page?.regularUrl ?: deriveMultiPageUrl(detail.previewUrl, index),
+            originalUrl = page?.originalUrl ?: deriveMultiPageUrl(detail.originalUrl, index),
+            quality = detailQuality,
+            thumbUrl = deriveMultiPageUrl(detail.thumbUrl, index),
+        )
+        return CoverImage(
+            url, colors.card.toArgb(), if (local != null) 0 else detailMaxDecodeSizePx(detailQuality),
+            local == null && detailQuality != ImageQuality.ORIGINAL,
+        )
+    }
+    // The pager's viewport survives disposal of individual pages, including the launch page.
+    val container = rememberControlAnchor(detail.id, 20.dp)?.apply {
+        allowCrop = true
+        coverImage = ::imageAt
+        showCoverPage = { page ->
+            val valid = page in 0 until pagerState.pageCount
+            if (valid) pagerState.requestScrollToPage(page)
+            valid
+        }
+    }
     LaunchedEffect(pagerState.currentPage) {
         onPageChanged(pagerState.currentPage)
     }
@@ -1703,12 +1995,13 @@ private fun CoverPager(
         val coverHeight = if (fillPane) {
             maxHeight
         } else {
-            (maxWidth / ratio).coerceIn(180.dp, 520.dp)
+            detailCoverHeight(maxWidth, ratio)
         }
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(coverHeight)
+                .artworkSource(container)
                 .clip(CouiShape(20.dp, 3f))
                 .background(colors.card),
         ) {
@@ -1716,43 +2009,45 @@ private fun CoverPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
             ) { index ->
-                val page = pages.getOrNull(index)
-                val localUri = localPageUris[index]
-                if (!offlineReady && localUri == null) {
+                val image = imageAt(index)
+                if (image == null) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(colors.card)
-                            .clickable { onOpenViewer(index) },
-                    )
+                            .softClickable { onOpenViewer(index) },
+                    ) {
+                        if (index == 0 && preview != null) {
+                            Image(preview, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        }
+                    }
                 } else {
-                    val coverUrl = localUri ?: if (page != null) {
-                        resolveDetailImageUrl(
-                            smallUrl = page.smallUrl,
-                            regularUrl = page.regularUrl,
-                            originalUrl = page.originalUrl,
-                            quality = detailQuality,
-                            thumbUrl = detail.thumbUrl,
-                        )
-                    } else {
-                        resolveDetailImageUrl(
-                            smallUrl = deriveMultiPageUrl(detail.smallUrl, index),
-                            regularUrl = deriveMultiPageUrl(detail.previewUrl, index),
-                            originalUrl = deriveMultiPageUrl(detail.originalUrl, index),
-                            quality = detailQuality,
-                            thumbUrl = deriveMultiPageUrl(detail.thumbUrl, index),
-                        )
+                    val coverUrl = image.url
+                    val anchor = rememberArtworkAnchor(index to coverUrl, 20.dp, enabled = coverUrl.isNotBlank())
+                    if (anchor != null) {
+                        anchor.allowCrop = true
+                        DisposableEffect(anchor, container, anchors) {
+                            anchors[index] = anchor
+                            anchor.coverContainer = container
+                            onDispose {
+                                anchor.coverContainer = null
+                                anchors.remove(index, anchor)
+                            }
+                        }
                     }
                     RetryableImage(
                         url = coverUrl,
+                        loadingPreview = if (index == 0) preview else null,
+                        onReadyChanged = anchor?.let { a -> { a.ready = it } },
                         contentDescription = detail.title,
                         contentScale = ContentScale.Fit,
-                        constrainToBounds = localUri == null,
-                        allowRgb565 = localUri == null && detailQuality != ImageQuality.ORIGINAL,
-                        maxDecodeSizePx = if (localUri != null) 0 else detailMaxDecodeSizePx(detailQuality),
+                        constrainToBounds = localPageUris[index] == null,
+                        allowRgb565 = image.rgb565,
+                        maxDecodeSizePx = image.decodeSize,
                         modifier = Modifier
                             .fillMaxSize()
-                            .clickable { onOpenViewer(index) },
+                            .artworkSource(anchor)
+                            .softClickable { anchor.withMotion { onOpenViewer(index) } },
                     )
                 }
             }
@@ -1793,6 +2088,7 @@ private fun AuthorRow(
     onFollowLongClick: () -> Unit,
     onClick: () -> Unit,
 ) {
+    val anchor = rememberArtworkAnchor(detail.userId to avatar, 21.dp, enabled = !avatar.isNullOrBlank())
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth(),
@@ -1802,16 +2098,20 @@ private fun AuthorRow(
             modifier = Modifier
                 .weight(1f)
                 .clip(CouiCapsuleShape)
-                .clickable(onClick = onClick)
+                .softClickable { anchor.withMotion(onClick) }
                 .padding(vertical = 2.dp, horizontal = 2.dp),
         ) {
             if (!avatar.isNullOrBlank()) {
                 AsyncImage(
                     model = avatar,
+                    onLoading = { anchor?.ready = false },
+                    onSuccess = { anchor?.ready = true },
+                    onError = { anchor?.ready = false },
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(42.dp)
+                        .artworkSource(anchor)
                         .clip(CircleShape)
                         .background(colors.card),
                 )
@@ -1865,7 +2165,8 @@ private fun AuthorRow(
 private fun formatCount(value: Int): String =
     NumberFormat.getIntegerInstance(LocalLocale.current.platformLocale).format(value)
 
-private val OtherWorkCardShape = CachedCouiShape(14.dp, 3f)
+private val OtherWorkRadius = 14.dp
+private val OtherWorkCardShape = CachedCouiShape(OtherWorkRadius, 3f)
 private val OtherWorkBadgeShape = CachedCouiShape(7.dp, 3f)
 
 @Composable
@@ -1876,6 +2177,16 @@ private fun AuthorOtherWorksRow(
     imageQuality: ImageQuality,
     dark: Boolean,
     colors: CouiPageColors,
+    hasNewer: Boolean = false,
+    hasOlder: Boolean = false,
+    loadingNewer: Boolean = false,
+    loadingOlder: Boolean = false,
+    newerError: Boolean = false,
+    olderError: Boolean = false,
+    prependTick: Int = 0,
+    lastPrependedCount: Int = 0,
+    onLoadNewer: () -> Unit = {},
+    onLoadOlder: () -> Unit = {},
     onOpenWork: (SearchItem) -> Unit,
 ) {
     val currentIndex = remember(items, currentId) { items.indexOfFirst { it.id == currentId } }
@@ -1883,38 +2194,96 @@ private fun AuthorOtherWorksRow(
         if (currentIndex < 0) 0 else (currentIndex - 1).coerceIn(0, (items.size - 3).coerceAtLeast(0))
     }
     val rowState = rememberLazyListState(initialFirstVisibleItemIndex = targetInitialIndex)
-    var centeredKey by remember(currentId) { mutableStateOf("") }
-    LaunchedEffect(currentId, items.size, targetInitialIndex) {
-        val keyStr = "$currentId:${items.size}:$targetInitialIndex"
-        if (items.isNotEmpty() && centeredKey != keyStr && !rowState.isScrollInProgress) {
-            centeredKey = keyStr
+    var hasAnchoredCurrent by remember(currentId) { mutableStateOf(false) }
+    LaunchedEffect(currentId, currentIndex, targetInitialIndex) {
+        if (!hasAnchoredCurrent && items.isNotEmpty() && currentIndex >= 0) {
+            hasAnchoredCurrent = true
             rowState.scrollToItem(targetInitialIndex)
         }
     }
+    LaunchedEffect(prependTick) {
+        if (prependTick > 0 && lastPrependedCount > 0) {
+            val nextIdx = (rowState.firstVisibleItemIndex + lastPrependedCount)
+                .coerceIn(0, (items.size - 1).coerceAtLeast(0))
+            rowState.scrollToItem(nextIdx, rowState.firstVisibleItemScrollOffset)
+        }
+    }
+    val latestHasNewer by rememberUpdatedState(hasNewer)
+    val latestHasOlder by rememberUpdatedState(hasOlder)
+    val latestLoadingNewer by rememberUpdatedState(loadingNewer)
+    val latestLoadingOlder by rememberUpdatedState(loadingOlder)
+    val latestNewerError by rememberUpdatedState(newerError)
+    val latestOlderError by rememberUpdatedState(olderError)
+    val latestOnLoadNewer by rememberUpdatedState(onLoadNewer)
+    val latestOnLoadOlder by rememberUpdatedState(onLoadOlder)
+    LaunchedEffect(rowState, currentId) {
+        snapshotFlow {
+            val info = rowState.layoutInfo
+            val total = info.totalItemsCount
+            val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            Triple(first, last, total)
+        }
+            .distinctUntilChanged()
+            .collect { (first, last, total) ->
+                if (total <= 0) return@collect
+                if (latestHasOlder && !latestLoadingOlder && !latestOlderError && last >= total - 4) {
+                    latestOnLoadOlder()
+                }
+                if (hasAnchoredCurrent && latestHasNewer && !latestLoadingNewer && !latestNewerError && first <= 3) {
+                    latestOnLoadNewer()
+                }
+            }
+    }
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
         val spacing = 10.dp
         val cardWidth = ((maxWidth - spacing * 2) / 3f).coerceAtLeast(88.dp)
+        // Lock both per-title height and LazyRow height so mixed Latin/punctuation/CJK
+        // font metrics can never shift controls below the strip when scrolling horizontally.
+        val titleHeight = with(density) { 18.sp.toDp() }.coerceAtLeast(18.dp)
+        val rowHeight = cardWidth + 6.dp + titleHeight
         LazyRow(
             state = rowState,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(rowHeight),
             horizontalArrangement = Arrangement.spacedBy(spacing),
         ) {
+            if (loadingNewer || newerError) {
+                item(key = "author-works-newer-edge") {
+                    AuthorWorkEdgeCard(
+                        width = cardWidth,
+                        colors = colors,
+                        loading = loadingNewer,
+                        error = newerError,
+                        onRetry = onLoadNewer,
+                    )
+                }
+            }
             items(items, key = { it.id }) { item ->
                 val isCurrent = item.id == currentId
                 val maskBlur = contentFilter.shouldBlur(item.xRestrict, item.aiType)
                 val badges = contentFilter.activeBadges(item.xRestrict, item.aiType)
                 val resolvedUrl = resolveWaterfallThumbUrl(item.thumbUrl, item.fullUrl, imageQuality)
+                val anchor = rememberArtworkAnchor(
+                    item.id to resolvedUrl, OtherWorkRadius,
+                    enabled = !isCurrent && resolvedUrl.isNotBlank(),
+                )
                 Column(
                     modifier = Modifier
                         .width(cardWidth)
                         .clip(OtherWorkCardShape)
-                        .clickable { onOpenWork(item) },
+                        .captureBeforePress(anchor, dwell = true)
+                        .softClickable(enabled = !isCurrent) { anchor.withMotion { onOpenWork(item) } },
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
+                            .cardCapture(anchor, maskBlur, if (isCurrent) emptyList() else badges, dark)
+                            .artworkSource(anchor)
                             .clip(OtherWorkCardShape)
                             .background(colors.card)
                             .then(
@@ -1924,6 +2293,7 @@ private fun AuthorOtherWorksRow(
                     ) {
                         RetryableImage(
                             url = resolvedUrl,
+                            onReadyChanged = anchor?.let { source -> { source.ready = it } },
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             allowRgb565 = imageQuality != ImageQuality.ORIGINAL,
@@ -1990,20 +2360,81 @@ private fun AuthorOtherWorksRow(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    BasicText(
-                        text = item.title.ifBlank { stringResource(R.string.untitled_work) },
-                        style = TextStyle(
-                            color = if (isCurrent) colors.accent else colors.title,
-                            fontSize = 12.sp,
-                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                            lineHeight = 16.sp,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 2.dp),
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(titleHeight)
+                            .padding(horizontal = 2.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        BasicText(
+                            text = item.title
+                                .replace('\r', ' ')
+                                .replace('\n', ' ')
+                                .trim()
+                                .ifBlank { stringResource(R.string.untitled_work) },
+                            style = TextStyle(
+                                color = if (isCurrent) colors.accent else colors.title,
+                                fontSize = 12.sp,
+                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                lineHeight = 16.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                lineHeightStyle = LineHeightStyle(
+                                    alignment = LineHeightStyle.Alignment.Center,
+                                    trim = LineHeightStyle.Trim.None,
+                                ),
+                            ),
+                            softWrap = false,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (loadingOlder || olderError) {
+                item(key = "author-works-older-edge") {
+                    AuthorWorkEdgeCard(
+                        width = cardWidth,
+                        colors = colors,
+                        loading = loadingOlder,
+                        error = olderError,
+                        onRetry = onLoadOlder,
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AuthorWorkEdgeCard(
+    width: Dp,
+    colors: CouiPageColors,
+    loading: Boolean,
+    error: Boolean,
+    onRetry: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .width(width)
+            .aspectRatio(1f)
+            .clip(OtherWorkCardShape)
+            .background(colors.card)
+            .then(if (error && !loading) Modifier.softClickable(onClick = onRetry) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (loading) {
+            ArcLoadingSpinner(
+                color = colors.accent.copy(alpha = 0.85f),
+                size = 24.dp,
+                strokeWidth = 2.2.dp,
+            )
+        } else if (error) {
+            Text(
+                text = stringResource(R.string.action_retry),
+                kind = CouiTextKind.ItemSummary,
+                color = colors.accent,
+            )
         }
     }
 }

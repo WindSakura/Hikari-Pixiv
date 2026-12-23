@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.data.store
 
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +55,18 @@ class FavoriteStore(private val store: KeyValueStore) {
         val next = if (followed) _followedSeries.value + seriesId else _followedSeries.value - seriesId
         saveStringSet(KEY_FOLLOWED_SERIES, next)
         _followedSeries.value = next
+    }
+
+    fun replaceFollowedSeries(ids: Set<String>) {
+        val cleaned = ids.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        saveStringSet(KEY_FOLLOWED_SERIES, cleaned)
+        _followedSeries.value = cleaned
+    }
+
+    fun mergeFollowedSeries(ids: Set<String>) {
+        val cleaned = ids.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (cleaned.isEmpty()) return
+        replaceFollowedSeries(_followedSeries.value + cleaned)
     }
 
     /** @return `true` when the author ended up followed. */

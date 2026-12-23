@@ -1,4 +1,6 @@
 import java.io.File
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.Properties
 
 plugins {
@@ -111,6 +113,15 @@ composeCompiler {
     stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
 }
 
+val sharedViewKit = file("libs/sharedview-kit-1.0.0.5.aar").also { kit ->
+    require(kit.isFile && kit.length() == 12330L) { "Missing or invalid SharedView Kit 1.0.0.5" }
+    val digest = MessageDigest.getInstance("SHA-256").digest(kit.readBytes())
+    require(
+        HexFormat.of().formatHex(digest) ==
+            "7c0937ecde545a262619e5fa19d56a21b0ad3fd8013cbc4fe058c497808702bd",
+    ) { "Unexpected SHA-256 for SharedView Kit 1.0.0.5" }
+}
+
 dependencies {
     implementation(project(":data"))
 
@@ -131,6 +142,7 @@ dependencies {
     implementation(libs.coui)
     implementation(libs.coui.icons)
     implementation(libs.lucide.icons)
+    implementation(files(sharedViewKit))
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)

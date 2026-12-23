@@ -1,5 +1,11 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.search
 
+import moe.huiguang.pixiv.data.model.BookmarkContinuation
 import moe.huiguang.pixiv.data.model.SearchItem
 import moe.huiguang.pixiv.data.model.TagMetadata
 import moe.huiguang.pixiv.data.model.UserSearchItem
@@ -21,6 +27,8 @@ class SearchResultsCache(
         val items: List<SearchItem>,
         val nextPage: Int,
         val endReached: Boolean,
+        val bookmarkContinuation: BookmarkContinuation? = null,
+        val filteredByConditions: Boolean = false,
     )
 
     data class UserEntry(

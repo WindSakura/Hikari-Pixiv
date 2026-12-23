@@ -1,12 +1,17 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.novel
 
+import moe.huiguang.pixiv.design.components.movingHeader
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +34,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import moe.huiguang.pixiv.data.net.TranslationScope
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchSelection
+import moe.huiguang.pixiv.ui.common.rememberEditedTagNames
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -47,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -103,12 +113,19 @@ import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.DetailActionBar
 import moe.huiguang.pixiv.design.components.FollowChip
 import moe.huiguang.pixiv.design.components.StatCapsule
-import moe.huiguang.pixiv.design.components.PrimaryButton
 import moe.huiguang.pixiv.design.components.RetryErrorState
 import moe.huiguang.pixiv.design.components.StatValue
 import moe.huiguang.pixiv.design.components.formatUiError
 import moe.huiguang.pixiv.design.components.TagButton
+import moe.huiguang.pixiv.design.components.artworkSource
+import moe.huiguang.pixiv.design.components.captureBeforePress
+import moe.huiguang.pixiv.design.components.rememberArtworkAnchor
+import moe.huiguang.pixiv.design.components.rememberControlAnchor
+import moe.huiguang.pixiv.design.components.withMotion
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
+import moe.huiguang.pixiv.nav.rememberDetailPreview
+import moe.huiguang.pixiv.ui.comments.CommentsEntry
+import moe.huiguang.pixiv.ui.comments.rememberCommentPreview
 import moe.huiguang.pixiv.ui.common.ExternalLinkConfirmDialog
 import moe.huiguang.pixiv.ui.common.IntroCard
 import moe.huiguang.pixiv.ui.common.LinkedWorksSection
@@ -116,8 +133,12 @@ import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PRIVATE
 import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_PUBLIC
 import moe.huiguang.pixiv.ui.common.MENU_VISIBILITY_REMOVE
 import moe.huiguang.pixiv.ui.common.SeriesSection
+import moe.huiguang.pixiv.ui.common.TagDetailBottomSheet
 import moe.huiguang.pixiv.ui.common.VisibilityChoiceDialog
+import moe.huiguang.pixiv.ui.common.rememberTranslatedNovelTitle
 import moe.huiguang.pixiv.ui.common.WorkMetaHeader
+import moe.huiguang.pixiv.ui.common.WorkTagDisplayMode
+import moe.huiguang.pixiv.ui.common.WorkTagsHeader
 import moe.huiguang.pixiv.ui.common.buildVisibilityMenuItems
 import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
@@ -138,12 +159,14 @@ fun NovelDetailScreen(
     engagement: EngagementRepository,
     onBack: () -> Unit,
     onStartReading: () -> Unit,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?, commentsDisabled: Boolean) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
     onSearchTag: (String) -> Unit,
     onOpenAsIllust: (String) -> Unit,
     settings: moe.huiguang.pixiv.data.store.SettingsStore,
+    translation: moe.huiguang.pixiv.data.net.TranslationService? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val context = LocalContext.current
@@ -164,6 +187,7 @@ fun NovelDetailScreen(
 
     val cached = remember(novelId) { cache.get(novelId) }
     var novel by remember(novelId) { mutableStateOf(cached) }
+    val preview = rememberDetailPreview()
     var loading by remember { mutableStateOf(cached == null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
@@ -186,6 +210,9 @@ fun NovelDetailScreen(
     var externalLinkDialogVisible by remember { mutableStateOf(false) }
     var bookmarkVisibilityDialogVisible by remember(novelId) { mutableStateOf(false) }
     var followVisibilityDialogVisible by remember(novelId) { mutableStateOf(false) }
+    val tagSheetVisible = remember(novelId) { mutableStateOf(false) }
+    var tagSheetTarget by remember(novelId) { mutableStateOf("") }
+    val localeTag = androidx.compose.ui.platform.LocalLocale.current.platformLocale.toLanguageTag()
     val dialogDark = CouiTheme.isDark
     val windowBackdrop = rememberCouiWindowBackdrop()
     val dialogMaterial = if (windowBackdrop != null) CouiDialogDefaults.material(dialogDark) else null
@@ -300,6 +327,10 @@ fun NovelDetailScreen(
     }
 
     val current = novel
+    val tagTransCfg = settingsState.translationConfig.forScope(TranslationScope.TAG)
+    var extraTagTranslations by remember(novelId, tagTransCfg.provider, tagTransCfg.targetLanguage, localeTag) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var translatingTags by remember(novelId, tagTransCfg.provider, tagTransCfg.targetLanguage, localeTag) { mutableStateOf(false) }
+    val editedNames = rememberEditedTagNames(current?.tags.orEmpty(), translation, settingsState.translationConfig)
 
     LaunchedEffect(current?.id) {
         val work = current ?: return@LaunchedEffect
@@ -485,6 +516,14 @@ fun NovelDetailScreen(
                 Spacer(Modifier.height(statusTop + 52.dp + 8.dp))
 
                 if (current == null && loading) {
+                    if (preview != null) {
+                        CenteredReadableBox(maxWidth = AdaptiveTokens.ReadableMaxWidth) {
+                            Image(
+                                painter = preview, contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp).novelCover(),
+                            )
+                        }
+                    }
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -506,18 +545,28 @@ fun NovelDetailScreen(
                         modifier = Modifier.padding(top = 48.dp),
                         extraAction = {
                             Spacer(Modifier.height(12.dp))
-                            Box(Modifier.clickable { onOpenAsIllust(novelId) }) {
-                                Text(
-                                    text = stringResource(R.string.detail_try_illust),
-                                    kind = CouiTextKind.ItemSummary,
-                                    color = colors.accent,
-                                )
+                            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                Box(Modifier.softClickable(shape = CouiCapsuleShape) { onOpenAsIllust(novelId) }) {
+                                    Text(
+                                        text = stringResource(R.string.detail_try_illust),
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = colors.accent,
+                                    )
+                                }
+                                Box(Modifier.softClickable(shape = CouiCapsuleShape) { onOpenAuthor(novelId) }) {
+                                    Text(
+                                        text = stringResource(R.string.detail_try_author),
+                                        kind = CouiTextKind.ItemSummary,
+                                        color = colors.accent,
+                                    )
+                                }
                             }
                         },
                     )
                 } else {
                     NovelDetailContent(
                         novel = current,
+                        preview = preview,
                         avatar = avatar,
                         colors = colors,
                         backdrop = staticBackdrop,
@@ -528,28 +577,64 @@ fun NovelDetailScreen(
                         onToggleFollow = { toggleFollow() },
                         onFollowLongClick = { openFollowVisibilityPicker() },
                         collapseProgress = { collapseProgress },
+                        commentAccount = settingsState.session?.takeIf { it.isOAuth }?.userId,
+                        onOpenComments = onOpenComments,
                         onOpenAuthor = onOpenAuthor,
                         onOpenSeries = onOpenSeries,
                         onOpenLinked = onOpenLinked,
                         onSearchTag = onSearchTag,
                         blockedTags = settingsState.blockedTags,
+                        tagTranslations = extraTagTranslations + current.tagTranslations + editedNames,
+                        translatingTags = translatingTags,
+                        hasExtraTagTranslations = extraTagTranslations.isNotEmpty(),
+                        onTranslateTags = {
+                            val svc = translation ?: return@NovelDetailContent
+                            if (!tagTransCfg.isEnabled) return@NovelDetailContent
+                            val known = extraTagTranslations + current.tagTranslations + editedNames
+                            val missing = current.tags.filter { it !in known }
+                            if (!translatingTags && missing.isNotEmpty()) {
+                                translatingTags = true
+                                scope.launch {
+                                    val res = runCatching { svc.translateBatch(missing, tagTransCfg, localeTag) }.getOrNull()
+                                    if (res != null) {
+                                        val updated = HashMap<String, String>(extraTagTranslations)
+                                        missing.forEachIndexed { idx, rawTag ->
+                                            val t = res.getOrNull(idx)?.trim().orEmpty()
+                                            if (t.isNotEmpty() && !t.equals(rawTag, ignoreCase = true)) {
+                                                updated[rawTag] = t
+                                            }
+                                        }
+                                        extraTagTranslations = updated
+                                    }
+                                    translatingTags = false
+                                }
+                            }
+                        },
                         onToggleBlockTag = { tag ->
-                            toggleBlockedTagWithToast(context, resources, settings, tag)
+                            tagSheetTarget = tag
+                            tagSheetVisible.value = true
                         },
                         onExternalLink = { url ->
                             pendingExternalUrl = url
                             externalLinkDialogVisible = true
                         },
+                        translation = translation,
+                        translationConfig = settingsState.translationConfig,
                     )
                 }
             }
         }
 
         val defaultWorkTemplate = stringResource(R.string.share_format_default_work)
+        val topBarTitle = rememberTranslatedNovelTitle(
+            title = current?.title.orEmpty(),
+            service = translation,
+            config = settingsState.translationConfig,
+        )
         NovelTopBar(
             backdrop = backdrop,
             dark = effectDark,
-            title = current?.title ?: "",
+            title = topBarTitle,
             isFavorite = isFavorite,
             isFavoritePrivate = isFavoritePrivate,
             hasNovel = current != null,
@@ -619,7 +704,7 @@ fun NovelDetailScreen(
                                 if (effectDark) Color(0xFF9E66FF) else Color(0xFF8E44EC)
                             else -> favoriteColor
                         },
-                        haptic = HapticFeedbackType.LongPress,
+                        haptic = if (isFavorite) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
                         onLongClick = { openBookmarkVisibilityPicker() },
                         onClick = { toggleFavorite() },
                     ),
@@ -639,25 +724,24 @@ fun NovelDetailScreen(
         }
     }
 
-    pendingExternalUrl?.let { url ->
-        ExternalLinkConfirmDialog(
-            visible = externalLinkDialogVisible,
-            url = url,
-            dark = dialogDark,
-            colors = colors,
-            material = dialogMaterial,
-            backdrop = windowBackdrop,
-            onDismiss = { externalLinkDialogVisible = false },
-            onCopyUrl = {
-                copyPlainText(context, "novel_caption_link", url, resources.getString(R.string.detail_link_copied))
-                externalLinkDialogVisible = false
-            },
-            onOpenUrl = {
-                externalLinkDialogVisible = false
-                openExternalUrl(context, url)
-            },
-        )
-    }
+    val activeExternalUrl = pendingExternalUrl.orEmpty()
+    ExternalLinkConfirmDialog(
+        visible = externalLinkDialogVisible && activeExternalUrl.isNotBlank(),
+        url = activeExternalUrl,
+        dark = dialogDark,
+        colors = colors,
+        material = dialogMaterial,
+        backdrop = windowBackdrop,
+        onDismiss = { externalLinkDialogVisible = false },
+        onCopyUrl = {
+            copyPlainText(context, "novel_caption_link", activeExternalUrl, resources.getString(R.string.detail_link_copied))
+            externalLinkDialogVisible = false
+        },
+        onOpenUrl = {
+            externalLinkDialogVisible = false
+            openExternalUrl(context, activeExternalUrl)
+        },
+    )
 
     VisibilityChoiceDialog(
         visible = bookmarkVisibilityDialogVisible,
@@ -716,6 +800,34 @@ fun NovelDetailScreen(
             }
         },
     )
+
+    val sheetTag = tagSheetTarget.ifBlank { current?.tags?.firstOrNull().orEmpty() }
+    val sheetTranslations = current?.tagTranslations.orEmpty() + extraTagTranslations
+    TagDetailBottomSheet(
+        visible = tagSheetVisible,
+        tag = sheetTag,
+        initialTranslation = sheetTranslations[sheetTag],
+        api = api,
+        translation = translation,
+        translationConfig = settingsState.translationConfig,
+        favorited = settingsState.favoriteTags.any { it.trim().equals(sheetTag.trim(), ignoreCase = true) },
+        blocked = settingsState.blockedTags.any { it.trim().equals(sheetTag.trim(), ignoreCase = true) },
+        windowBackdrop = windowBackdrop,
+        onSearchTag = onSearchTag,
+        onToggleFavorite = { target ->
+            val nowFav = settings.toggleFavoriteTag(target)
+            Toast.makeText(
+                context,
+                resources.getString(if (nowFav) R.string.tag_favorite_added else R.string.tag_favorite_add),
+                Toast.LENGTH_SHORT,
+            ).show()
+        },
+        onToggleBlock = { target -> toggleBlockedTagWithToast(context, resources, settings, target) },
+        onOpenExternalUrl = { url ->
+            pendingExternalUrl = url
+            externalLinkDialogVisible = true
+        },
+    )
 }
 
 /** Floating top bar with smooth scroll-linked title handoff and COUI overflow menu. */
@@ -743,7 +855,7 @@ private fun NovelTopBar(
     var menuExpanded by remember { mutableStateOf(false) }
 
     TopAppBarSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.movingHeader().fillMaxWidth(),
         backdrop = backdrop,
         backgroundAlpha = 1f,
         gradientColor = backgroundColor,
@@ -818,7 +930,7 @@ private fun NovelTopBar(
                             CouiMenuItem(value = 3, text = stringResource(R.string.detail_copy_link)),
                             CouiMenuItem(value = 4, text = stringResource(R.string.detail_action_share)),
                         ),
-                        onItemClick = { item ->
+                        onItemClick = touchSelection { item ->
                             menuExpanded = false
                             when (item.value) {
                                 MENU_VISIBILITY_PUBLIC -> onFavoriteWithVisibility(false)
@@ -837,9 +949,12 @@ private fun NovelTopBar(
     }
 }
 
+private fun Modifier.novelCover(): Modifier = width(120.dp).height(170.dp).clip(CouiShape(16.dp, 3f))
+
 @Composable
 private fun NovelDetailContent(
     novel: NovelDetail,
+    preview: Painter?,
     avatar: String?,
     colors: CouiPageColors,
     backdrop: CouiBackdrop,
@@ -850,18 +965,30 @@ private fun NovelDetailContent(
     onToggleFollow: () -> Unit,
     onFollowLongClick: () -> Unit,
     collapseProgress: () -> Float,
+    commentAccount: String?,
+    onOpenComments: (replyId: String?, focus: Boolean, authorId: String?, commentsDisabled: Boolean) -> Unit,
     onOpenAuthor: (String) -> Unit,
     onOpenSeries: (String, String) -> Unit,
     onOpenLinked: (String, String) -> Unit,
     onSearchTag: (String) -> Unit,
     blockedTags: Collection<String> = emptyList(),
+    tagTranslations: Map<String, String> = emptyMap(),
+    translatingTags: Boolean = false,
+    hasExtraTagTranslations: Boolean = false,
+    onTranslateTags: () -> Unit = {},
     onToggleBlockTag: (String) -> Unit = {},
     onExternalLink: (String) -> Unit,
+    translation: moe.huiguang.pixiv.data.net.TranslationService? = null,
+    translationConfig: moe.huiguang.pixiv.data.net.TranslationConfig? = null,
 ) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val density = LocalDensity.current
     val titleShiftPx = with(density) { 26.dp.toPx() }
-    val displayTitle = novel.title.ifBlank { stringResource(R.string.untitled_work) }
+    val displayTitle = rememberTranslatedNovelTitle(
+        title = novel.title,
+        service = translation,
+        config = translationConfig,
+    ).ifBlank { stringResource(R.string.untitled_work) }
     CenteredReadableBox(maxWidth = AdaptiveTokens.ReadableMaxWidth) {
         Column(
             Modifier
@@ -872,13 +999,10 @@ private fun NovelDetailContent(
         Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
             AsyncImage(
                 model = novel.coverUrl,
+                placeholder = preview,
                 contentDescription = novel.title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .width(120.dp)
-                    .height(170.dp)
-                    .clip(CouiShape(16.dp, 3f))
-                    .background(colors.card),
+                modifier = Modifier.novelCover().background(colors.card),
             )
             Spacer(Modifier.width(16.dp))
             Box(Modifier.weight(1f)) {
@@ -986,6 +1110,8 @@ private fun NovelDetailContent(
                     }
                 },
                 onExternalLink = onExternalLink,
+                translation = translation,
+                translationConfig = translationConfig,
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
         }
@@ -1000,6 +1126,8 @@ private fun NovelDetailContent(
                 api = api,
                 onOpenWork = { id -> onOpenLinked("novel", id) },
                 onOpenSeries = { onOpenSeries(series.seriesId, novel.id) },
+                translation = translation,
+                translationConfig = translationConfig,
             )
         }
 
@@ -1014,21 +1142,38 @@ private fun NovelDetailContent(
         )
 
         // Tags: no group card, matching the artwork detail page.
-        val tagChips = remember(novel.xRestrict, novel.aiType, novel.tags, blockedTags) {
+        val tagChips = remember(novel.xRestrict, novel.aiType, novel.tags, blockedTags, tagTranslations) {
             moe.huiguang.pixiv.design.components.buildWorkTagChips(
                 xRestrict = novel.xRestrict,
                 aiType = novel.aiType,
                 tags = novel.tags,
                 blockedTags = blockedTags,
+                tagTranslations = tagTranslations,
             )
         }
         if (tagChips.isNotEmpty()) {
+            var tagDisplayMode by androidx.compose.runtime.saveable.rememberSaveable(novel.id) {
+                mutableStateOf(WorkTagDisplayMode.BILINGUAL)
+            }
+            val tagTranslationEnabled = translation != null && translationConfig?.forScope(TranslationScope.TAG)?.isEnabled == true
+            val hasAnyTranslation = tagTranslationEnabled && tagChips.any { !it.translatedLabel.isNullOrBlank() }
+            val effectiveTagDisplayMode = if (tagTranslationEnabled) tagDisplayMode else WorkTagDisplayMode.BILINGUAL
             Spacer(Modifier.height(18.dp))
-            Text(
-                text = stringResource(R.string.detail_tags),
-                kind = CouiTextKind.GroupTitle,
-                color = colors.summary,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+            WorkTagsHeader(
+                displayMode = effectiveTagDisplayMode,
+                onDisplayModeChange = { tagDisplayMode = it },
+                hasAnyTranslation = hasAnyTranslation,
+                showTranslateButton = tagTranslationEnabled,
+                translateLabel = stringResource(
+                    when {
+                        translatingTags -> R.string.tag_translating
+                        hasExtraTagTranslations -> R.string.tag_translate_done
+                        else -> R.string.tag_translate_all
+                    },
+                ),
+                translating = translatingTags,
+                onTranslateTags = onTranslateTags,
+                horizontalPadding = 24.dp,
             )
             FlowRow(
                 modifier = Modifier
@@ -1038,20 +1183,54 @@ private fun NovelDetailContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 tagChips.forEach { chip ->
-                    val tintPair = chip.badgeKind?.let {
-                        moe.huiguang.pixiv.design.components.contentTagColors(it, CouiTheme.isDark)
+                    androidx.compose.runtime.key(chip.label, chip.searchTag) {
+                        val tintPair = chip.badgeKind?.let {
+                            moe.huiguang.pixiv.design.components.contentTagColors(it, CouiTheme.isDark)
+                        }
+                        val chipAnchor = rememberControlAnchor(chip.label to chip.searchTag, 20.dp)
+                        val primaryLabel = when (effectiveTagDisplayMode) {
+                            WorkTagDisplayMode.TRANSLATED -> chip.translatedLabel ?: chip.label
+                            else -> chip.label
+                        }
+                        val secondaryLabel = when (effectiveTagDisplayMode) {
+                            WorkTagDisplayMode.BILINGUAL -> chip.translatedLabel
+                            else -> null
+                        }
+                        TagButton(
+                            modifier = Modifier
+                                .artworkSource(chipAnchor)
+                                .captureBeforePress(chipAnchor),
+                            text = primaryLabel,
+                            secondaryText = secondaryLabel,
+                            onClick = { chipAnchor.withMotion { onSearchTag(chip.searchTag) } },
+                            onLongClick = { onToggleBlockTag(chip.searchTag) },
+                            backdrop = backdrop,
+                            colored = tintPair?.first,
+                            textColor = tintPair?.second,
+                        )
                     }
-                    TagButton(
-                        text = chip.label,
-                        onClick = { onSearchTag(chip.searchTag) },
-                        onLongClick = { onToggleBlockTag(chip.searchTag) },
-                        backdrop = backdrop,
-                        colored = tintPair?.first,
-                        textColor = tintPair?.second,
-                    )
                 }
             }
         }
+        val commentPreview = rememberCommentPreview(
+            api,
+            novel.id,
+            novel = true,
+            account = commentAccount,
+            commentsDisabled = novel.commentsDisabled,
+            knownTotal = novel.commentCount,
+        )
+        CommentsEntry(
+            preview = commentPreview,
+            onOpenComments = { id, focus ->
+                val disabled = novel.commentsDisabled || commentPreview.disabled
+                onOpenComments(if (disabled) null else id, !disabled && focus, novel.userId, disabled)
+            },
+            modifier = Modifier.padding(horizontal = 20.dp).padding(top = 18.dp),
+            workId = novel.id,
+            translation = translation,
+            translationConfig = translationConfig,
+        )
         }
     }
 }
@@ -1069,6 +1248,7 @@ private fun NovelAuthorRow(
     onFollowLongClick: () -> Unit,
     onClick: () -> Unit,
 ) {
+    val anchor = rememberArtworkAnchor(novel.userId to avatar, 21.dp, enabled = !avatar.isNullOrBlank())
     Row(
         Modifier
             .fillMaxWidth()
@@ -1079,17 +1259,21 @@ private fun NovelAuthorRow(
             Modifier
                 .weight(1f)
                 .clip(CouiCapsuleShape)
-                .clickable(onClick = onClick)
+                .softClickable { anchor.withMotion(onClick) }
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (!avatar.isNullOrBlank()) {
                 AsyncImage(
                     model = avatar,
+                    onLoading = { anchor?.ready = false },
+                    onSuccess = { anchor?.ready = true },
+                    onError = { anchor?.ready = false },
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(42.dp)
+                        .artworkSource(anchor)
                         .clip(CircleShape)
                         .background(colors.card),
                 )

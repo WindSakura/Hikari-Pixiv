@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.download
 
 import android.content.Context
@@ -31,7 +36,10 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -39,10 +47,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -61,6 +67,7 @@ import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import moe.huiguang.pixiv.design.components.NavigationItem
 import com.itos.coui.progressbar.CouiConicProgressRenderer
 import com.itos.coui.progressbar.CouiProgressBarDefaults
 import com.itos.coui.progressbar.ProgressBar
@@ -70,13 +77,19 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.CouiTopAppBarButtonDefaults
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import moe.huiguang.pixiv.R
 import moe.huiguang.pixiv.data.media.DownloadFolderRule
 import moe.huiguang.pixiv.data.media.DownloadManager
 import moe.huiguang.pixiv.data.media.DownloadNameFormatter
+import moe.huiguang.pixiv.data.media.DownloadSecurity
 import moe.huiguang.pixiv.data.media.DownloadTaskSnapshot
 import moe.huiguang.pixiv.data.media.DownloadTaskStatus
 import moe.huiguang.pixiv.data.media.ImageDownloader
+import moe.huiguang.pixiv.data.media.SingleFileVerifyStatus
+import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.store.ImageQuality
 import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
@@ -87,6 +100,7 @@ import moe.huiguang.pixiv.design.components.SwitchSettingItem
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.design.components.listMaxDecodeSizePx
 import moe.huiguang.pixiv.design.components.resolveListThumbUrl
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.shape.CachedCouiShape
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
@@ -114,6 +128,8 @@ fun DownloadSettingsScreen(
     val scroll = rememberScrollState()
     val context = LocalContext.current
     val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    var openingExternal by remember { mutableStateOf(false) }
     val state by settings.state.collectAsState()
     val currentTask by downloadManager.currentTask.collectAsState()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -132,16 +148,29 @@ fun DownloadSettingsScreen(
                 context.contentResolver.releasePersistableUriPermission(Uri.parse(previousRaw), flags)
             }
         }
-        if (isDefault) {
+        val previousScanRaw = state.downloadScanTreeUri
+        if (previousScanRaw.isNotBlank() && previousScanRaw != raw && previousScanRaw != previousRaw) {
             runCatching {
-                context.contentResolver.releasePersistableUriPermission(uri, flags)
+                context.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(previousScanRaw),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
             }
+        }
+        if (isDefault) {
+            // Keep persisted read access so post-reinstall sync can scan Download/Hikari via SAF,
+            // while writes continue using MediaStore.
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            settings.setDownloadScanTreeUri(raw)
             settings.setDownloadTreeUri("")
         } else {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(uri, flags)
             }
             settings.setDownloadTreeUri(raw)
+            settings.setDownloadScanTreeUri(raw)
         }
     }
 
@@ -191,13 +220,37 @@ fun DownloadSettingsScreen(
                             onCancel = { downloadManager.cancel() },
                             onRetry = { downloadManager.retry() },
                             onOpenWith = { task ->
-                                val ok = openUriWithSystemChooser(context, task.savedUris.firstOrNull())
-                                if (!ok) {
-                                    Toast.makeText(
-                                        context,
-                                        resources.getString(R.string.download_file_missing),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
+                                if (!openingExternal) {
+                                    openingExternal = true
+                                    scope.launch {
+                                        try {
+                                            val firstUri = task.savedUris.firstOrNull()
+                                            val fp = task.pageFingerprints.values.firstOrNull { it.uri == firstUri }
+                                                ?: task.pageFingerprints.values.firstOrNull()
+                                            val blocked = openUriWithSystemChooserAsync(
+                                                context = context,
+                                                uriString = firstUri,
+                                                expectedSha256 = fp?.sha256,
+                                                expectedSize = fp?.byteSize,
+                                                expectNovelText = task.request.kind == HistoryEntry.KIND_NOVEL,
+                                            )
+                                            if (blocked != null) {
+                                                val res = when (blocked) {
+                                                    SingleFileVerifyStatus.MODIFIED,
+                                                    SingleFileVerifyStatus.UNSAFE_FORMAT,
+                                                    SingleFileVerifyStatus.TOO_LARGE -> R.string.download_open_blocked_tampered
+                                                    else -> R.string.download_file_missing
+                                                }
+                                                Toast.makeText(
+                                                    context,
+                                                    resources.getString(res),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        } finally {
+                                            openingExternal = false
+                                        }
+                                    }
                                 }
                             },
                         )
@@ -205,7 +258,7 @@ fun DownloadSettingsScreen(
 
                     // 2. Download history entry
                     Group(title = stringResource(R.string.download_section_history)) {
-                        Item(
+                        NavigationItem(
                             onClick = onOpenHistory,
                             trailing = { NextChevron() },
                             summary = {
@@ -230,7 +283,7 @@ fun DownloadSettingsScreen(
                     // 3. Files & path section
                     Group(title = stringResource(R.string.download_section_files)) {
                         Item(
-                            onClick = {
+                            onClick = touchAction {
                                 val initial = state.downloadTreeUri
                                     .takeIf { it.isNotBlank() }
                                     ?.let(Uri::parse)
@@ -262,7 +315,7 @@ fun DownloadSettingsScreen(
                             userIdLabel = stringResource(R.string.share_var_user_id),
                             userNameLabel = stringResource(R.string.share_var_user_name),
                         )
-                        Item(
+                        NavigationItem(
                             onClick = onOpenNameFormat,
                             trailing = { NextChevron() },
                             summary = {
@@ -291,7 +344,7 @@ fun DownloadSettingsScreen(
                         )
                         if (state.downloadAutoFolder) {
                             Divider()
-                            Item(
+                            NavigationItem(
                                 onClick = onOpenFolderRule,
                                 trailing = { NextChevron() },
                                 summary = {
@@ -626,7 +679,6 @@ private fun GlowCardActionButton(
     size: Dp = 36.dp,
 ) {
     val colors = CouiPageDefaults.themeColors()
-    val haptics = LocalHapticFeedback.current
     GlowSurface(
         backdrop = backdrop,
         dark = dark,
@@ -641,7 +693,6 @@ private fun GlowCardActionButton(
         interactive = enabled,
         onClick = if (enabled) {
             {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
         } else {
@@ -671,7 +722,6 @@ private fun GlowPrimaryCardActionButton(
     onClick: () -> Unit,
 ) {
     val colors = CouiPageDefaults.themeColors()
-    val haptics = LocalHapticFeedback.current
     val iconColor = if (highlighted) Color.White else colors.disabled
     GlowSurface(
         backdrop = backdrop,
@@ -687,7 +737,6 @@ private fun GlowPrimaryCardActionButton(
         interactive = enabled,
         onClick = if (enabled) {
             {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
         } else {
@@ -772,26 +821,43 @@ internal fun localizeDownloadTemplate(
     .replace("{user_id}", "{$userIdLabel}")
     .replace("{user_name}", "{$userNameLabel}")
 
-internal fun openUriWithSystemChooser(
+/**
+ * Runs integrity & magic-MIME verification on [Dispatchers.IO] and opens the system
+ * chooser on [Dispatchers.Main]. Returns `null` on success, or the blocking status.
+ */
+internal suspend fun openUriWithSystemChooserAsync(
     context: Context,
     uriString: String?,
-): Boolean {
-    val raw = uriString?.takeIf { it.isNotBlank() } ?: return false
-    val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return false
-    val mime = context.contentResolver.getType(uri)
-        ?: when {
-            raw.endsWith(".png", true) -> "image/png"
-            raw.endsWith(".gif", true) -> "image/gif"
-            raw.endsWith(".webp", true) -> "image/webp"
-            raw.endsWith(".txt", true) -> "text/plain"
-            else -> "image/*"
-        }
+    expectedSha256: String? = null,
+    expectedSize: Long? = null,
+    expectNovelText: Boolean? = null,
+): SingleFileVerifyStatus? {
+    val raw = uriString?.takeIf { it.isNotBlank() } ?: return SingleFileVerifyStatus.MISSING
+    val verify = withContext(Dispatchers.IO) {
+        DownloadSecurity.verifyContentUri(
+            context = context,
+            uriString = raw,
+            expectedSha256 = expectedSha256,
+            expectedSize = expectedSize,
+            expectNovelText = expectNovelText,
+        )
+    }
+    if (verify.status != SingleFileVerifyStatus.VERIFIED &&
+        verify.status != SingleFileVerifyStatus.UNVERIFIED_NO_HASH
+    ) {
+        return verify.status
+    }
+    if (!DownloadSecurity.isSafeExternalOpenMime(verify.detectedMime)) {
+        return SingleFileVerifyStatus.UNSAFE_FORMAT
+    }
+    val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return SingleFileVerifyStatus.MISSING
     val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, mime)
+        setDataAndType(uri, verify.detectedMime)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     val chooser = Intent.createChooser(viewIntent, context.getString(R.string.download_action_open_with)).apply {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    return runCatching { context.startActivity(chooser) }.isSuccess
+    val started = runCatching { context.startActivity(chooser) }.isSuccess
+    return if (started) null else SingleFileVerifyStatus.MISSING
 }

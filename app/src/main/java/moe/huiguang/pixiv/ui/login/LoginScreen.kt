@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.login
 
 import android.content.ClipData
@@ -10,6 +15,7 @@ import android.widget.Toast
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -27,7 +33,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -74,6 +83,7 @@ import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.NextChevron
 import moe.huiguang.pixiv.design.components.PrimaryButton
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.SecureWindowEffect
 
@@ -113,8 +123,14 @@ fun LoginScreen(
     }
     SecureWindowEffect(active = showCallbackDialog || showRefreshDialog)
 
-    val callbackDraft = rememberTextFieldState()
-    val refreshDraft = rememberTextFieldState()
+    val callbackDraft = remember { TextFieldState() }
+    val refreshDraft = remember { TextFieldState() }
+    DisposableEffect(Unit) {
+        onDispose {
+            callbackDraft.clearText()
+            refreshDraft.clearText()
+        }
+    }
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -330,7 +346,7 @@ fun LoginScreen(
                                 )
                             },
                             trailing = { NextChevron() },
-                            onClick = {
+                            onClick = touchAction {
                                 if (!verifying) {
                                     copyAuthorizeUrl()
                                 }
@@ -352,7 +368,7 @@ fun LoginScreen(
                                 )
                             },
                             trailing = { NextChevron() },
-                            onClick = {
+                            onClick = touchAction {
                                 if (!verifying) {
                                     callbackDraft.edit { replace(0, length, "") }
                                     showCallbackDialog = true
@@ -382,7 +398,7 @@ fun LoginScreen(
                                 )
                             },
                             trailing = { NextChevron() },
-                            onClick = {
+                            onClick = touchAction {
                                 if (!verifying) {
                                     refreshDraft.edit { replace(0, length, "") }
                                     showRefreshDialog = true
@@ -415,6 +431,14 @@ fun LoginScreen(
         null
     }
 
+    val secureDialogProperties = remember {
+        DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = true,
+            securePolicy = SecureFlagPolicy.SecureOn,
+        )
+    }
+
     InputDialog(
         state = callbackDraft,
         visible = showCallbackDialog,
@@ -422,11 +446,15 @@ fun LoginScreen(
         message = stringResource(R.string.login_callback_dialog_message),
         placeholder = stringResource(R.string.login_callback_placeholder),
         clearContentDescription = clearText,
-        onDismissRequest = { showCallbackDialog = false },
+        onDismissRequest = {
+            callbackDraft.clearText()
+            showCallbackDialog = false
+        },
         confirmAction = CouiDialogAction(
             text = submitText,
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 val input = callbackDraft.text.toString()
+                callbackDraft.clearText()
                 showCallbackDialog = false
                 submitCallbackInput(input)
             },
@@ -435,10 +463,14 @@ fun LoginScreen(
         ),
         dismissAction = CouiDialogAction(
             text = cancelText,
-            onClick = { showCallbackDialog = false },
+            onClick = touchAction {
+                callbackDraft.clearText()
+                showCallbackDialog = false
+            },
         ),
         material = dialogMaterial,
         backdrop = windowBackdrop,
+        properties = secureDialogProperties,
     )
 
     InputDialog(
@@ -448,11 +480,15 @@ fun LoginScreen(
         message = stringResource(R.string.login_refresh_dialog_message),
         placeholder = stringResource(R.string.login_refresh_placeholder),
         clearContentDescription = clearText,
-        onDismissRequest = { showRefreshDialog = false },
+        onDismissRequest = {
+            refreshDraft.clearText()
+            showRefreshDialog = false
+        },
         confirmAction = CouiDialogAction(
             text = submitText,
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 val input = refreshDraft.text.toString()
+                refreshDraft.clearText()
                 showRefreshDialog = false
                 submitRefreshTokenInput(input)
             },
@@ -461,10 +497,14 @@ fun LoginScreen(
         ),
         dismissAction = CouiDialogAction(
             text = cancelText,
-            onClick = { showRefreshDialog = false },
+            onClick = touchAction {
+                refreshDraft.clearText()
+                showRefreshDialog = false
+            },
         ),
         material = dialogMaterial,
         backdrop = windowBackdrop,
+        properties = secureDialogProperties,
     )
 
     LoadingDialog(
@@ -483,7 +523,7 @@ fun LoginScreen(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = okText,
-            onClick = { problem = null },
+            onClick = touchAction(HapticFeedbackType.Confirm) { problem = null },
             style = CouiDialogActionStyle.Primary,
         ),
     )

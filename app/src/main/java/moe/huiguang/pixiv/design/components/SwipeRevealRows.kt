@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.design.components
 
 import android.graphics.BlendMode as AndroidBlendMode
@@ -23,6 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -33,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -78,7 +86,6 @@ import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.effect.CouiFloatingShadow
 import com.itos.coui.effect.CouiFloatingSurface
 import com.itos.coui.effect.LocalCouiContourGlowEnabled
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.effect.couiFabFeedback
 import com.itos.coui.effect.couiFloatingPair
 import com.itos.coui.floatingactionbutton.CouiFabDefaults
@@ -95,6 +102,43 @@ import moe.huiguang.pixiv.R
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+// The row owns the click, but only its body knows which image is safe to capture.
+internal class RowArtworkSource {
+    private var anchor: ArtworkAnchor? = null
+    private var pressed: ArtworkAnchor? = null
+
+    fun select(row: ArtworkAnchor, down: Offset): ArtworkAnchor {
+        val card = row.layout?.takeIf { it.isAttached }
+        val image = anchor?.takeIf { it.ready }
+        val thumb = image?.layout?.takeIf { it.isAttached }
+        val selected = if (card != null && thumb != null && card.localBoundingBoxOf(thumb).contains(down)) {
+            image
+        } else row
+        pressed = selected
+        return selected
+    }
+
+    fun clear(selected: ArtworkAnchor) {
+        if (pressed === selected) pressed = null
+    }
+
+    fun open(row: ArtworkAnchor?, onClick: () -> Unit) {
+        val target = pressed ?: row
+        pressed = null
+        target.withMotion(onClick)
+    }
+
+    @Composable
+    fun Bind(source: ArtworkAnchor?) {
+        DisposableEffect(this, source) {
+            anchor = source
+            onDispose { anchor = null }
+        }
+    }
+}
+
+internal val LocalRowArtworkSource = staticCompositionLocalOf<RowArtworkSource?> { null }
 
 private val DeleteActionSize = 52.dp
 private val DeleteActionGap = 12.dp
@@ -239,6 +283,8 @@ fun SwipeRevealActionRow(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val latestOnCommit by rememberUpdatedState(onCommit)
+    val artwork = remember(rowKey) { RowArtworkSource() }
+    val row = rememberControlAnchor(rowKey, 18.dp)
     val isOpen = controller.openKey == rowKey
 
     val collapseHeight = remember { Animatable(1f) }
@@ -262,6 +308,7 @@ fun SwipeRevealActionRow(
             .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
         SwipeRevealSurface(
+            modifier = Modifier.controlSource(row, CouiPageDefaults.themeColors().card, artwork = artwork),
             backdrop = backdrop,
             destructiveColor = actionColor,
             dark = dark,
@@ -270,7 +317,7 @@ fun SwipeRevealActionRow(
             onOpenChange = { open -> controller.setOpen(rowKey, open) },
             onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
+                artwork.open(row, onClick)
             },
             minHeight = minHeight,
             onCommitDelete = {
@@ -317,13 +364,16 @@ fun SwipeRevealActionRow(
                     }
                 }
             },
-            content = content,
+            content = {
+                CompositionLocalProvider(LocalRowArtworkSource provides artwork, content = content)
+            },
         )
     }
 }
 
 @Composable
 private fun SwipeRevealSurface(
+    modifier: Modifier,
     backdrop: CouiBackdrop,
     destructiveColor: Color,
     dark: Boolean,
@@ -576,17 +626,15 @@ private fun SwipeRevealSurface(
         val fullContentWidthPx = with(density) { fullContentWidth.roundToPx() }
 
         if (!swipeActive) {
-            val idleInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = minHeight)
                     .clip(WorkRowCardShape)
                     .background(colors.card)
-                    .couiButtonFeedback(dark, idleInteraction, enabled = !deleteAnimating, list = true)
-                    .clickable(
-                        interactionSource = idleInteraction,
-                        indication = null,
+                    .then(modifier)
+                    .softClickable(
+                        dark = dark,
                         enabled = !deleteAnimating,
                         onClickLabel = stringResource(R.string.history_view_details),
                         onClick = { latestOnClick() },

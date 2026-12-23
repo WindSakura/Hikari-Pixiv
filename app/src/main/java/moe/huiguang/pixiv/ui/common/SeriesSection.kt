@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.common
 
 import androidx.compose.foundation.background
@@ -28,6 +33,9 @@ import moe.huiguang.pixiv.data.model.HistoryEntry
 import moe.huiguang.pixiv.data.model.SeriesLink
 import moe.huiguang.pixiv.data.model.SeriesNav
 import moe.huiguang.pixiv.data.net.PixivApi
+import moe.huiguang.pixiv.data.net.TranslationConfig
+import moe.huiguang.pixiv.data.net.TranslationService
+import moe.huiguang.pixiv.design.components.NavigationItem
 import moe.huiguang.pixiv.design.components.WorkRow
 
 /**
@@ -43,6 +51,8 @@ fun SeriesSection(
     onOpenWork: (String) -> Unit,
     onOpenSeries: () -> Unit,
     insetInGrid: Boolean = false,
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     val colors = CouiPageDefaults.themeColors()
     val kind = if (isNovel) HistoryEntry.KIND_NOVEL else HistoryEntry.KIND_ILLUST
@@ -115,6 +125,21 @@ fun SeriesSection(
     }
 
     val seriesBody: @Composable ColumnScope.() -> Unit = {
+        val rawTitle = series.title.ifBlank { series.seriesId }
+        val displayTitle = if (
+            isNovel &&
+            series.title.isNotBlank() &&
+            translation != null &&
+            translationConfig != null
+        ) {
+            rememberTranslatedNovelTitle(
+                title = series.title,
+                service = translation,
+                config = translationConfig,
+            ).ifBlank { rawTitle }
+        } else {
+            rawTitle
+        }
         Item(
             summary = {
                 if (currentOrder > 0) {
@@ -127,7 +152,7 @@ fun SeriesSection(
             },
         ) {
             Text(
-                text = series.title.ifBlank { series.seriesId },
+                text = displayTitle,
                 kind = CouiTextKind.ItemTitle,
                 color = colors.title,
                 maxLines = 2,
@@ -142,6 +167,8 @@ fun SeriesSection(
             kind = kind,
             isNovel = isNovel,
             onOpen = onOpenWork,
+            translation = translation,
+            translationConfig = translationConfig,
         )
         Divider()
         SeriesNeighbourRow(
@@ -151,9 +178,12 @@ fun SeriesSection(
             kind = kind,
             isNovel = isNovel,
             onOpen = onOpenWork,
+            translation = translation,
+            translationConfig = translationConfig,
         )
         Divider()
-        Item(
+        NavigationItem(
+            identity = series.seriesId,
             summary = {
                 Text(
                     text = stringResource(R.string.series_view_summary),
@@ -200,11 +230,29 @@ private fun SeriesNeighbourRow(
     kind: String,
     isNovel: Boolean,
     onOpen: (String) -> Unit,
+    translation: TranslationService? = null,
+    translationConfig: TranslationConfig? = null,
 ) {
     val usable = link?.takeIf { it.available }
+    val rawTitle = usable?.let { it.title.ifBlank { it.id } } ?: fallback
+    val displayTitle = if (
+        isNovel &&
+        usable != null &&
+        usable.title.isNotBlank() &&
+        translation != null &&
+        translationConfig != null
+    ) {
+        rememberTranslatedNovelTitle(
+            title = usable.title,
+            service = translation,
+            config = translationConfig,
+        ).ifBlank { rawTitle }
+    } else {
+        rawTitle
+    }
     WorkRow(
         thumbUrl = usable?.thumbUrl.orEmpty(),
-        title = usable?.let { it.title.ifBlank { it.id } } ?: fallback,
+        title = displayTitle,
         author = usable?.userName.orEmpty(),
         meta = if (usable != null) {
             "$label · ${workMeta(kind, if (isNovel) -1 else usable.illustType, usable.id)}"

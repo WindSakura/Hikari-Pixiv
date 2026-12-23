@@ -1,3 +1,8 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
 package moe.huiguang.pixiv.ui.account
 
 import android.content.Context
@@ -6,8 +11,6 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
@@ -66,12 +70,12 @@ import com.itos.coui.dialog.CouiDialogMaterial
 import com.itos.coui.dialog.CouiDialogPlacement
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.LoadingDialog
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.layout.CouiPageColors
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.Item
+import moe.huiguang.pixiv.design.components.NavigationItem
 import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.scroll.rememberCouiOverscrollEffect
@@ -92,11 +96,14 @@ import moe.huiguang.pixiv.data.store.SettingsStore
 import moe.huiguang.pixiv.design.AdaptiveTokens
 import moe.huiguang.pixiv.design.components.CircleTopBarButton
 import moe.huiguang.pixiv.design.components.NextChevron
+import moe.huiguang.pixiv.design.components.softClickable
+import moe.huiguang.pixiv.design.components.touchAction
 import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar
 import moe.huiguang.pixiv.ui.common.SecureWindowEffect
 import moe.huiguang.pixiv.ui.common.copyPlainText
 import moe.huiguang.pixiv.ui.common.openExternalUrl
+import moe.huiguang.pixiv.ui.profile.AccountCoverCache
 import moe.huiguang.pixiv.ui.profile.SelfProfileCache
 import java.time.Instant
 import java.time.ZoneId
@@ -117,6 +124,7 @@ fun AccountInfoScreen(
     settings: SettingsStore,
     api: PixivApi,
     profileCache: SelfProfileCache,
+    coverCache: AccountCoverCache? = null,
     onBack: () -> Unit,
     onOpenLogin: () -> Unit,
 ) {
@@ -187,7 +195,9 @@ fun AccountInfoScreen(
                         userId = uid,
                         name = profile.name,
                         avatarUrl = profile.avatarUrl,
+                        backgroundUrl = profile.backgroundUrl,
                     )
+                    coverCache?.syncIfNeeded(uid, profile.backgroundUrl, forceRefresh = true)
                     val works = runCatching { api.userWorkCount(uid) }.getOrDefault(0)
                     profileCache.put(uid, SelfProfileCache.Entry(profile, works))
                 }
@@ -238,7 +248,7 @@ fun AccountInfoScreen(
                 ) {
                     if (account == null) {
                         Group(title = stringResource(R.string.profile_group_account)) {
-                            Item(
+                            NavigationItem(
                                 onClick = onOpenLogin,
                                 trailing = { NextChevron() },
                                 summary = {
@@ -398,7 +408,7 @@ fun AccountInfoScreen(
                             Divider()
                             if (account.canExportToken) {
                                 Item(
-                                    onClick = {
+                                    onClick = touchAction {
                                         revealToken = false
                                         showExportDialog = true
                                     },
@@ -437,7 +447,7 @@ fun AccountInfoScreen(
                             }
                             Divider()
                             Item(
-                                onClick = {
+                                onClick = touchAction {
                                     if (!refreshing) {
                                         refreshAccountInfo()
                                     }
@@ -461,7 +471,7 @@ fun AccountInfoScreen(
 
                         Group(title = stringResource(R.string.account_official_group)) {
                             Item(
-                                onClick = { openExternalUrl(context, PIXIV_ACCOUNT_SETTINGS_URL) },
+                                onClick = touchAction { openExternalUrl(context, PIXIV_ACCOUNT_SETTINGS_URL) },
                                 trailing = { NextChevron() },
                                 summary = {
                                     Text(
@@ -479,7 +489,7 @@ fun AccountInfoScreen(
                             }
                             Divider()
                             Item(
-                                onClick = { showDeletionDialog = true },
+                                onClick = touchAction { showDeletionDialog = true },
                                 trailing = { NextChevron() },
                                 summary = {
                                     Text(
@@ -566,7 +576,7 @@ fun AccountInfoScreen(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.account_deletion_open_page),
-            onClick = {
+            onClick = touchAction(HapticFeedbackType.Confirm) {
                 showDeletionDialog = false
                 openExternalUrl(context, PIXIV_ACCOUNT_DELETION_URL)
             },
@@ -575,7 +585,7 @@ fun AccountInfoScreen(
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = { showDeletionDialog = false },
+            onClick = touchAction { showDeletionDialog = false },
         ),
     )
 
@@ -595,7 +605,7 @@ fun AccountInfoScreen(
         backdrop = windowBackdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.action_ok),
-            onClick = { errorMessage = null },
+            onClick = touchAction(HapticFeedbackType.Confirm) { errorMessage = null },
             style = CouiDialogActionStyle.Primary,
         ),
     )
@@ -663,7 +673,7 @@ private fun CopyableInfoItem(
 ) {
     if (copyValue.isNotBlank()) {
         Item(
-            onClick = { onCopy(copyValue) },
+            onClick = touchAction { onCopy(copyValue) },
             trailing = {
                 Text(
                     text = value,
@@ -737,8 +747,6 @@ private fun EmailInfoRow(
         )
         return
     }
-    val mainSource = remember { MutableInteractionSource() }
-    val eyeSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -748,10 +756,8 @@ private fun EmailInfoRow(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .couiButtonFeedback(dark, mainSource, enabled = true, list = true)
-                .clickable(
-                    interactionSource = mainSource,
-                    indication = null,
+                .softClickable(
+                    dark = dark,
                     role = Role.Button,
                     onClick = { onCopy(mailAddress) },
                 )
@@ -779,10 +785,8 @@ private fun EmailInfoRow(
                 .padding(end = 6.dp)
                 .size(48.dp)
                 .clip(CircleShape)
-                .couiButtonFeedback(dark, eyeSource, enabled = true)
-                .clickable(
-                    interactionSource = eyeSource,
-                    indication = null,
+                .softClickable(
+                    dark = dark,
                     role = Role.Button,
                     onClick = onToggleReveal,
                 ),
@@ -816,7 +820,6 @@ private fun TokenExportDialog(
     val borderColor = if (dark) Color(0x24FFFFFF) else Color(0x16000000)
     val tokenSurface = if (dark) Color(0x18FFFFFF) else Color(0x0B000000)
     val displayed = if (revealed) token else maskTokenPreview(token)
-    val toggleSource = remember { MutableInteractionSource() }
 
     Dialog(
         visible = visible,
@@ -829,13 +832,13 @@ private fun TokenExportDialog(
         backdrop = backdrop,
         confirmAction = CouiDialogAction(
             text = stringResource(R.string.account_export_token_copy),
-            onClick = onCopyToken,
+            onClick = touchAction(HapticFeedbackType.Confirm, onCopyToken),
             style = CouiDialogActionStyle.Primary,
             colors = CouiDialogDefaults.primaryActionColors(CouiTheme.colorScheme.accent),
         ),
         dismissAction = CouiDialogAction(
             text = stringResource(R.string.action_cancel),
-            onClick = onDismiss,
+            onClick = touchAction(action = onDismiss),
         ),
     ) {
         val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
@@ -869,10 +872,8 @@ private fun TokenExportDialog(
             Box(
                 modifier = Modifier
                     .clip(TokenCardShape)
-                    .couiButtonFeedback(dark, toggleSource, enabled = true)
-                    .clickable(
-                        interactionSource = toggleSource,
-                        indication = null,
+                    .softClickable(
+                        dark = dark,
                         role = Role.Button,
                         onClick = onToggleReveal,
                     )

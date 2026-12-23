@@ -12,6 +12,32 @@ import org.junit.Test
 class MultiTagQueryTest {
 
     @Test
+    fun `parentheses in tag names survive editing grouping and explicit milestone tags`() {
+        assertFalse(MultiTagQuery.isCompoundTagQuery("角色(作品)"))
+        val raw = "角色(作品) -夜(背景) ~#朝(时段) ~#夕(时段)"
+        val wire = "角色(作品) -夜(背景) (朝(时段) OR 夕(时段))"
+        assertEquals(wire, MultiTagQuery.toPixivQuery(raw))
+        assertEquals(raw, MultiTagQuery.formatTokens(MultiTagQuery.parseTokens(wire)))
+        assertEquals(
+            "100users入り (朝(时段) OR 夕(时段))",
+            MultiTagQuery.toPixivQuery("100users入り ~#朝(时段) ~#夕(时段)"),
+        )
+    }
+
+    @Test
+    fun `any terms stay ordered in the editor but form one OR group on the wire`() {
+        val raw = "海 ~#朝 -夜 ~#夕"
+        assertEquals(raw, MultiTagQuery.formatTokens(MultiTagQuery.parseTokens(raw)))
+        assertEquals("海 -夜 (朝 OR 夕)", MultiTagQuery.toPixivQuery(raw))
+        assertEquals("海 朝", MultiTagQuery.toPixivQuery("海 ~#朝"))
+        assertEquals("朝 OR 夕", MultiTagQuery.toPixivQuery("~#朝 ~#夕"))
+        assertEquals("海 ~#朝 ~#夕", MultiTagQuery.formatTokens(MultiTagQuery.parseTokens("海 (朝 OR 夕)")))
+        assertEquals("海 100users入り (朝 OR 夕)", MultiTagQuery.toPixivQuery(
+            "海 ~#朝 ~#夕 100users入り",
+        ))
+    }
+
+    @Test
     fun `isCompoundTagQuery distinguishes single tag from multi-tag and exclusions`() {
         assertFalse(MultiTagQuery.isCompoundTagQuery("東方Project"))
         assertFalse(MultiTagQuery.isCompoundTagQuery("  風景  "))
