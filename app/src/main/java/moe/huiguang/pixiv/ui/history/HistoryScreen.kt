@@ -275,12 +275,6 @@ fun HistoryScreen(
         }
     }
 
-    val topContentPadding = statusTop + if (searchOpen) {
-        CouiSearchBarDefaults.height + 16.dp
-    } else {
-        56.dp + 8.dp
-    }
-
     Box(
         Modifier
             .fillMaxSize()

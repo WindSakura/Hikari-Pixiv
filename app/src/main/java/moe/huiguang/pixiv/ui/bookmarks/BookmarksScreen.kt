@@ -111,7 +111,6 @@ import moe.huiguang.pixiv.design.components.formatThrowableMarker
 import moe.huiguang.pixiv.design.components.isDarkBackdrop
 import moe.huiguang.pixiv.design.components.resolveCardLiked
 import moe.huiguang.pixiv.design.components.toFavoriteEntry
-import moe.huiguang.pixiv.design.icons.LucideThin
 import moe.huiguang.pixiv.design.rememberAdaptiveGridColumns
 import moe.huiguang.pixiv.design.rememberIsLandscapeSplit
 import moe.huiguang.pixiv.ui.common.SecondaryTopBar

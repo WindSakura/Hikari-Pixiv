@@ -603,6 +603,9 @@ class StoreTest {
         assertTrue(SettingsStore(kv).current.searchHistory.isEmpty())
         // Clearing search term history must never touch work browsing history
         assertEquals(1, SettingsStore(kv).current.history.size)
+    }
+
+    @Test
     fun `touch haptics survive reload and sync without being reset by legacy backups`() {
         val kv = InMemoryKeyValueStore()
         val store = SettingsStore(kv)
@@ -1152,6 +1155,9 @@ class StoreTest {
         val afterUnlike = SettingsStore(kv).current.history.single()
         assertFalse(afterUnlike.isBookmarked)
         assertEquals(12, afterUnlike.bookmarkCount)
+    }
+
+    @Test
     fun `split translation engines preserve legacy choices then persist and sync independently`() {
         val kv = InMemoryKeyValueStore()
         kv.putString("translation_title_engine", "off")
