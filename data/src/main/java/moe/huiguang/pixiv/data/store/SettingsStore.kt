@@ -2025,7 +2025,7 @@ class SettingsStore(private val store: KeyValueStore) {
             }
         }
         if (!changed) return
-        store.putString(KEY_HISTORY, encodeHistory(next))
+        store.putString(historyKeyFor(_state.value.session?.userId), encodeHistory(next))
         _state.value = _state.value.copy(history = next)
     }
 
