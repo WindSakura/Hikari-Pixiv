@@ -1,5 +1,8 @@
 package moe.huiguang.pixiv.ui.home
 
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -314,6 +317,17 @@ fun HomeTopBar(
         backdrop = backdrop,
         leftHanded = leftHanded,
     )
+}
+
+private val MIN_RANKING_DATE: LocalDate = LocalDate.of(2007, 9, 13)
+private val TOKYO_ZONE: ZoneId = ZoneId.of("Asia/Tokyo")
+
+internal fun latestRankingDateJst(nowMillis: Long = System.currentTimeMillis()): LocalDate =
+    Instant.ofEpochMilli(nowMillis).atZone(TOKYO_ZONE).toLocalDate().minusDays(1)
+
+internal fun clampRankingDate(raw: String?, maxDate: LocalDate = latestRankingDateJst()): LocalDate {
+    val parsed = raw?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    return (parsed ?: maxDate).coerceIn(MIN_RANKING_DATE, maxDate)
 }
 
 /**
